@@ -37,8 +37,8 @@ Nenhum instalador Windows/macOS foi confirmado como gerado e testado nesta revis
 - Direito adquirido completo, 85/95 histórico e transições com todos os requisitos e exceções.
 - Professor, aposentadoria especial, PcD, rural/híbrida e incapacidade como módulos completos de cálculo; a ADI 6.309 e os embargos pendentes exigem acompanhamento específico para o regime especial.
 - Complementação/agrupamento abaixo do mínimo com atualização, juros/multa e validação legal; descarte com revalidação; DIB e atrasados. A soma mensal de remunerações concomitantes para carência/média está implementada de forma preliminar, ainda sem homologação do cálculo integral.
-- Série INPC completa no banco local, após geração/importação e conferência do pacote.
-- Fatores oficiais completos de atualização dos salários de contribuição por DER, com método, mês de referência e arredondamento homologados.
+- Série INPC completa no banco local, após geração/importação e conferência do pacote. O pacote atual gera a série pública do IBGE; o mês final depende da última divulgação disponível.
+- O leitor/importador MPS para fatores mensais foi implementado, mas ainda não há todas as referências históricas no banco nem homologação do PBC, divisor, mês de referência e arredondamento contra cálculos oficiais.
 - Tábua integral de mortalidade do IBGE, quando necessária ao cálculo.
 - Validação do leitor em vários leiautes reais de CNIS e eventual OCR.
 - Teste da restauração com volumes grandes, arquivos reais anonimizados e interrupções controladas.
