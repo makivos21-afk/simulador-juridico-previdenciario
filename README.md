@@ -19,7 +19,7 @@ O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está c
 - Catálogo normativo/jurisprudencial versionado, incluindo ADI 6.309 do STF com embargos pendentes, e importador CSV controlado de bases oficiais.
 - Séries mensais locais de teto RGPS de 07/1994 a 12/2026 e salário mínimo de 11/2019 a 12/2026, com fontes e vigências intranuais.
 - Geração de pacote oficial ZIP para INPC, salário mínimo e teto, com validação de fontes, cobertura e SHA-256, e importação transacional com backup de segurança.
-- Importador de planilhas XLSX dos fatores oficiais MPS, por mês de referência da DER, com validação de continuidade, checksum e backup antes da substituição. A leitura de uma planilha real ainda depende da primeira validação no GitHub Actions.
+- Importador de planilhas XLSX dos fatores oficiais MPS, por mês de referência da DER, com validação de continuidade, checksum e backup antes da substituição. A planilha real do MPS para referência 11/2026 foi validada no GitHub Actions em 01/12/2026: 388 competências de 07/1994 a 10/2026, sem lacunas.
 - Relatório PDF preliminar.
 - Backup completo, validação e restauração assistida com cópia de segurança e tentativa de rollback.
 - Triagem de benefícios por incapacidade, inclusive destaque de recolhimentos facultativos concomitantes.
