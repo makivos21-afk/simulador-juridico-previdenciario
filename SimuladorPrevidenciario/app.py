@@ -33,7 +33,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.4.0-dev"
+APP_VERSION = "0.5.0-dev"
 BG = "#F3F6FA"
 PANEL = "#FFFFFF"
 NAV = "#14233F"
