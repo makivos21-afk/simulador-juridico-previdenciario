@@ -549,12 +549,22 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         # O registro fica sem salário, com confiança baixa e revisão pendente.
         context_start = max(0, start - 450)
         context = _fold(text[context_start:start])
+        # A última seção identificada prevalece. O rótulo "Salário de
+        # Contribuição" pode aparecer como coluna dentro de "Remunerações";
+        # sozinho, ele não deve reclassificar a tabela inteira.
+        last_contribution_heading = context.rfind("CONTRIBUICOES")
+        last_remuneration_heading = context.rfind("REMUNERACOES")
+        has_section_heading = max(last_contribution_heading, last_remuneration_heading) >= 0
         is_contribution_table = (
-            "CONTRIBUICOES" in context
-            or "DATA PGTO" in context
-            or "SALARIO CONTRIB" in context
+            last_contribution_heading > last_remuneration_heading
+            if has_section_heading
+            else ("DATA PGTO" in context or "SALARIO CONTRIB" in context)
         )
-        is_remuneration_table = "REMUNERACOES" in context
+        is_remuneration_table = (
+            last_remuneration_heading > last_contribution_heading
+            if has_section_heading
+            else False
+        )
         amounts = _money_matches(chunk)
 
         if not amounts:
@@ -579,7 +589,7 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
             if seq not in known_sequences:
                 seq = None
             tipo = "CONTRIBUICAO" if is_contribution_table else "REMUNERACAO"
-            indicators = _extract_indicators(chunk)
+            indicators = _extract_indicators(row_line)
             competencia = f"{comp_match.group(2)}-{comp_match.group(1)}"
             key = (seq, competencia, None, None, None, tuple(indicators), tipo)
             if key in seen:
