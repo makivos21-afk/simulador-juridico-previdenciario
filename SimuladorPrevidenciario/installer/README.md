@@ -20,7 +20,7 @@ release-assets/Instalador_Simulador_Juridico_Previdenciario-<versão>.exe
 
 O script realiza compileall, executa pytest, empacota a aplicação e só então chama o Inno Setup. Se a compilação ou qualquer teste falhar, o instalador não é gerado.
 
-O workflow de empacotamento executa também um teste de instalação/desinstalação em runner Windows descartável: instala em pasta temporária, confere o executável, o registro em Aplicativos Instalados e os atalhos, cria um arquivo-sentinela na pasta de dados, desinstala em modo silencioso e verifica que o programa/atalhos foram removidos e os dados preservados. O teste interrompe a execução se a pasta de dados já existir no runner. Essa automação valida o caminho padrão de preservação; a escolha interativa de apagar dados e as duas confirmações continuam exigindo teste manual específico em ambiente descartável.
+O workflow de empacotamento executa um teste em runner Windows descartável: instala em pasta temporária, confere executável, registro em Aplicativos Instalados e atalhos; cria um banco SQLite fictício e um arquivo-sentinela na pasta de dados; reinstala o mesmo pacote sobre a instalação existente para simular atualização in-place; compara o SHA-256 do banco antes/depois; desinstala em modo silencioso e verifica a remoção do programa/atalhos e a preservação do banco e do arquivo-sentinela. O teste aborta se a pasta de dados já existir no runner e remove somente os arquivos fictícios criados por ele. A reinstalação do mesmo pacote não substitui a validação de atualização entre versões diferentes. A escolha interativa de apagar dados e as duas confirmações continuam exigindo teste manual específico em ambiente descartável.
 
 ## Segurança e limites
 
