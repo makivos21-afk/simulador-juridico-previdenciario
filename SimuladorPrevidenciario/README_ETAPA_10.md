@@ -50,3 +50,20 @@ O botão **Simular complemento até 20%** calcula apenas a diferença aritmétic
 O resultado não inclui juros, multa, atualização, vencimento ou encargos e não confirma direito ao plano simplificado/baixa renda/MEI. Categoria, código de pagamento, competência, atividade, inscrição e legislação da época precisam ser revisados. Nenhuma guia é emitida nem contribuição regularizada automaticamente.
 
 Campos do banco: `aliquota_bps`, `categoria_contribuicao` e `plano_contribuicao`, adicionados por migração SQLite aditiva (schema 6).
+
+
+---
+
+## Complemento — fatores oficiais de atualização por competência
+
+O banco passou a ter a tabela `fatores_correcao_salarios`, indexada por competência do salário e mês de referência da tabela. O importador aceita `FATOR_CORRECAO_SALARIOS` com CSV:
+
+```csv
+competencia;fator_correcao
+1994-07;fator oficial
+1994-08;fator oficial
+```
+
+A importação valida cobertura contínua, registra fonte/versão/checksum e exige confirmação para substituir fatores já importados para a mesma referência. A prévia consulta os fatores da DER e indica quais competências do PBC não possuem fator.
+
+**Nenhum conjunto completo de fatores históricos foi carregado neste commit.** A integração de leitura está pronta, mas a RMI permanece bloqueada até que fatores oficiais, tetos, salário mínimo e regras de atualização sejam importados e homologados.
