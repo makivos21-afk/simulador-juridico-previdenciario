@@ -16,9 +16,10 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Gerador/importador de pacote ZIP para INPC, salário mínimo e teto, com validação de SHA-256, fonte HTTPS, importação em cópia temporária e backup antes da substituição.
 - Triagem de benefícios por incapacidade (31, 32, 91 e 92), com separação de recolhimentos facultativos concomitantes e precedentes STF/STJ cadastrados.
 - Relatório PDF preliminar.
+- Histórico versionado de planejamentos: grava fotografias imutáveis das prévias por cliente, com identificação da versão do motor e alertas; a fotografia não replica nome, CPF ou arquivos do segurado. O histórico é local e separado dos documentos originais.
 - O relatório PDF preliminar informa as faixas e contagens efetivamente cadastradas para INPC, salário mínimo, teto RGPS e fatores MPS por referência, sem inferir completude apenas por datas inicial/final. Distingue o INPC estatístico dos fatores MPS e mantém a RMI bloqueada no PDF até homologação jurídica e matemática.
 - Backup completo, validador e restauração assistida com cópia de segurança e rollback.
-- Workflow Python no GitHub Actions; a execução anterior de referência registrou 53 testes aprovados, mas os testes acrescentados depois dessa referência ainda não têm resultado atual confirmado.
+- Workflow Python no GitHub Actions; validação da versão com histórico de planejamentos: **136 testes aprovados e 2 avisos**, incluindo compilação dos módulos, no commit `b0ca322b162e26895d35d27cdbcdc7195be6d70e`.
 - Script de build Windows com PyInstaller e Inno Setup; configuração do instalador com registro de desinstalação, atalhos e preservação de dados por padrão.
 - Workflows de empacotamento Windows e macOS, ainda pendentes de execução/homologação em máquinas limpas.
 - Importador XLSX para fatores oficiais do MPS, art. 33 do Decreto 3.048/1999, com leitura da página oficial, validação de competência/fator, continuidade desde 07/1994, checksum, versionamento por mês de referência e bloqueio de lacunas.
@@ -28,9 +29,9 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 
 ## Validação conhecida
 
-A suíte automatizada Python 3.12 foi executada com sucesso no commit `2b59d3fa57eed07880d17704f0e30b651da9e1b4` da branch `etapa-16-marco-pbc`: **133 testes aprovados e 2 avisos**. O workflow compilou os módulos Python e concluiu os testes. Essa validação cobre o código da branch; ainda não equivale a homologação jurídica ou teste visual em máquina Windows/macOS.
+A suíte Python 3.12 foi executada com sucesso no commit `b0ca322b162e26895d35d27cdbcdc7195be6d70e`: **136 testes aprovados e 2 avisos**. O workflow compilou os módulos Python e concluiu os testes. Essa validação cobre o código automatizado; ainda não equivale a homologação jurídica ou teste visual em máquina Windows/macOS.
 
-As execuções anteriores de 53 testes e os resultados intermediários com falhas pertencem a commits anteriores; não devem ser usados como retrato da situação atual. A última execução válida da etapa PBC é a de 133 testes aprovados.
+Uma execução anterior, antes da correção do teste de serialização, falhou em um teste novo; a correção foi aplicada e a execução posterior deste commit concluiu com 136 testes aprovados.
 
 Instalador Windows 0.5.0-dev: geração confirmada no GitHub Actions, execução 46729082578, commit de origem 1e38653700d8c60ecb7e5873b6b6061760b36467. O executável gerado tem SHA-256 `2af00b488938d77e46b83fb45ebaf3730ded3fc235de4b2dd389a22a01222121`. A compilação passou, mas o instalador ainda NÃO foi homologado por instalação real em Windows limpo, atualização, registro em Aplicativos Instalados e desinstalação com preservação/exclusão de dados. O job macOS ainda não concluiu.
 
