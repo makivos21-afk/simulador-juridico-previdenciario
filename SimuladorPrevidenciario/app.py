@@ -27,7 +27,7 @@ from integracao_calculos import analisar_cliente
 from gerador_pdf import gerar_relatorio_previdenciario
 from restaurar_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
-from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia
+from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
 
 try:  # usa a janela CustomTkinter quando a dependência está instalada
     import customtkinter as ctk  # type: ignore
@@ -1249,12 +1249,76 @@ class PrevidenciarioApp:
         actions.pack(fill="x", padx=18, pady=(0, 16))
         ttk.Button(actions, text="Abrir norma oficial", command=open_selected).pack(side="left")
         ttk.Button(actions, text="Ver jurisprudência", command=self._show_legal_precedents).pack(side="left", padx=(8, 0))
+        ttk.Button(actions, text="Ver normas e versões", command=self._show_legal_norms).pack(side="left", padx=(8, 0))
         tk.Label(
             actions,
             text=f"{len(rows)} regras cadastradas • nenhuma regra habilitada para cálculo automático",
             bg=BG, fg=MUTED, font=("Segoe UI", 8),
         ).pack(side="left", padx=12)
         tree.bind("<Double-1>", lambda _event: open_selected())
+
+    def _show_legal_norms(self) -> None:
+        rows = listar_normas_juridicas(self.db)
+        window = tk.Toplevel(self.root)
+        window.title("Normas previdenciárias e versões")
+        window.geometry("1120x620")
+        window.minsize(900, 500)
+        window.configure(bg=BG)
+
+        tk.Label(
+            window, text="Normas, vigência e redações cadastradas",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 3))
+        tk.Label(
+            window,
+            text=("A data de publicação não é necessariamente a data de início da vigência. "
+                  "Confira a versão e o marco temporal antes de aplicar uma regra."),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1050, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        columns = ("tipo", "numero", "ano", "titulo", "publicacao", "inicio", "status")
+        tree = ttk.Treeview(frame, columns=columns, show="headings", height=15)
+        headings = [
+            ("tipo", "Tipo", 95), ("numero", "Número", 85), ("ano", "Ano", 65),
+            ("titulo", "Norma", 300), ("publicacao", "Publicação", 105),
+            ("inicio", "Início vigência", 110), ("status", "Situação", 210),
+        ]
+        for key, label, width in headings:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=55, anchor="w")
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scroll.pack(side="right", fill="y", padx=(0, 8), pady=8)
+
+        index = {}
+        for item in rows:
+            key = str(item["id"])
+            index[key] = item
+            tree.insert(
+                "", "end", iid=key,
+                values=(item["tipo_norma"], item["numero"], item["ano"], item["titulo"],
+                        item.get("data_publicacao") or "—", item.get("inicio_vigencia") or "—",
+                        item["status_vigencia"]),
+            )
+
+        def open_norm() -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showinfo("Selecione uma norma", "Escolha uma norma para abrir o texto oficial.", parent=window)
+                return
+            webbrowser.open(index[selection[0]]["url_oficial"])
+
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill="x", padx=18, pady=(0, 14))
+        ttk.Button(actions, text="Abrir texto oficial", command=open_norm).pack(side="left")
+        tk.Label(
+            actions, text=f"{len(rows)} normas/versões cadastradas",
+            bg=BG, fg=MUTED, font=("Segoe UI", 8),
+        ).pack(side="left", padx=12)
+        tree.bind("<Double-1>", lambda _event: open_norm())
 
     def _show_legal_precedents(self) -> None:
         rows = listar_jurisprudencia(self.db)
