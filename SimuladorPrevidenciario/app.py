@@ -659,7 +659,7 @@ class PrevidenciarioApp:
         if self.selected_client:
             title += f" — {self.selected_client['nome']}"
         tk.Label(page, text=title, bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
-        tk.Label(page, text="Os dados importados começam fora do cálculo. Revise empregador, datas, categoria e indicadores antes de incluí-los.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
+        tk.Label(page, text="Os dados importados começam fora do cálculo. Revise empregador, datas, categoria, espécie de benefício e indicadores antes de incluí-los.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
         toolbar = tk.Frame(page, bg=BG)
         toolbar.pack(fill="x", pady=(0, 10))
         ttk.Button(toolbar, text="Importar PDF CNIS", command=self._import_cnis).pack(side="left")
@@ -668,9 +668,10 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Marcar revisado", command=self._mark_vinculo_reviewed).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Excluir vínculo", command=self._delete_vinculo).pack(side="right")
         self.vinculo_tree = self._tree(page, [
-            ("id", "ID", 45), ("categoria", "Categoria", 115), ("empregador", "Empregador / origem", 240),
-            ("inicio", "Data início", 105), ("fim", "Data fim", 105), ("tipo", "Tipo filiado", 140),
-            ("indicadores", "Indicadores", 150), ("calculo", "C/E", 55), ("status", "Revisão", 150),
+            ("id", "ID", 45), ("categoria", "Categoria", 110), ("especie", "Espécie", 80),
+            ("empregador", "Empregador / origem", 220), ("inicio", "Data início", 100),
+            ("fim", "Data fim", 100), ("tipo", "Tipo filiado", 130),
+            ("indicadores", "Indicadores", 145), ("calculo", "C/E", 50), ("status", "Revisão", 140),
         ], height=16)
         self.vinculo_tree.tag_configure("pending", background="#FFF7E6")
         self.vinculo_tree.tag_configure("included", background="#EAF7F0")
@@ -689,7 +690,8 @@ class PrevidenciarioApp:
             included = bool(row["incluir_calculo"])
             status = row["status_revisao"] or "PENDENTE"
             tree.insert("", "end", iid=str(row["id"]), values=(
-                row["id"], row["categoria"], row["empregador"] or row["origem_vinculo"] if "origem_vinculo" in row.keys() else row["empregador"] or "—",
+                row["id"], row["categoria"], row["especie_beneficio"] or "—",
+                row["empregador"] or row["origem_vinculo"] if "origem_vinculo" in row.keys() else row["empregador"] or "—",
                 row["data_inicio"], row["data_fim"] or "—", row["tipo_filiado"] or "—", row["indicador_cnis"] or "—",
                 "C" if included else "E", status,
             ), tags=("included" if included else "pending",))
@@ -750,6 +752,8 @@ class PrevidenciarioApp:
             {"key": "data_inicio", "label": "Data início", "hint": "Formato AAAA-MM-DD."},
             {"key": "data_fim", "label": "Data fim", "hint": "Deixe vazio para período em aberto."},
             {"key": "tipo_filiado", "label": "Tipo de filiado"},
+            {"key": "especie_beneficio", "label": "Espécie do benefício", "hint": "Ex.: 31, 32, 91 ou 92. Não classifique sem conferir a carta de concessão."},
+            {"key": "situacao_beneficio", "label": "Situação do benefício", "type": "combo", "values": ["", "ATIVO", "CESSADO", "SUSPENSO", "ENCERRADO"]},
             {"key": "indicador_cnis", "label": "Indicadores CNIS"},
             {"key": "especial_grau", "label": "Grau especial", "type": "combo", "values": ["", "15", "20", "25"]},
             {"key": "rural", "label": "Reconhecer como rural", "type": "check", "check_text": "Sim"},
@@ -783,6 +787,8 @@ class PrevidenciarioApp:
                 "data_inicio": start,
                 "data_fim": end,
                 "tipo_filiado": str(data.get("tipo_filiado", "")).strip() or None,
+                "especie_beneficio": str(data.get("especie_beneficio", "")).strip() or None,
+                "situacao_beneficio": str(data.get("situacao_beneficio", "")).strip() or None,
                 "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
                 "especial_grau": int(grade) if grade else None,
                 "rural": int(bool(data.get("rural"))),
