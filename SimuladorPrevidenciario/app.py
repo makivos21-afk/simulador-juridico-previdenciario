@@ -884,10 +884,14 @@ class PrevidenciarioApp:
             saved = save_to_database(result, int(self.selected_client_id), database=self.db)
             self._set_client(int(self.selected_client_id))
             ocr_summary = ""
-            if saved.get("paginas_ocr"):
+            requested_pages = saved.get("paginas_ocr_solicitadas", []) or []
+            completed_pages = saved.get("paginas_ocr", []) or []
+            if requested_pages:
                 ocr_summary = (
-                    "Páginas processadas por OCR local: "
-                    + ", ".join(str(number) for number in saved["paginas_ocr"])
+                    "Páginas em que o OCR foi solicitado: "
+                    + ", ".join(str(number) for number in requested_pages)
+                    + "\nPáginas processadas com sucesso: "
+                    + (", ".join(str(number) for number in completed_pages) if completed_pages else "nenhuma")
                     + "\nLinhas abaixo da confiança mínima, preservadas para auditoria: "
                     + str(saved.get("linhas_ocr_rejeitadas", 0))
                     + "\n"
