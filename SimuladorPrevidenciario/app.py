@@ -17,6 +17,7 @@ import sys
 import tkinter as tk
 import webbrowser
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any, Optional
@@ -79,6 +80,32 @@ def month_or_raise(value: str) -> str:
     if month < 1 or month > 12:
         raise ValueError("Mês de competência inválido.")
     return raw
+
+
+def percentage_to_basis_points(value: str) -> Optional[int]:
+    """Converte percentual digitado (ex.: 11 ou 11,00) em pontos-base."""
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    try:
+        percent = Decimal(raw.replace(".", "").replace(",", ".") if "," in raw else raw)
+    except InvalidOperation as exc:
+        raise ValueError("Alíquota inválida. Informe, por exemplo, 5, 11 ou 20.") from exc
+    if percent < 0 or percent > 100:
+        raise ValueError("A alíquota deve estar entre 0% e 100%.")
+    return int((percent * Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def estimate_completion_to_20(salary_cents: int, aliquota_bps: int) -> int:
+    """Diferença nominal para 20%, sem juros/multa e sem validar elegibilidade."""
+    if salary_cents <= 0:
+        raise ValueError("Informe salário de contribuição positivo para simular o complemento.")
+    if aliquota_bps < 0 or aliquota_bps > 2000:
+        raise ValueError("A simulação de complemento só aceita alíquotas até 20%.")
+    return int(
+        (Decimal(salary_cents) * Decimal(2000 - aliquota_bps) / Decimal(10000))
+        .quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    )
 
 
 class FormDialog(tk.Toplevel):
@@ -862,10 +889,12 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Editar", command=self._edit_remuneracao).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_remuneracao).pack(side="left")
         ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="Simular complemento até 20%", command=self._simulate_contribution_completion).pack(side="left")
         self.rem_tree = self._tree(page, [
             ("id", "ID", 45), ("competencia", "Competência", 100), ("pagamento", "Data Pgto.", 105),
-            ("contribuicao", "Contribuição", 125), ("salario", "Salário de contribuição", 155),
-            ("indicadores", "Indicadores", 150), ("tipo", "Tipo", 120), ("ce", "C/E", 55), ("status", "Validação", 145),
+            ("contribuicao", "Contribuição", 120), ("aliquota", "Alíquota", 75),
+            ("categoria", "Categoria", 130), ("salario", "Salário de contribuição", 150),
+            ("indicadores", "Indicadores", 130), ("tipo", "Tipo", 110), ("ce", "C/E", 50), ("status", "Validação", 130),
         ], height=16)
         self.rem_tree.tag_configure("pending", background="#FFF7E6")
         self.rem_tree.tag_configure("included", background="#EAF7F0")
@@ -884,7 +913,10 @@ class PrevidenciarioApp:
             keep = not bool(row["descartar"])
             tree.insert("", "end", iid=str(row["id"]), values=(
                 row["id"], row["competencia"], row["data_pagamento"] or "—",
-                money(row["valor_contribuicao_centavos"]), "—" if row["salario_contribuicao_ausente"] else money(row["valor_centavos"]),
+                money(row["valor_contribuicao_centavos"]),
+                (f"{int(row['aliquota_bps']) / 100:.2f}%".replace(".", ",") if row.get("aliquota_bps") is not None else "—"),
+                row.get("categoria_contribuicao") or "—",
+                "—" if row["salario_contribuicao_ausente"] else money(row["valor_centavos"]),
                 row["indicador_cnis"] or "—", row["tipo_lancamento"], "C" if keep else "E", row["status_validacao"],
             ), tags=("included" if keep else "pending",))
 
@@ -903,6 +935,9 @@ class PrevidenciarioApp:
             {"key": "competencia", "label": "Competência", "hint": "Formato AAAA-MM."},
             {"key": "data_pagamento", "label": "Data de pagamento", "hint": "Formato AAAA-MM-DD, se disponível."},
             {"key": "valor_contribuicao", "label": "Valor da contribuição", "hint": "Ex.: 165,00"},
+            {"key": "aliquota_percentual", "label": "Alíquota (%)", "hint": "Ex.: 5, 11 ou 20. A alíquota válida depende da categoria e da competência."},
+            {"key": "categoria_contribuicao", "label": "Categoria do recolhimento", "type": "combo", "values": ["", "CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "EMPREGADO", "DOMESTICO", "AVULSO", "SEGURADO_ESPECIAL", "NAO_IDENTIFICADA"]},
+            {"key": "plano_contribuicao", "label": "Plano de contribuição", "type": "combo", "values": ["", "NORMAL_20", "SIMPLIFICADO_11", "BAIXA_RENDA_5", "OUTRO_OU_NAO_IDENTIFICADO"]},
             {"key": "salario_contribuicao", "label": "Salário de contribuição", "hint": "Ex.: 1.500,00"},
             {"key": "indicador_cnis", "label": "Indicadores CNIS"},
             {"key": "tipo_lancamento", "label": "Tipo de lançamento", "type": "combo", "values": ["REMUNERACAO", "CONTRIBUICAO"]},
@@ -928,17 +963,21 @@ class PrevidenciarioApp:
             salary = Database.money_to_cents(salary_raw)
             contribution_raw = str(data.get("valor_contribuicao", "")).strip()
             contribution = Database.money_to_cents(contribution_raw) if contribution_raw else None
+            aliquota_bps = percentage_to_basis_points(str(data.get("aliquota_percentual", "")))
             now = Database._now()
             with self.db.connection() as conn:
                 cursor = conn.execute(
                     """INSERT INTO remuneracoes
                        (cliente_id, vinculo_id, competencia, valor_centavos, indicador_cnis, origem,
                         status_validacao, descartar, salario_contribuicao_ausente, observacoes,
-                        criado_em, atualizado_em, data_pagamento, valor_contribuicao_centavos, tipo_lancamento)
-                       VALUES (?, NULL, ?, ?, ?, 'MANUAL', 'PENDENTE_CONFERENCIA', ?, 0, ?, ?, ?, ?, ?, ?)""",
+                        criado_em, atualizado_em, data_pagamento, valor_contribuicao_centavos, tipo_lancamento,
+                        aliquota_bps, categoria_contribuicao, plano_contribuicao)
+                       VALUES (?, NULL, ?, ?, ?, 'MANUAL', 'PENDENTE_CONFERENCIA', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (self.selected_client_id, comp, salary, str(data.get("indicador_cnis", "")).strip() or None,
                      int(bool(data.get("descartar"))), str(data.get("observacoes", "")).strip() or None,
-                     now, now, payment, contribution, str(data.get("tipo_lancamento", "REMUNERACAO"))),
+                     now, now, payment, contribution, str(data.get("tipo_lancamento", "REMUNERACAO")),
+                     aliquota_bps, str(data.get("categoria_contribuicao", "")).strip() or None,
+                     str(data.get("plano_contribuicao", "")).strip() or None),
                 )
                 record_id = int(cursor.lastrowid)
                 after = conn.execute("SELECT * FROM remuneracoes WHERE id=?", (record_id,)).fetchone()
@@ -957,6 +996,7 @@ class PrevidenciarioApp:
             return
         initial = dict(row)
         initial["valor_contribuicao"] = (f"{int(row['valor_contribuicao_centavos']) / 100:.2f}".replace(".", ",") if row.get("valor_contribuicao_centavos") is not None else "")
+        initial["aliquota_percentual"] = (f"{int(row['aliquota_bps']) / 100:.2f}".replace(".", ",") if row.get("aliquota_bps") is not None else "")
         initial["salario_contribuicao"] = ("" if row.get("salario_contribuicao_ausente") else f"{int(row['valor_centavos']) / 100:.2f}".replace(".", ","))
         initial["descartar"] = bool(row["descartar"])
         dialog = self._remuneracao_dialog(initial)
@@ -971,12 +1011,16 @@ class PrevidenciarioApp:
             salary = Database.money_to_cents(salary_raw) if salary_raw else 0
             contribution_raw = str(data.get("valor_contribuicao", "")).strip()
             contribution = Database.money_to_cents(contribution_raw) if contribution_raw else None
+            aliquota_bps = percentage_to_basis_points(str(data.get("aliquota_percentual", "")))
             update = {
                 "competencia": comp,
                 "data_pagamento": payment,
                 "valor_centavos": salary,
                 "salario_contribuicao_ausente": int(salary_missing),
                 "valor_contribuicao_centavos": contribution,
+                "aliquota_bps": aliquota_bps,
+                "categoria_contribuicao": str(data.get("categoria_contribuicao", "")).strip() or None,
+                "plano_contribuicao": str(data.get("plano_contribuicao", "")).strip() or None,
                 "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
                 "tipo_lancamento": str(data.get("tipo_lancamento", "REMUNERACAO")),
                 "descartar": int(bool(data.get("descartar"))),
