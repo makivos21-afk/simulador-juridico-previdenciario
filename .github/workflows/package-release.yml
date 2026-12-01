@@ -44,6 +44,10 @@ jobs:
         shell: pwsh
         working-directory: SimuladorPrevidenciario
         run: ./installer/build_windows.ps1
+      - name: Testar instalação e desinstalação Windows
+        shell: pwsh
+        working-directory: SimuladorPrevidenciario
+        run: ./installer/test_windows_install.ps1
       - name: Publicar artefato Windows
         uses: actions/upload-artifact@v4
         with:
