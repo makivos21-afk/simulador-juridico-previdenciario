@@ -29,6 +29,14 @@ from gerador_pdf import gerar_relatorio_previdenciario
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
 from pacote_bases import importar_pacote_bases, validar_pacote_bases, PackageValidationError
+from fatores_mps import (
+    baixar_ultima_planilha_mps,
+    importar_planilha_mps,
+    parse_mps_factor_xlsx,
+    reference_month_from_filename,
+    MPS_ARCHIVE_BASE,
+    MPSFactorError,
+)
 from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
 
 try:  # usa a janela CustomTkinter quando a dependência está instalada
@@ -1213,6 +1221,7 @@ class PrevidenciarioApp:
         source_bar.pack(fill="x", pady=(8, 0))
         ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
         ttk.Button(source_bar, text="Importar tabela oficial CSV", command=self._import_reference_table_csv).pack(side="left", padx=(8, 0))
+        ttk.Button(source_bar, text="Baixar fatores oficiais MPS", command=self._import_mps_factors).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Atualizar séries oficiais (ZIP)", command=self._import_official_package).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Catálogo jurídico", command=self._show_legal_catalog).pack(side="left", padx=(8, 0))
         tree.bind("<Double-1>", lambda _event: self._open_reference_source(tree))
@@ -1227,6 +1236,130 @@ class PrevidenciarioApp:
                   "continuam bloqueados como resultado definitivo."),
             bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9), wraplength=980, justify="left",
         ).pack(anchor="w", pady=(6, 0))
+
+    def _import_mps_factors(self) -> None:
+        """Baixa a tabela mais recente do MPS ou importa XLSX oficial salvo localmente."""
+        from urllib.parse import urlparse
+
+        use_download = messagebox.askyesno(
+            "Fatores oficiais MPS",
+            "Deseja consultar o catálogo oficial do Ministério da Previdência e baixar a planilha mais recente?\n\n"
+            "A atualização exige conexão com a internet. Nenhum dado de cliente será enviado.\n\n"
+            "Escolha NÃO para selecionar uma planilha XLSX do MPS que já esteja salva no computador.",
+            parent=self.root,
+        )
+        try:
+            if use_download:
+                reference, source_url, payload = baixar_ultima_planilha_mps(
+                    not_after=date.today().strftime("%Y-%m")
+                )
+                filename = Path(urlparse(source_url).path).name
+            else:
+                path = filedialog.askopenfilename(
+                    parent=self.root,
+                    title="Selecionar planilha oficial de fatores do MPS",
+                    filetypes=[("Planilha MPS Excel", "*.xlsx"), ("Todos os arquivos", "*.*")],
+                )
+                if not path:
+                    return
+                filename = Path(path).name
+                reference = reference_month_from_filename(filename)
+                payload = Path(path).read_bytes()
+                source_url = MPS_ARCHIVE_BASE + filename
+
+            factors = parse_mps_factor_xlsx(payload, reference_month=reference)
+        except (MPSFactorError, OSError, ValueError) as exc:
+            messagebox.showerror(
+                "Planilha MPS recusada",
+                "A planilha não passou pela conferência. Nenhum fator foi importado.\n\n"
+                f"{exc}",
+                parent=self.root,
+            )
+            return
+
+        start, end = min(factors), max(factors)
+        approved = messagebox.askyesno(
+            "Confirmar fatores oficiais",
+            f"Fonte: Ministério da Previdência Social\n"
+            f"Referência: {reference}\n"
+            f"Competências: {start} a {end}\n"
+            f"Fatores identificados: {len(factors)}\n"
+            f"Arquivo: {filename}\n\n"
+            "A tabela será vinculada exclusivamente ao mês de referência informado. "
+            "Se já existir uma versão para essa referência, o aplicativo pedirá confirmação antes de substituí-la.\n\n"
+            "Deseja importar?",
+            icon="warning",
+            parent=self.root,
+        )
+        if not approved:
+            return
+
+        try:
+            result = importar_planilha_mps(
+                self.db,
+                payload,
+                reference_month=reference,
+                source_url=source_url,
+                original_filename=filename,
+            )
+        except ValueError as exc:
+            message = str(exc)
+            if "já existem" not in message:
+                messagebox.showerror("Importação recusada", message, parent=self.root)
+                return
+            replace = messagebox.askyesno(
+                "Substituir fatores dessa referência?",
+                message
+                + "\n\nDeseja substituir explicitamente os fatores atualmente cadastrados para "
+                + reference
+                + "? A versão e o checksum da nova planilha ficarão registrados.",
+                icon="warning",
+                parent=self.root,
+            )
+            if not replace:
+                return
+            try:
+                result = importar_planilha_mps(
+                    self.db,
+                    payload,
+                    reference_month=reference,
+                    source_url=source_url,
+                    original_filename=filename,
+                    substituir_competencias=True,
+                )
+            except Exception as retry_exc:
+                messagebox.showerror("Importação recusada", str(retry_exc), parent=self.root)
+                return
+        except Exception as exc:
+            messagebox.showerror(
+                "Falha na importação MPS",
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        self.show_regras()
+        if result.get("ja_estava_importado"):
+            messagebox.showinfo(
+                "Fatores já atualizados",
+                f"A tabela MPS de referência {reference} e o mesmo checksum já estão cadastrados. "
+                "Nenhuma alteração foi feita.",
+                parent=self.root,
+            )
+            return
+
+        messagebox.showinfo(
+            "Fatores MPS importados",
+            f"Referência: {result['referencia']}\n"
+            f"Competências: {result['competencia_inicial']} a {result['competencia_final']}\n"
+            f"Fatores importados: {result['fatores_importados']}\n"
+            f"SHA-256 da planilha: {result['sha256_xlsx']}\n"
+            f"Fonte oficial: {result['url_fonte']}\n\n"
+            "A tabela foi cadastrada para a referência mensal informada. "
+            "A importação, isoladamente, não libera RMI: ainda é necessária a validação dos cálculos, "
+            "do divisor, do PBC, dos tetos, dos ajustes ao mínimo e das regras da modalidade.",
+            parent=self.root,
+        )
 
     def _import_official_package(self) -> None:
         """Valida e aplica, em lote, um pacote offline de séries oficiais."""
