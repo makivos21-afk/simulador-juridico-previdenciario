@@ -38,7 +38,7 @@ def _client_with_one_salary(tmp_path):
     return database, client_id
 
 
-def _import_factor(database, tmp_path, factor="1,234567"):
+def _import_factor(database, tmp_path, factor="1,234567", data_referencia="2026-12"):
     csv_path = tmp_path / "fatores.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=["competencia", "fator_correcao"], delimiter=";")
@@ -49,11 +49,11 @@ def _import_factor(database, tmp_path, factor="1,234567"):
         csv_path,
         tipo="FATOR_CORRECAO_SALARIOS",
         codigo_conjunto="FATORES_TESTE",
-        versao="2026-12-v1",
+        versao=f"{data_referencia}-v1",
         descricao="Fatores oficiais usados em teste",
         periodo_inicio="1994-07",
         periodo_fim="1994-07",
-        data_referencia="2026-12",
+        data_referencia=data_referencia,
         orgao="Órgão oficial de teste",
         titulo_fonte="Tabela de fatores de teste",
         url_fonte="https://www.gov.br/teste/fatores",
@@ -61,7 +61,7 @@ def _import_factor(database, tmp_path, factor="1,234567"):
     )
 
 
-def test_analise_cliente_carrega_fator_por_competencia_e_der(tmp_path):
+def test_analise_cliente_carrega_fator_por_competencia_e_mes_da_dib_provisorio(tmp_path):
     database, client_id = _client_with_one_salary(tmp_path)
     _import_factor(database, tmp_path)
 
@@ -70,6 +70,8 @@ def test_analise_cliente_carrega_fator_por_competencia_e_der(tmp_path):
     assert result["mes_referencia_fatores"] == "2026-12"
     assert result["fatores_correcao_disponiveis"] == 1
     assert result["fatores_correcao_ausentes"] == []
+    assert result["fim_pbc"] == "2026-11-30"
+    assert any("Marco do PBC usado nesta prévia" in warning for warning in result["avisos"])
 
 
 def test_analise_cliente_avisa_quando_fator_historico_nao_existe(tmp_path):
@@ -81,3 +83,28 @@ def test_analise_cliente_avisa_quando_fator_historico_nao_existe(tmp_path):
     assert result["fatores_correcao_disponiveis"] == 0
     assert result["fatores_correcao_ausentes"] == ["1994-07"]
     assert any("Faltam fatores oficiais de atualização" in warning for warning in result["avisos"])
+
+
+def test_analise_usa_mes_da_dib_para_buscar_fatores(tmp_path):
+    database, client_id = _client_with_one_salary(tmp_path)
+    database.update_client(client_id, dib="2026-11-15")
+    _import_factor(database, tmp_path, data_referencia="2026-11")
+
+    result = analisar_cliente(database, client_id)
+
+    assert result["mes_referencia_fatores"] == "2026-11"
+    assert result["fim_pbc"] == "2026-11-30"
+    assert result["fatores_correcao_ausentes"] == []
+    assert any("DIB e DER/data de referência estão em meses diferentes" in warning
+               for warning in result["avisos"])
+
+
+def test_analise_avisa_quando_dib_esta_ausente_e_usa_der_provisoriamente(tmp_path):
+    database, client_id = _client_with_one_salary(tmp_path)
+    _import_factor(database, tmp_path)
+
+    result = analisar_cliente(database, client_id)
+
+    assert result["mes_referencia_fatores"] == "2026-12"
+    assert result["fim_pbc"] == "2026-11-30"
+    assert any("DIB não cadastrada" in warning for warning in result["avisos"])

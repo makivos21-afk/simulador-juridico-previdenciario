@@ -169,6 +169,12 @@ def somar_salarios_concomitantes(
     }
 
 
+def fim_mes_anterior(data_iso: str) -> str:
+    """Último dia do mês anterior à data de referência."""
+    data = _d(data_iso)
+    return (data.replace(day=1) - timedelta(days=1)).isoformat()
+
+
 def media_beneficio(
     salarios: Iterable[Salario],
     der: str,
@@ -281,13 +287,18 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                    salario_minimo_por_competencia: Optional[dict[str,int]]=None,
                    expectativa_sobrevida: Optional[Decimal]=None,
                    regra_anual: Optional[dict]=None,
-                   teto_por_competencia: Optional[dict[str,int]]=None) -> list[ResultadoRegra]:
+                   teto_por_competencia: Optional[dict[str,int]]=None,
+                   fim_pbc: Optional[str]=None) -> list[ResultadoRegra]:
     """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
 
     A elegibilidade é uma triagem baseada nos dados fornecidos. RMI só é exibida
     quando cada salário considerado possui fator explícito de correção monetária.
     """
     _d(der)  # valida a data
+    pbc_end = _d(fim_pbc).isoformat() if fim_pbc else fim_mes_anterior(der)
+    max_pbc_end = fim_mes_anterior(der)
+    if _d(pbc_end) > _d(max_pbc_end):
+        raise ValueError("O término do PBC não pode ultrapassar o mês anterior à data-base informada.")
     minimo = salario_minimo_por_competencia or {}
     sexo = segurado.sexo.upper()
     if sexo not in {"M", "F"}:
@@ -334,7 +345,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     tetos = teto_por_competencia or {}
     valid_salaries = [
         s for s in salarios
-        if s.valido and not s.descartar and "1994-07" <= s.competencia <= der[:7]
+        if s.valido and not s.descartar and "1994-07" <= s.competencia <= pbc_end[:7]
         and int(s.valor_centavos) > 0
     ]
     salary_totals_by_month: dict[str, int] = {}
@@ -365,12 +376,12 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     )
     if correction_complete:
         media100 = media_beneficio(
-            salarios, der, "100", teto_por_competencia=tetos
+            salarios, pbc_end, "100", teto_por_competencia=tetos
         )
         # Direito adquirido anterior à EC 103: PBC encerrado no mês anterior
         # à reforma, sem incluir remunerações posteriores na média histórica.
         media80 = media_beneficio(
-            salarios, "2019-10-31", "80", teto_por_competencia=tetos
+            salarios, min(pbc_end, "2019-10-31"), "80", teto_por_competencia=tetos
         )
     else:
         media100 = None
@@ -378,7 +389,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
 
     missing_minimum = sorted({
         s.competencia for s in salarios
-        if s.valido and not s.descartar and "2019-11" <= s.competencia <= der[:7]
+        if s.valido and not s.descartar and "2019-11" <= s.competencia <= pbc_end[:7]
         and s.competencia not in minimo
     })
     out: list[ResultadoRegra] = []

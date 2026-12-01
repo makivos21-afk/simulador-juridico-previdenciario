@@ -239,3 +239,34 @@ def test_rmi_bloqueada_quando_salario_concomitante_somado_fica_abaixo_do_minimo(
         any("complementação, agrupamento" in warning for warning in result.observacoes)
         for result in results
     )
+
+
+def test_fim_mes_anterior_usa_limite_de_calendario():
+    assert fim_mes_anterior("2026-12-01") == "2026-11-30"
+    assert fim_mes_anterior("2024-03-15") == "2024-02-29"
+    assert fim_mes_anterior("2025-01-31") == "2024-12-31"
+
+
+def test_media_e_validacao_pbc_excluem_competencia_do_mes_da_der():
+    pessoa = Segurado("1950-01-01", "M", "1980-01-01")
+    salarios = [
+        Salario("2020-01", 150000, indice_correcao=Decimal("1.00")),
+        Salario("2026-11", 200000, indice_correcao=Decimal("1.00")),
+        # Competência do mês da DER: fora do PBC geral e sem fator cadastrado.
+        Salario("2026-12", 900000, indice_correcao=None),
+    ]
+    minimos = {"2020-01": 103900, "2026-11": 162100}
+    tetos = {"2020-01": 10000000, "2026-11": 10000000}
+    results = avaliar_regras(
+        pessoa,
+        [Periodo("1980-01-01", "2026-12-15")],
+        salarios,
+        "2026-12-15",
+        salario_minimo_por_competencia=minimos,
+        teto_por_competencia=tetos,
+    )
+    assert any(result.media_centavos == 175000 for result in results)
+    assert all(
+        "2026-12" not in " ".join(result.observacoes)
+        for result in results
+    )

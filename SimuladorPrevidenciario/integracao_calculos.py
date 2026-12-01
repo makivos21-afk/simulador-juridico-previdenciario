@@ -20,6 +20,7 @@ from motor_calculo import (
     avaliar_regras,
     carencia_meses,
     dias_contribuicao,
+    fim_mes_anterior,
     idade_em,
 )
 
@@ -254,6 +255,29 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append(
             f"DER não cadastrada. A prévia foi calculada até {referencia}, data atual do computador; isso não equivale a uma DER protocolada."
         )
+    # O fator de atualização é referenciado pelo mês do início do benefício
+    # (DIB), enquanto o PBC geral usa provisoriamente o mês anterior à DER.
+    # A IN 128/2022, art. 222, admite outros marcos (DAT, DII, acidente ou
+    # aquisição de direito), que ainda exigem análise individual nesta versão.
+    data_inicio_beneficio = client.get("dib") or referencia
+    mes_referencia_fatores = date.fromisoformat(data_inicio_beneficio).strftime("%Y-%m")
+    pbc_fim = fim_mes_anterior(referencia)
+    warnings.append(
+        "Marco do PBC usado nesta prévia: mês anterior à DER/data de referência. "
+        "Confirme se o caso exige marco diverso (DAT, DII, acidente ou aquisição do direito), "
+        "conforme art. 222 da IN 128/2022."
+    )
+    if not client.get("dib"):
+        warnings.append(
+            "DIB não cadastrada: para localizar os fatores MPS, foi usado provisoriamente o mês da DER/data de referência. "
+            "Confirme a DIB antes de interpretar a média corrigida."
+        )
+    elif date.fromisoformat(client["dib"]).strftime("%Y-%m") != date.fromisoformat(referencia).strftime("%Y-%m"):
+        warnings.append(
+            "DIB e DER/data de referência estão em meses diferentes. Os fatores foram buscados pela DIB; "
+            "o PBC desta prévia geral termina no mês anterior à DER. Verifique se há DAT, DII ou direito adquirido "
+            "que altere o marco do PBC, conforme art. 222 da IN 128/2022."
+        )
 
     with database.connection() as conn:
         all_links = [dict(r) for r in conn.execute(
@@ -266,7 +290,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         ceiling_rows = conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
         correction_rows = conn.execute(
             "SELECT competencia, fator_correcao FROM fatores_correcao_salarios WHERE data_referencia=?",
-            (referencia[:7],),
+            (mes_referencia_fatores,),
         ).fetchall()
 
     correction_factors = {
@@ -381,7 +405,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
 
     pbc_competencies = sorted({
         item.competencia for item in salaries
-        if "1994-07" <= item.competencia <= referencia[:7]
+        if "1994-07" <= item.competencia <= pbc_fim[:7]
     })
     missing_correction_factors = [
         comp for comp in pbc_competencies if comp not in correction_factors
@@ -389,13 +413,13 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     if missing_correction_factors:
         warnings.append(
             f"Faltam fatores oficiais de atualização para {len(missing_correction_factors)} competência(s) do PBC, "
-            f"na tabela de referência {referencia[:7]}. Exemplos: "
+            f"na tabela da DIB de referência {mes_referencia_fatores}. Exemplos: "
             + ", ".join(missing_correction_factors[:8])
             + ("…" if len(missing_correction_factors) > 8 else ".")
         )
     elif pbc_competencies:
         warnings.append(
-            f"Há fatores de atualização cadastrados para todas as {len(pbc_competencies)} competências do PBC na referência {referencia[:7]}; "
+            f"Há fatores de atualização cadastrados para todas as {len(pbc_competencies)} competências do PBC na referência da DIB {mes_referencia_fatores}; "
             "isso ainda não libera RMI, que depende de tetos, ajustes pós-2019 e homologação do cálculo."
         )
 
@@ -429,6 +453,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         minimums,
         regra_anual=annual_rule,
         teto_por_competencia=ceilings,
+        fim_pbc=pbc_fim,
     )
 
     return {
@@ -445,7 +470,8 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "remuneracoes_revisadas": len(salaries),
         "fatores_correcao_disponiveis": len(correction_factors),
         "fatores_correcao_ausentes": missing_correction_factors,
-        "mes_referencia_fatores": referencia[:7],
+        "mes_referencia_fatores": mes_referencia_fatores,
+        "fim_pbc": pbc_fim,
         "regras": rules,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
