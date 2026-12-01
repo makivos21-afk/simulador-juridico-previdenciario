@@ -249,10 +249,24 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
 
     referencia = data_referencia or client.get("der") or date.today().isoformat()
     date.fromisoformat(referencia)
+    factor_reference = client.get("dib") or referencia
+    date.fromisoformat(factor_reference)
+    correction_reference_month = factor_reference[:7]
+    dates_month_conflict = (
+        bool(client.get("dib"))
+        and client.get("dib")[:7] != referencia[:7]
+    )
     warnings: list[str] = []
     if not client.get("der") and not data_referencia:
         warnings.append(
             f"DER não cadastrada. A prévia foi calculada até {referencia}, data atual do computador; isso não equivale a uma DER protocolada."
+        )
+    if dates_month_conflict:
+        warnings.append(
+            f"DIB ({client.get('dib')}) e data de análise/DER ({referencia}) estão em meses diferentes. "
+            "Os fatores MPS dependem do mês de início do benefício, enquanto tempo, idade e requisitos desta prévia "
+            "foram avaliados na data de análise. A correção monetária e a RMI ficam bloqueadas até conferir a DIB, "
+            "a DER e o período básico de cálculo."
         )
 
     with database.connection() as conn:
@@ -264,10 +278,13 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         ).fetchall()]
         minimum_rows = conn.execute("SELECT competencia, valor_centavos FROM salario_minimo").fetchall()
         ceiling_rows = conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
-        correction_rows = conn.execute(
-            "SELECT competencia, fator_correcao FROM fatores_correcao_salarios WHERE data_referencia=?",
-            (referencia[:7],),
-        ).fetchall()
+        correction_rows = (
+            conn.execute(
+                "SELECT competencia, fator_correcao FROM fatores_correcao_salarios WHERE data_referencia=?",
+                (correction_reference_month,),
+            ).fetchall()
+            if not dates_month_conflict else []
+        )
 
     correction_factors = {
         r["competencia"]: Decimal(str(r["fator_correcao"])) for r in correction_rows
@@ -445,7 +462,8 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "remuneracoes_revisadas": len(salaries),
         "fatores_correcao_disponiveis": len(correction_factors),
         "fatores_correcao_ausentes": missing_correction_factors,
-        "mes_referencia_fatores": referencia[:7],
+        "mes_referencia_fatores": correction_reference_month,
+        "divergencia_mes_der_dib": dates_month_conflict,
         "regras": rules,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
