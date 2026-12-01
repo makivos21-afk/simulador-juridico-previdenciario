@@ -10,7 +10,7 @@ O build nativo do Windows usa PyInstaller + Inno Setup 6. O script build_windows
 - Oferecer atalho na Área de Trabalho, marcado por padrão na primeira instalação.
 - Oferecer abertura do aplicativo ao concluir a instalação.
 - Manter banco SQLite, PDFs CNIS, documentos e backups em %LOCALAPPDATA%\SimuladorPrevidenciario, fora da pasta do programa.
-- Preservar os dados por padrão durante a desinstalação. A exclusão exige duas confirmações explícitas.
+- Preservar os dados por padrão durante a desinstalação. A exclusão exige duas confirmações explícitas. Em execução silenciosa de automação, ambas usam resposta padrão NÃO, sem bloquear o processo nem autorizar exclusão.
 
 ## Arquivo esperado
 
