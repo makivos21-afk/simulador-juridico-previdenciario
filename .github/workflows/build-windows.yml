@@ -1,0 +1,57 @@
+name: Build instalador Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Preparar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: SimuladorPrevidenciario/requirements.txt
+
+      - name: Instalar dependências e testar
+        working-directory: SimuladorPrevidenciario
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m py_compile app.py database.py leitor_cnis.py motor_calculo.py integracao_calculos.py gerador_pdf.py restauracao_backup.py restaurar_backup.py
+          python -m pytest -q
+
+      - name: Empacotar aplicativo
+        working-directory: SimuladorPrevidenciario
+        shell: pwsh
+        run: python -m PyInstaller --noconfirm --clean SimuladorJuridicoPrevidenciario.spec
+
+      - name: Instalar Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+
+      - name: Criar instalador EXE
+        working-directory: SimuladorPrevidenciario
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\windows.iss
+
+      - name: Publicar artefato de instalação
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: SimuladorPrevidenciario/release-assets/*.exe
+          if-no-files-found: error
+          retention-days: 30
