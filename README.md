@@ -29,13 +29,13 @@ Os dados de clientes e documentos são armazenados localmente, fora do diretóri
 
 ## Testes automatizados
 
-O commit `96b424ba2c1cd0a26773a300d8a67d67e0799339` passou pela suíte Python 3.12 no GitHub Actions: **153 testes aprovados e 2 avisos**. A validação automatizada não substitui testes com CNIS reais anonimizados, conferência dos PDFs originais ou homologação jurídica e matemática.
+O commit principal `371835e62645ac228d722a1f93dc7fd4d6f5adc7` passou pela suíte Python 3.12 no GitHub Actions: **153 testes aprovados e 2 avisos** (execução [46770532135](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46770532135)). A validação automatizada não substitui testes com CNIS reais anonimizados, conferência dos PDFs originais ou homologação jurídica e matemática.
 
 ## Instalador Windows
 
 O build usa PyInstaller e Inno Setup. O instalador registra a desinstalação no Windows, cria atalhos no Menu Iniciar e na Área de Trabalho e preserva o banco e os documentos por padrão. A exclusão de dados na desinstalação requer duas confirmações explícitas.
 
-O workflow também inclui um smoke test PowerShell em runner descartável: instala o programa em diretório temporário, verifica o registro de desinstalação e os atalhos, cria um arquivo-sentinela fictício e verifica que a desinstalação padrão remova o programa sem apagar a pasta de dados. A primeira execução dessa verificação está em andamento na execução [46769709056](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46769709056); até sua conclusão, o teste não deve ser considerado aprovado.
+O workflow também inclui um smoke test PowerShell em runner descartável: instala o programa em diretório temporário, verifica o registro de desinstalação e os atalhos, cria um arquivo-sentinela fictício e verifica que a desinstalação padrão remova o programa sem apagar a pasta de dados. A primeira tentativa foi cancelada quando uma nova versão entrou na fila. A execução atual é [46770532164](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46770532164); até sua conclusão, o smoke test não deve ser considerado aprovado.
 
 **Compilação Windows 0.5.0-dev:** o job Windows da execução [46757744844](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46757744844) terminou com sucesso e publicou o artefato `instalador-windows`. O ZIP tem 167.994.332 bytes e SHA-256 `696b4542426466e71174050d6b5b31c93ce35653ac06dab4b2855680e5b5aa0a`. A compilação foi verificada, mas ainda faltam instalação, atualização e desinstalação validadas em Windows limpo.
 
