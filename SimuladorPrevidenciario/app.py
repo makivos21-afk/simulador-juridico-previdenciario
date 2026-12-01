@@ -26,6 +26,7 @@ from leitor_cnis import CNISReaderError, read_cnis, save_to_database
 from integracao_calculos import analisar_cliente
 from gerador_pdf import gerar_relatorio_previdenciario
 from restaurar_backup import restaurar_backup
+from importador_tabelas import importar_tabela_csv
 
 try:  # usa a janela CustomTkinter quando a dependência está instalada
     import customtkinter as ctk  # type: ignore
@@ -1098,6 +1099,7 @@ class PrevidenciarioApp:
         source_bar = tk.Frame(page, bg=BG)
         source_bar.pack(fill="x", pady=(8, 0))
         ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
+        ttk.Button(source_bar, text="Importar tabela oficial CSV", command=self._import_reference_table_csv).pack(side="left", padx=(8, 0))
         tree.bind("<Double-1>", lambda _event: self._open_reference_source(tree))
         warning = tk.Frame(page, bg="#FFF7E6", highlightbackground="#F0D69B", highlightthickness=1, padx=16, pady=14)
         warning.pack(fill="x", pady=(14, 0))
@@ -1109,6 +1111,80 @@ class PrevidenciarioApp:
                   "Por isso, a interface não libera RMI definitiva nem fator previdenciário como resultado válido."),
             bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9), wraplength=980, justify="left",
         ).pack(anchor="w", pady=(6, 0))
+
+    def _import_reference_table_csv(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Selecionar tabela oficial em CSV",
+            filetypes=[("Planilha CSV", "*.csv"), ("Todos os arquivos", "*.*")],
+        )
+        if not path:
+            return
+
+        fields = [
+            {"key": "tipo", "label": "Tipo de tabela", "type": "combo",
+             "values": ["INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS", "TABUA_MORTALIDADE"],
+             "default": "INPC_MENSAL"},
+            {"key": "codigo_conjunto", "label": "Código do conjunto"},
+            {"key": "versao", "label": "Versão (ex.: 2026-v1)"},
+            {"key": "descricao", "label": "Descrição"},
+            {"key": "periodo_inicio", "label": "Período inicial (AAAA-MM ou ano)"},
+            {"key": "periodo_fim", "label": "Período final (AAAA-MM ou ano)"},
+            {"key": "orgao", "label": "Órgão oficial"},
+            {"key": "titulo_fonte", "label": "Título da publicação"},
+            {"key": "url_fonte", "label": "URL oficial HTTPS"},
+            {"key": "data_publicacao", "label": "Data publicação (opcional)"},
+            {"key": "fundamento_legal", "label": "Fundamento legal (opcional)"},
+        ]
+        dialog = FormDialog(self.root, "Identificação e procedência da tabela", fields)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+
+        metadata = dict(dialog.result)
+        metadata["oficial"] = True  # o importador também exige domínio gov.br
+        try:
+            result = importar_tabela_csv(self.db, path, **metadata)
+        except ValueError as exc:
+            message = str(exc)
+            if "já existem" in message:
+                replace = messagebox.askyesno(
+                    "Competências já cadastradas",
+                    message + "\n\nDeseja substituir os valores dessas competências pelo CSV selecionado? "
+                    "A fonte, a versão e o checksum ficarão registrados no histórico do conjunto.",
+                    icon="warning",
+                    parent=self.root,
+                )
+                if not replace:
+                    return
+                try:
+                    result = importar_tabela_csv(self.db, path, substituir_competencias=True, **metadata)
+                except Exception as retry_exc:
+                    messagebox.showerror("Importação recusada", str(retry_exc), parent=self.root)
+                    return
+            else:
+                messagebox.showerror("Importação recusada", message, parent=self.root)
+                return
+        except Exception as exc:
+            messagebox.showerror(
+                "Falha ao importar tabela",
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        self.show_regras()
+        messagebox.showinfo(
+            "Tabela importada",
+            f"Tipo: {result['tipo']}\n"
+            f"Registros: {result['registros_importados']}\n"
+            f"Período/faixa: {result['periodo_inicio']} a {result['periodo_fim']}\n"
+            f"Status: {result['status']}\n"
+            f"SHA-256: {result['sha256']}\n\n"
+            "A indicação de cobertura vale somente para o período/faixa declarado; "
+            "não significa que toda a história necessária para calcular RMI esteja completa.",
+            parent=self.root,
+        )
 
     def _open_reference_source(self, tree: ttk.Treeview) -> None:
         selection = tree.selection()
