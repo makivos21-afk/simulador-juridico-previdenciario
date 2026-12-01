@@ -59,11 +59,12 @@ def test_pdf_digital_nao_invoca_ocr(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setattr(leitor_cnis, "_create_ocr_engine", fail_if_called)
 
-    text, pages, warnings, ocr_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
+    text, pages, warnings, ocr_pages, requested_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
 
     assert pages == 1
     assert "EXTRATO PREVIDENCIARIO CNIS" in text
     assert ocr_pages == []
+    assert requested_pages == []
     assert rejected == []
     assert not any("OCR local executado" in warning for warning in warnings)
 
@@ -92,12 +93,13 @@ def test_pdf_digitalizado_usa_ocr_e_registra_linhas_rejeitadas(tmp_path: Path, m
 
     monkeypatch.setattr(leitor_cnis, "_run_page_ocr", fake_ocr)
 
-    text, pages, warnings, ocr_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
+    text, pages, warnings, ocr_pages, requested_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
 
     assert pages == 1
     assert "01/2020" in text
     assert "1.500,00" not in text
     assert ocr_pages == [1]
+    assert requested_pages == [1]
     assert rejected[0]["confianca"] == 0.71
     assert any("confiança máxima MÉDIA" in warning for warning in warnings)
     assert any("não foram usadas na extração estruturada" in warning for warning in warnings)
@@ -166,12 +168,13 @@ def test_pdf_misto_com_texto_parcial_e_imagem_de_fundo_tambem_usa_ocr(tmp_path: 
 
     monkeypatch.setattr(leitor_cnis, "_run_page_ocr", fake_ocr)
 
-    text, pages, warnings, ocr_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
+    text, pages, warnings, ocr_pages, requested_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
 
     assert pages == 1
     assert len(text.replace(" ", "")) >= 80
     assert calls == [1]
     assert ocr_pages == [1]
+    assert requested_pages == [1]
     assert "01/2020" in text
     assert rejected == []
     assert any("área relevante" in warning for warning in warnings)
@@ -192,7 +195,7 @@ def test_dados_de_pagina_ocr_nunca_recebem_confianca_alta(tmp_path: Path, monkey
     monkeypatch.setattr(
         leitor_cnis,
         "_extract_pdf_text_details",
-        lambda _path: (extracted, 1, [], [1], []),
+        lambda _path: (extracted, 1, [], [1], [1], []),
     )
 
     result = leitor_cnis.read_cnis(pdf_path)
@@ -201,4 +204,40 @@ def test_dados_de_pagina_ocr_nunca_recebem_confianca_alta(tmp_path: Path, monkey
     assert result.remuneracoes[0].salario_contribuicao_centavos == 150000
     assert result.remuneracoes[0].confianca == "MEDIA"
     assert result.paginas_ocr == [1]
+    assert result.paginas_ocr_solicitadas == [1]
     assert result.to_dict()["paginas_ocr"] == [1]
+    assert result.to_dict()["paginas_ocr_solicitadas"] == [1]
+
+def test_pdf_misto_registra_ocr_solicitado_quando_motor_falha(tmp_path: Path, monkeypatch) -> None:
+    from io import BytesIO
+    from PIL import Image
+
+    pdf_path = tmp_path / "cnis-misto-ocr-falhou.pdf"
+    buffer = BytesIO()
+    Image.new("RGB", (600, 800), "white").save(buffer, format="PNG")
+
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_image(page.rect, stream=buffer.getvalue())
+    page.insert_text(
+        (35, 50),
+        "EXTRATO PREVIDENCIARIO CNIS " + ("TEXTO PARCIAL EXTRAIDO " * 8),
+    )
+    document.save(pdf_path)
+    document.close()
+
+    def fail_engine():
+        raise leitor_cnis.CNISReaderError("O mecanismo OCR local não está instalado.")
+
+    monkeypatch.setattr(leitor_cnis, "_create_ocr_engine", fail_engine)
+
+    text, pages, warnings, ocr_pages, requested_pages, rejected = (
+        leitor_cnis._extract_pdf_text_details(pdf_path)
+    )
+
+    assert "EXTRATO PREVIDENCIARIO CNIS" in text
+    assert pages == 1
+    assert ocr_pages == []
+    assert requested_pages == [1]
+    assert rejected == []
+    assert any("OCR local não está instalado" in warning for warning in warnings)
