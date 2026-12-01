@@ -491,15 +491,21 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         link_id = row.get("vinculo_id")
         if link_id is not None and int(link_id) not in selected_link_ids:
             continue
+
+        # Conta a ausência mesmo quando o registro ainda está pendente de revisão.
+        # A marcação REVISADO, por si só, nunca transforma salário ausente em zero válido.
+        salary_missing = (
+            bool(row.get("salario_contribuicao_ausente"))
+            or int(row.get("valor_centavos") or 0) <= 0
+        )
+        if salary_missing:
+            missing_salary_values += 1
         if row.get("status_validacao") != "REVISADO":
             pending_salaries += 1
             continue
-        if row.get("salario_contribuicao_ausente"):
-            missing_salary_values += 1
+        if salary_missing:
             continue
-        if int(row.get("valor_centavos") or 0) <= 0:
-            missing_salary_values += 1
-            continue
+
         salaries.append(Salario(
             competencia=row["competencia"],
             valor_centavos=int(row["valor_centavos"]),
@@ -584,6 +590,9 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "vinculos_selecionados": len(periods),
         "vinculos_pendentes": pending_links,
         "remuneracoes_revisadas": len(salaries),
+        "competencias_pendentes_revisao": pending_salaries,
+        "competencias_sem_salario_identificado": missing_salary_values,
+        "competencias_excluidas": excluded_salaries,
         "fatores_correcao_disponiveis": len(correction_factors),
         "fatores_correcao_ausentes": missing_correction_factors,
         "mes_referencia_fatores": mes_referencia_fatores,
