@@ -43,8 +43,8 @@ def test_migracao_adiciona_campos_pbc_sem_apagar_clientes_antigos(tmp_path):
     assert client["pbc_data"] is None
 
 
-def test_novo_cliente_pode_registrar_marco_dat():
-    database = Database(":memory:")
+def test_novo_cliente_pode_registrar_marco_dat(tmp_path):
+    database = Database(tmp_path / "dat.sqlite3")
     database.initialize(seed=False)
     client_id = database.add_client(
         nome="Cliente DAT",
@@ -60,8 +60,8 @@ def test_novo_cliente_pode_registrar_marco_dat():
     assert client["pbc_data"] == "2026-10-15"
 
 
-def test_marco_direito_adquirido_preenche_data_normativa():
-    database = Database(":memory:")
+def test_marco_direito_adquirido_preenche_data_normativa(tmp_path):
+    database = Database(tmp_path / "direito.sqlite3")
     database.initialize(seed=False)
     client_id = database.add_client(
         nome="Cliente EC103",
@@ -75,8 +75,8 @@ def test_marco_direito_adquirido_preenche_data_normativa():
     assert client["pbc_data"] == "2019-11-13"
 
 
-def test_bloqueia_marco_de_pbc_desconhecido():
-    database = Database(":memory:")
+def test_bloqueia_marco_de_pbc_desconhecido(tmp_path):
+    database = Database(tmp_path / "invalid.sqlite3")
     database.initialize(seed=False)
     with pytest.raises(ValueError, match="Marco do PBC inválido"):
         database.add_client(
