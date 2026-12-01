@@ -26,3 +26,20 @@ def test_migracao_de_campos_de_beneficio_e_idempotente(tmp_path):
 
     assert columns.count("especie_beneficio") == 1
     assert columns.count("situacao_beneficio") == 1
+
+
+
+def test_schema_registra_aliquota_categoria_e_plano_contributivo(tmp_path):
+    database = Database(tmp_path / "cliente.sqlite3")
+    database.initialize(seed=False)
+    database.initialize(seed=False)
+
+    with database.connection() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(remuneracoes)")}
+        version = conn.execute(
+            "SELECT valor FROM app_meta WHERE chave='schema_version'"
+        ).fetchone()["valor"]
+
+    assert {"aliquota_bps", "categoria_contribuicao", "plano_contribuicao"} <= columns
+    assert version == str(SCHEMA_VERSION)
+    assert SCHEMA_VERSION >= 6
