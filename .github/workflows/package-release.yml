@@ -1,5 +1,10 @@
 name: Pacotes de instalação
 
+# Evita empilhar instaladores de commits antigos; mantém o pacote mais recente da branch.
+concurrency:
+  group: pacotes-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
