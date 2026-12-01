@@ -98,6 +98,13 @@ SOURCES = {
         "data_publicacao": "2026-11-26",
         "observacoes": "Cronograma oficial para a progressão anual da pontuação e da idade mínima progressiva, incluindo valores de 2026 a 2033.",
     },
+    "MPS_FATORES_ATUALIZACAO_SALARIO_BENEFICIO": {
+        "orgao": "Ministério da Previdência Social",
+        "titulo": "Índice de atualização das contribuições para cálculo do salário-de-benefício — arquivos mensais",
+        "url": "https://www.gov.br/previdencia/pt-br/assuntos/previdencia-social/legislacao/indice-de-atualizacao-das-contribuicoes-para-calculo-do-salario-de-beneficio",
+        "data_publicacao": "2025-01-08",
+        "observacoes": "Página oficial do MPS, fundamentada no art. 33 do Decreto 3.048/1999. Atualizada em 16/11/2026. Lista arquivos mensais de fatores de atualização; em 2026 estão disponíveis janeiro a novembro. A tabela deve ser importada para cada mês de referência, com conferência do arquivo original e checksum.",
+    },
     "IBGE_SIDRA_INPC_1736": {
         "orgao": "IBGE — Sistema IBGE de Recuperação Automática (SIDRA)",
         "titulo": "Tabela SIDRA 1736 — INPC, série histórica com número-índice (base dezembro de 1993 = 100)",
