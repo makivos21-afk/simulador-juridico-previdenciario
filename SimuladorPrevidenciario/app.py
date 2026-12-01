@@ -844,13 +844,23 @@ class PrevidenciarioApp:
                 )
             saved = save_to_database(result, int(self.selected_client_id), database=self.db)
             self._set_client(int(self.selected_client_id))
+            ocr_summary = ""
+            if saved.get("paginas_ocr"):
+                ocr_summary = (
+                    "Páginas processadas por OCR local: "
+                    + ", ".join(str(number) for number in saved["paginas_ocr"])
+                    + "\\nLinhas abaixo da confiança mínima, preservadas para auditoria: "
+                    + str(saved.get("linhas_ocr_rejeitadas", 0))
+                    + "\\n"
+                )
             detail = (
-                f"Documento registrado como pendente de revisão.\n\n"
-                f"Vínculos incluídos: {saved['vinculos_inseridos']}\n"
-                f"Remunerações incluídas: {saved['remuneracoes_inseridas']}\n"
-                f"PDF original copiado para a pasta de dados do aplicativo:\n{saved['arquivo_armazenado']}\n"
-                f"Registros ignorados por falta de dados essenciais: {saved['vinculos_ignorados'] + saved['remuneracoes_ignoradas']}\n"
-                f"Páginas lidas: {result.paginas}\n\n"
+                f"Documento registrado como pendente de revisão.\\n\\n"
+                f"Vínculos incluídos: {saved['vinculos_inseridos']}\\n"
+                f"Remunerações incluídas: {saved['remuneracoes_inseridas']}\\n"
+                f"PDF original copiado para a pasta de dados do aplicativo:\\n{saved['arquivo_armazenado']}\\n"
+                f"Registros ignorados por falta de dados essenciais: {saved['vinculos_ignorados'] + saved['remuneracoes_ignoradas']}\\n"
+                f"Páginas lidas: {result.paginas}\\n"
+                f"{ocr_summary}\\n"
                 "Nada foi incluído automaticamente no cálculo."
             )
             if result.avisos:
