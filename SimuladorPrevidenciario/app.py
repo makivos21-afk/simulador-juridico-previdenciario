@@ -486,8 +486,7 @@ class PrevidenciarioApp:
 
         try:
             result = restaurar_backup(path, self.db, criar_backup_seguranca=True)
-            # Reaplica migrações aditivas e reabre a base restaurada.
-            self.db.initialize(seed=True)
+            # A rotina de restauração já reaplicou as migrações e validou o SQLite.
             self._set_client(None)
             self._select_first_client()
             self.show_dashboard()
