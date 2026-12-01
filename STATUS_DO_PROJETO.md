@@ -32,7 +32,7 @@ A suíte automatizada Python 3.12 foi executada com sucesso no commit `2b59d3fa5
 
 As execuções anteriores de 53 testes e os resultados intermediários com falhas pertencem a commits anteriores; não devem ser usados como retrato da situação atual. A última execução válida da etapa PBC é a de 133 testes aprovados.
 
-Nenhum instalador Windows/macOS foi confirmado como gerado e testado nesta revisão. O script e os workflows de empacotamento existem, mas precisam de execução concluída, instalação limpa e testes de desinstalação/atualização.
+Instalador Windows 0.5.0-dev: geração confirmada no GitHub Actions, execução 46729082578, commit de origem 1e38653700d8c60ecb7e5873b6b6061760b36467. O executável gerado tem SHA-256 `2af00b488938d77e46b83fb45ebaf3730ded3fc235de4b2dd389a22a01222121`. A compilação passou, mas o instalador ainda NÃO foi homologado por instalação real em Windows limpo, atualização, registro em Aplicativos Instalados e desinstalação com preservação/exclusão de dados. O job macOS ainda não concluiu.
 
 ## Ainda não homologado ou incompleto
 
