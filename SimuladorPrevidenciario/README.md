@@ -5,7 +5,9 @@ Aplicativo desktop local para organizar CNIS e apoiar a análise previdenciária
 ## O que está implementado no código
 
 - Banco SQLite local, cadastro de clientes, vínculos, remunerações, documentos e histórico de alterações.
-- Leitor de PDF CNIS pesquisável, com texto bruto, indicadores, avisos, hash do arquivo e preservação do PDF original.
+- Leitor de PDF CNIS pesquisável e digitalizado: usa a camada de texto quando disponível e OCR local por página para páginas com pouco texto, inclusive em PDFs mistos; preserva o PDF original, hash, páginas processadas e avisos.
+- OCR local em português com RapidOCR/ONNX Runtime. Linhas com confiança inferior a 90% são excluídas da extração estruturada e mantidas no registro de auditoria; registros extraídos por OCR têm confiança máxima MÉDIA e continuam pendentes de revisão profissional. A pontuação do OCR é apenas um filtro técnico, não certifica a exatidão do dado.
+- Empacotamento Windows/macOS inclui os modelos e o runtime do OCR para processamento local, sem enviar o CNIS a serviços externos.
 - Preservação de competências em tabelas de remunerações/contribuições mesmo quando o salário não está legível; o valor fica ausente, com confiança baixa e revisão pendente, sem participar automaticamente dos cálculos.
 - Importação de vínculos e competências pendentes de revisão; os registros não entram automaticamente nos cálculos.
 - Interface desktop com telas de clientes, vínculos, competências, documentos, bases jurídicas e planejamento.
@@ -36,7 +38,7 @@ O banco, os CNIS, os documentos e os backups não devem ser enviados ao GitHub. 
 
 A configuração Inno Setup e o script de empacotamento Windows estão em installer/. O script executa compilação e testes antes de gerar o instalador. O instalador está preparado para criar atalho no Menu Iniciar e, opcionalmente, na Área de Trabalho; na desinstalação, preserva os dados por padrão e exige duas confirmações para apagá-los.
 
-O workflow package-release.yml prepara artefatos Windows e macOS por execução manual ou tag de versão. Em 01/12/2026, o instalador Windows 0.5.0-dev foi gerado com sucesso e publicado no artefato da [execução 46729082578](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46729082578). Ainda faltam testes de instalação, atualização e desinstalação em Windows limpo. O pacote macOS dessa execução ainda não foi concluído. Não considerar o instalador homologado para distribuição até esses testes.
+O workflow package-release.yml prepara artefatos Windows e macOS por execução manual ou tag de versão. Os scripts agora incluem os modelos RapidOCR e ONNX Runtime no pacote. A compilação da revisão com OCR deve ser acompanhada na aba Actions; não reutilize instaladores de revisões anteriores. Ainda faltam testes de instalação, atualização e desinstalação em Windows limpo e validação do pacote macOS em equipamento compatível. Não considerar o instalador homologado para distribuição até esses testes.
 
 ## O que ainda impede uma versão previdenciária definitiva
 
@@ -48,7 +50,7 @@ O workflow package-release.yml prepara artefatos Windows e macOS por execução 
 - Descarte de salários com revalidação de carência, coeficiente e melhor benefício.
 - Complementação/agrupamento abaixo do mínimo, descarte com revalidação de carência e coeficiente, DIB, cálculo de atrasados e atualização de valores devidos.
 - Importação e conferência de séries oficiais históricas completas.
-- Validação do leitor em diferentes leiautes reais e pesquisáveis de CNIS; OCR ainda não está implementado.
+- Homologação do OCR com CNIS anonimizados de diferentes leiautes e qualidades de digitalização, especialmente conferência de números, datas, competências, salários e vínculos. O OCR foi integrado e possui testes automatizados, mas ainda não substitui a conferência do documento original.
 - Testes de interface e instalação/desinstalação em Windows/macOS, incluindo cenários de falha e atualização.
 
 ## Desenvolvimento
