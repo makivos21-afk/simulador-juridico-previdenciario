@@ -1,0 +1,1215 @@
+"""Interface desktop do Simulador Jurídico Previdenciário.
+
+Etapa 4 — primeira interface integrada.
+
+A interface não concede benefícios nem substitui análise profissional. Os dados
+extraídos do CNIS ficam pendentes de revisão. Os módulos de cálculo ainda não são
+apresentados como aptos a emitir RMI ou parecer definitivo.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tkinter as tk
+import webbrowser
+from datetime import date, datetime
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Any, Optional
+
+from database import Database
+from leitor_cnis import CNISReaderError, read_cnis, save_to_database
+from integracao_calculos import analisar_cliente
+from gerador_pdf import gerar_relatorio_previdenciario
+
+try:  # usa a janela CustomTkinter quando a dependência está instalada
+    import customtkinter as ctk  # type: ignore
+except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
+    ctk = None
+
+APP_NAME = "Simulador Jurídico Previdenciário"
+APP_VERSION = "0.4.0-dev"
+BG = "#F3F6FA"
+PANEL = "#FFFFFF"
+NAV = "#14233F"
+NAV_ACTIVE = "#243B61"
+TEXT = "#18263D"
+MUTED = "#65748B"
+ACCENT = "#2463A6"
+GREEN = "#1F7A56"
+RED = "#B54747"
+BORDER = "#DCE3EC"
+
+
+def digits(value: Optional[str]) -> str:
+    return re.sub(r"\D", "", value or "")
+
+
+def money(cents: Optional[int]) -> str:
+    if cents is None:
+        return "—"
+    value = int(cents) / 100
+    return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def iso_date_or_none(value: str, label: str, required: bool = False) -> Optional[str]:
+    raw = value.strip()
+    if not raw:
+        if required:
+            raise ValueError(f"Informe {label} no formato AAAA-MM-DD.")
+        return None
+    try:
+        return date.fromisoformat(raw).isoformat()
+    except ValueError as exc:
+        raise ValueError(f"{label} deve estar no formato AAAA-MM-DD.") from exc
+
+
+def month_or_raise(value: str) -> str:
+    raw = value.strip()
+    if not re.fullmatch(r"\d{4}-\d{2}", raw):
+        raise ValueError("A competência deve estar no formato AAAA-MM.")
+    year, month = (int(part) for part in raw.split("-"))
+    if month < 1 or month > 12:
+        raise ValueError("Mês de competência inválido.")
+    return raw
+
+
+class FormDialog(tk.Toplevel):
+    """Diálogo simples de formulário; recebe campos definidos pelo chamador."""
+
+    def __init__(self, parent: tk.Misc, title: str, fields: list[dict[str, Any]], initial: Optional[dict[str, Any]] = None):
+        super().__init__(parent)
+        self.title(title)
+        self.configure(bg=BG)
+        self.resizable(False, False)
+        self.result: Optional[dict[str, Any]] = None
+        self.vars: dict[str, tk.Variable] = {}
+        initial = initial or {}
+
+        outer = tk.Frame(self, bg=PANEL, padx=22, pady=20, highlightbackground=BORDER, highlightthickness=1)
+        outer.pack(fill="both", expand=True, padx=14, pady=14)
+        outer.grid_columnconfigure(1, weight=1)
+
+        grid_row = 0
+        for field in fields:
+            key = field["key"]
+            label = tk.Label(outer, text=field["label"], bg=PANEL, fg=TEXT, font=("Segoe UI", 9, "bold"))
+            label.grid(row=grid_row, column=0, sticky="w", padx=(0, 16), pady=7)
+            kind = field.get("type", "entry")
+            default = initial.get(key, field.get("default", ""))
+            if kind == "combo":
+                var = tk.StringVar(value=str(default or ""))
+                widget = ttk.Combobox(outer, textvariable=var, values=field.get("values", []), state="readonly", width=38)
+            elif kind == "check":
+                var = tk.BooleanVar(value=bool(default))
+                widget = ttk.Checkbutton(outer, variable=var, text=field.get("check_text", "Sim"))
+            elif kind == "text":
+                var = tk.StringVar(value=str(default or ""))
+                widget = tk.Text(outer, width=42, height=4, font=("Segoe UI", 9), relief="solid", bd=1)
+                widget.insert("1.0", str(default or ""))
+                self.vars[key] = var
+                widget.grid(row=grid_row, column=1, sticky="ew", pady=5)
+                setattr(self, f"_text_{key}", widget)
+                grid_row += 1
+                continue
+            else:
+                var = tk.StringVar(value=str(default or ""))
+                widget = ttk.Entry(outer, textvariable=var, width=42)
+            self.vars[key] = var
+            widget.grid(row=grid_row, column=1, sticky="ew", pady=5)
+            grid_row += 1
+            if field.get("hint"):
+                tk.Label(outer, text=field["hint"], bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).grid(
+                    row=grid_row, column=1, sticky="w", pady=(0, 3)
+                )
+                grid_row += 1
+
+        buttons = tk.Frame(outer, bg=PANEL)
+        buttons.grid(row=grid_row + 1, column=0, columnspan=2, sticky="e", pady=(18, 0))
+        ttk.Button(buttons, text="Cancelar", command=self.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(buttons, text="Salvar", command=self._save).pack(side="right")
+        self.transient(parent)
+        self.grab_set()
+        self.update_idletasks()
+        x = parent.winfo_rootx() + max(20, (parent.winfo_width() - self.winfo_width()) // 2)
+        y = parent.winfo_rooty() + max(20, (parent.winfo_height() - self.winfo_height()) // 2)
+        self.geometry(f"+{x}+{y}")
+
+    def _save(self) -> None:
+        result: dict[str, Any] = {}
+        for key, var in self.vars.items():
+            if hasattr(self, f"_text_{key}"):
+                result[key] = getattr(self, f"_text_{key}").get("1.0", "end-1c").strip()
+            else:
+                result[key] = var.get()
+        self.result = result
+        self.destroy()
+
+
+class PrevidenciarioApp:
+    def __init__(self) -> None:
+        self.db = Database()
+        self.db.initialize(seed=True)
+        self.root = ctk.CTk() if ctk else tk.Tk()
+        if ctk:
+            try:
+                ctk.set_appearance_mode("light")
+                ctk.set_default_color_theme("blue")
+                self.root.configure(fg_color=BG)
+            except Exception:
+                pass
+        else:
+            self.root.configure(bg=BG)
+        self.root.title(f"{APP_NAME}  |  {APP_VERSION}")
+        self.root.geometry("1320x820")
+        self.root.minsize(1120, 700)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        self.selected_client_id: Optional[int] = None
+        self.selected_client: Optional[dict[str, Any]] = None
+        self.current_view = "dashboard"
+        self.content: Optional[tk.Frame] = None
+        self._style()
+        self._build_shell()
+        self._select_first_client()
+        self.show_dashboard()
+
+    def _style(self) -> None:
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure("Treeview", font=("Segoe UI", 9), rowheight=29, background="#FFFFFF", fieldbackground="#FFFFFF", foreground=TEXT)
+        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"), background="#EAF0F7", foreground=TEXT, relief="flat")
+        style.map("Treeview", background=[("selected", "#DCEBFA")], foreground=[("selected", TEXT)])
+        style.configure("TButton", font=("Segoe UI", 9), padding=(10, 7))
+        style.configure("TEntry", padding=7)
+        style.configure("TCombobox", padding=6)
+
+    def _build_shell(self) -> None:
+        self.root.grid_rowconfigure(0, weight=1)
+        self.root.grid_columnconfigure(1, weight=1)
+
+        self.sidebar = tk.Frame(self.root, bg=NAV, width=238)
+        self.sidebar.grid(row=0, column=0, sticky="nsw")
+        self.sidebar.grid_propagate(False)
+        tk.Label(self.sidebar, text="PREV", bg=NAV, fg="#FFFFFF", font=("Segoe UI", 22, "bold")).pack(anchor="w", padx=22, pady=(25, 0))
+        tk.Label(self.sidebar, text="SIMULADOR JURÍDICO", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=24, pady=(0, 28))
+        self.nav_buttons: dict[str, tk.Button] = {}
+        entries = [
+            ("dashboard", "Visão geral"),
+            ("clients", "Clientes"),
+            ("vinculos", "Vínculos e CNIS"),
+            ("remuneracoes", "Competências e salários"),
+            ("documentos", "Documentos importados"),
+            ("regras", "Bases e regras"),
+            ("calculos", "Planejamento e cálculos"),
+        ]
+        for key, label in entries:
+            btn = tk.Button(
+                self.sidebar, text=f"  {label}", anchor="w", command=lambda k=key: self.navigate(k),
+                bg=NAV, fg="#E8EFF8", activebackground=NAV_ACTIVE, activeforeground="#FFFFFF",
+                relief="flat", bd=0, padx=16, pady=12, font=("Segoe UI", 10), cursor="hand2",
+            )
+            btn.pack(fill="x", padx=10, pady=2)
+            self.nav_buttons[key] = btn
+        tk.Frame(self.sidebar, bg="#334867", height=1).pack(fill="x", padx=18, pady=(24, 12))
+        tk.Label(self.sidebar, text="DADOS LOCAIS", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=22)
+        tk.Label(self.sidebar, text="Offline • SQLite", bg=NAV, fg="#FFFFFF", font=("Segoe UI", 9)).pack(anchor="w", padx=22, pady=(5, 0))
+        tk.Label(self.sidebar, text="Versão de desenvolvimento", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8)).pack(anchor="w", padx=22, pady=(2, 18))
+
+        right = tk.Frame(self.root, bg=BG)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.grid_rowconfigure(1, weight=1)
+        right.grid_columnconfigure(0, weight=1)
+        self.header = tk.Frame(right, bg=PANEL, height=74, highlightbackground=BORDER, highlightthickness=1)
+        self.header.grid(row=0, column=0, sticky="ew")
+        self.header.grid_columnconfigure(0, weight=1)
+        self.page_title = tk.Label(self.header, text="Visão geral", bg=PANEL, fg=TEXT, font=("Segoe UI", 17, "bold"))
+        self.page_title.grid(row=0, column=0, sticky="w", padx=25, pady=(13, 0))
+        self.client_context = tk.Label(self.header, text="Nenhum cliente selecionado", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
+        self.client_context.grid(row=1, column=0, sticky="w", padx=26, pady=(0, 12))
+        self.header_actions = tk.Frame(self.header, bg=PANEL)
+        self.header_actions.grid(row=0, column=1, rowspan=2, sticky="e", padx=20)
+        ttk.Button(self.header_actions, text="Selecionar cliente", command=self._choose_client).pack(side="right")
+        self.content_host = tk.Frame(right, bg=BG)
+        self.content_host.grid(row=1, column=0, sticky="nsew")
+
+    def _select_first_client(self) -> None:
+        clients = self.db.list_clients()
+        if clients:
+            self._set_client(int(clients[0]["id"]))
+
+    def _set_client(self, client_id: Optional[int]) -> None:
+        client = self.db.get_client(client_id) if client_id is not None else None
+        if not client:
+            self.selected_client_id = None
+            self.selected_client = None
+        else:
+            self.selected_client_id = int(client_id)
+            self.selected_client = client
+        if hasattr(self, "client_context"):
+            if self.selected_client:
+                self.client_context.configure(
+                    text=f"Cliente: {self.selected_client['nome']}  •  CPF {self._mask_cpf(self.selected_client['cpf'])}"
+                )
+            else:
+                self.client_context.configure(text="Nenhum cliente selecionado")
+
+    @staticmethod
+    def _mask_cpf(value: str) -> str:
+        raw = digits(value)
+        if len(raw) == 11:
+            return f"{raw[:3]}.{raw[3:6]}.{raw[6:9]}-{raw[9:]}"
+        return value or "—"
+
+    def navigate(self, key: str) -> None:
+        mapping = {
+            "dashboard": self.show_dashboard,
+            "clients": self.show_clients,
+            "vinculos": self.show_vinculos,
+            "remuneracoes": self.show_remuneracoes,
+            "documentos": self.show_documentos,
+            "regras": self.show_regras,
+            "calculos": self.show_calculos,
+        }
+        mapping.get(key, self.show_dashboard)()
+
+    def _begin_view(self, key: str, title: str) -> tk.Frame:
+        self.current_view = key
+        self.page_title.configure(text=title)
+        for nav_key, btn in self.nav_buttons.items():
+            btn.configure(bg=NAV_ACTIVE if nav_key == key else NAV)
+        if self.content:
+            self.content.destroy()
+        self.content = tk.Frame(self.content_host, bg=BG)
+        self.content.pack(fill="both", expand=True, padx=24, pady=22)
+        return self.content
+
+    @staticmethod
+    def _section_title(parent: tk.Misc, title: str, subtitle: str = "") -> tk.Frame:
+        frame = tk.Frame(parent, bg=BG)
+        tk.Label(frame, text=title, bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        if subtitle:
+            tk.Label(frame, text=subtitle, bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
+        return frame
+
+    @staticmethod
+    def _card(parent: tk.Misc, title: str, value: str, detail: str = "") -> tk.Frame:
+        frame = tk.Frame(parent, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=18, pady=16)
+        tk.Label(frame, text=title.upper(), bg=PANEL, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+        tk.Label(frame, text=value, bg=PANEL, fg=TEXT, font=("Segoe UI", 21, "bold")).pack(anchor="w", pady=(7, 1))
+        if detail:
+            tk.Label(frame, text=detail, bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=230, justify="left").pack(anchor="w")
+        return frame
+
+    @staticmethod
+    def _tree(parent: tk.Misc, columns: list[tuple[str, str, int]], height: int = 13) -> ttk.Treeview:
+        frame = tk.Frame(parent, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="both", expand=True)
+        keys = [item[0] for item in columns]
+        tree = ttk.Treeview(frame, columns=keys, show="headings", height=height, selectmode="browse")
+        for key, title, width in columns:
+            tree.heading(key, text=title)
+            tree.column(key, width=width, minwidth=65, anchor="w", stretch=True)
+        y = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        x = ttk.Scrollbar(frame, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=y.set, xscrollcommand=x.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        y.grid(row=0, column=1, sticky="ns")
+        x.grid(row=1, column=0, sticky="ew")
+        frame.grid_rowconfigure(0, weight=1)
+        frame.grid_columnconfigure(0, weight=1)
+        return tree
+
+    def show_dashboard(self) -> None:
+        page = self._begin_view("dashboard", "Visão geral")
+        clients = self.db.list_clients()
+        with self.db.connection() as conn:
+            docs = conn.execute("SELECT COUNT(*) AS n FROM documentos_cnis").fetchone()["n"]
+            links = conn.execute("SELECT COUNT(*) AS n FROM vinculos").fetchone()["n"]
+            pending = conn.execute("SELECT COUNT(*) AS n FROM vinculos WHERE status_revisao <> 'REVISADO'").fetchone()["n"]
+        intro = self._section_title(page, "Painel do escritório", "Resumo local dos clientes, documentos e conferências previdenciárias.")
+        intro.pack(fill="x", pady=(0, 8))
+        dashboard_actions = tk.Frame(page, bg=BG)
+        dashboard_actions.pack(fill="x", pady=(0, 12))
+        ttk.Button(dashboard_actions, text="Backup completo (banco + PDFs CNIS)", command=self._backup_database).pack(side="left")
+        tk.Label(dashboard_actions, text=f"Banco local: {self.db.db_path}", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=12)
+        cards = tk.Frame(page, bg=BG)
+        cards.pack(fill="x")
+        for col in range(4):
+            cards.grid_columnconfigure(col, weight=1)
+        card_data = [
+            ("Clientes cadastrados", str(len(clients)), "Base local de clientes"),
+            ("PDFs CNIS importados", str(docs), "Documentos mantidos no banco"),
+            ("Vínculos extraídos", str(links), "Todos exigem revisão profissional"),
+            ("Vínculos pendentes", str(pending), "Não entram automaticamente no cálculo"),
+        ]
+        for idx, data in enumerate(card_data):
+            self._card(cards, *data).grid(row=0, column=idx, sticky="nsew", padx=(0 if idx == 0 else 9, 0), pady=2)
+        lower = tk.Frame(page, bg=BG)
+        lower.pack(fill="both", expand=True, pady=(20, 0))
+        left = tk.Frame(lower, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=20, pady=18)
+        left.pack(side="left", fill="both", expand=True, padx=(0, 10))
+        tk.Label(left, text="Cliente em foco", bg=PANEL, fg=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        if self.selected_client:
+            c = self.selected_client
+            facts = [
+                ("Nome", c["nome"]), ("CPF", self._mask_cpf(c["cpf"])), ("Nascimento", c["data_nascimento"]),
+                ("Sexo cadastrado", c["sexo"]), ("DER", c.get("der") or "Não informada"),
+            ]
+            for label, value in facts:
+                line = tk.Frame(left, bg=PANEL)
+                line.pack(fill="x", pady=5)
+                tk.Label(line, text=label, bg=PANEL, fg=MUTED, width=18, anchor="w", font=("Segoe UI", 9)).pack(side="left")
+                tk.Label(line, text=value, bg=PANEL, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left")
+            ttk.Button(left, text="Abrir cadastro de clientes", command=self.show_clients).pack(anchor="w", pady=(14, 0))
+        else:
+            tk.Label(left, text="Ainda não há cliente selecionado. Cadastre um cliente para iniciar a análise.", bg=PANEL, fg=MUTED, wraplength=380, justify="left").pack(anchor="w", pady=12)
+            ttk.Button(left, text="Cadastrar primeiro cliente", command=self._new_client).pack(anchor="w")
+        right = tk.Frame(lower, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=20, pady=18)
+        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        tk.Label(right, text="Estado do desenvolvimento", bg=PANEL, fg=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        tk.Label(
+            right,
+            text=("• Cadastro local de clientes integrado ao SQLite\n"
+                  "• Importação CNIS com preservação do PDF e texto extraído\n"
+                  "• Vínculos e remunerações ficam pendentes de conferência\n"
+                  "• Auditoria de alterações e seleção manual para simulação\n\n"
+                  "O motor de regras e cálculo ainda está em validação. Esta versão não emite RMI definitiva nem parecer previdenciário."),
+            bg=PANEL, fg=MUTED, justify="left", font=("Segoe UI", 9), wraplength=470,
+        ).pack(anchor="w", pady=(12, 0))
+        ttk.Button(right, text="Consultar tabelas e limitações da base", command=self.show_regras).pack(anchor="w", pady=(16, 0))
+
+    def _export_report_pdf(self) -> None:
+        if not self.selected_client_id or not self.selected_client:
+            messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de exportar o relatório.", parent=self.root)
+            return
+        safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", self.selected_client.get("nome", "cliente")).strip("_") or "cliente"
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Exportar relatório preliminar em PDF",
+            defaultextension=".pdf",
+            initialfile=f"relatorio_previdenciario_{safe_name}_{stamp}.pdf",
+            filetypes=[("Documento PDF", "*.pdf"), ("Todos os arquivos", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            saved = gerar_relatorio_previdenciario(self.db, self.selected_client_id, path)
+            messagebox.showinfo(
+                "Relatório exportado",
+                f"Relatório preliminar criado em:\n{saved}\n\nA RMI não é calculada nesta versão.",
+                parent=self.root,
+            )
+        except Exception as exc:
+            messagebox.showerror(
+                "Falha ao gerar relatório",
+                f"Não foi possível gerar o PDF.\n\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+
+    def _backup_database(self) -> None:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Salvar backup completo do Simulador",
+            defaultextension=".zip",
+            initialfile=f"simulador_previdenciario_backup_completo_{stamp}.zip",
+            filetypes=[("Backup completo ZIP", "*.zip"), ("Todos os arquivos", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            saved = self.db.backup_complete(path)
+            messagebox.showinfo(
+                "Backup concluído",
+                f"Backup completo criado em:\n{saved}\n\nO pacote inclui o banco SQLite, os PDFs CNIS encontrados e um manifesto de integridade. Guarde-o em local seguro.",
+                parent=self.root,
+            )
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            messagebox.showerror("Falha no backup", str(exc), parent=self.root)
+
+    def show_clients(self) -> None:
+        page = self._begin_view("clients", "Clientes")
+        head = tk.Frame(page, bg=BG)
+        head.pack(fill="x", pady=(0, 12))
+        tk.Label(head, text="Cadastro e seleção de segurados", bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        tk.Label(head, text="O banco é local ao computador. CPF é utilizado para evitar cadastros duplicados.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
+        toolbar = tk.Frame(page, bg=BG)
+        toolbar.pack(fill="x", pady=(0, 12))
+        search_var = tk.StringVar()
+        search = ttk.Entry(toolbar, textvariable=search_var, width=34)
+        search.pack(side="left", padx=(0, 8))
+        search.insert(0, "")
+        ttk.Button(toolbar, text="Buscar", command=lambda: self._refresh_clients(tree, search_var.get())).pack(side="left")
+        ttk.Button(toolbar, text="Novo cliente", command=self._new_client).pack(side="right", padx=(8, 0))
+        ttk.Button(toolbar, text="Editar", command=lambda: self._edit_selected_client(tree)).pack(side="right")
+        ttk.Button(toolbar, text="Excluir", command=lambda: self._delete_selected_client(tree)).pack(side="right", padx=(8, 8))
+        ttk.Button(toolbar, text="Usar este cliente", command=lambda: self._open_selected_client(tree)).pack(side="right", padx=(8, 8))
+        tree = self._tree(page, [("id", "ID", 55), ("nome", "Nome", 270), ("cpf", "CPF", 150), ("nascimento", "Nascimento", 120), ("sexo", "Sexo", 90), ("der", "DER", 120)], height=17)
+        tree.bind("<Double-1>", lambda _e: self._open_selected_client(tree))
+        self._refresh_clients(tree)
+
+    def _refresh_clients(self, tree: ttk.Treeview, search: str = "") -> None:
+        tree.delete(*tree.get_children())
+        for c in self.db.list_clients(search):
+            tree.insert("", "end", iid=str(c["id"]), values=(c["id"], c["nome"], self._mask_cpf(c["cpf"]), c["data_nascimento"], c["sexo"], c.get("der") or "—"))
+        if self.selected_client_id and tree.exists(str(self.selected_client_id)):
+            tree.selection_set(str(self.selected_client_id))
+
+    def _client_dialog(self, client: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+        fields = [
+            {"key": "nome", "label": "Nome completo"},
+            {"key": "cpf", "label": "CPF", "hint": "Digite os 11 dígitos do CPF."},
+            {"key": "data_nascimento", "label": "Data de nascimento", "hint": "Formato AAAA-MM-DD. Ex.: 1965-04-23."},
+            {"key": "sexo", "label": "Sexo para regras previdenciárias", "type": "combo", "values": ["M", "F", "NAO_INFORMADO"], "default": "NAO_INFORMADO"},
+            {"key": "der", "label": "DER (opcional)", "hint": "Data de entrada do requerimento: AAAA-MM-DD."},
+            {"key": "dib", "label": "DIB (opcional)"},
+            {"key": "observacoes", "label": "Observações", "type": "text"},
+        ]
+        initial = dict(client or {})
+        if client:
+            initial["cpf"] = self._mask_cpf(client.get("cpf", ""))
+        dialog = FormDialog(self.root, "Editar cliente" if client else "Novo cliente", fields, initial)
+        self.root.wait_window(dialog)
+        return dialog.result
+
+    def _new_client(self) -> None:
+        data = self._client_dialog()
+        if not data:
+            return
+        try:
+            client_id = self.db.add_client(
+                nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
+                data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
+                der=iso_date_or_none(str(data.get("der", "")), "DER"),
+                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"), observacoes=str(data.get("observacoes", "")),
+            )
+            self._set_client(client_id)
+            messagebox.showinfo("Cadastro concluído", "Cliente cadastrado com sucesso.", parent=self.root)
+            self.navigate(self.current_view)
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            messagebox.showerror("Não foi possível salvar", str(exc), parent=self.root)
+
+    def _tree_selected_id(self, tree: ttk.Treeview) -> Optional[int]:
+        selection = tree.selection()
+        if not selection:
+            messagebox.showwarning("Selecione um registro", "Selecione uma linha da tabela primeiro.", parent=self.root)
+            return None
+        try:
+            return int(selection[0])
+        except ValueError:
+            return None
+
+    def _edit_selected_client(self, tree: ttk.Treeview) -> None:
+        client_id = self._tree_selected_id(tree)
+        if client_id is None:
+            return
+        client = self.db.get_client(client_id)
+        if not client:
+            return
+        data = self._client_dialog(client)
+        if not data:
+            return
+        try:
+            self.db.update_client(
+                client_id, nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
+                data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
+                der=iso_date_or_none(str(data.get("der", "")), "DER"),
+                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"), observacoes=str(data.get("observacoes", "")),
+            )
+            if self.selected_client_id == client_id:
+                self._set_client(client_id)
+            self._refresh_clients(tree)
+        except (ValueError, sqlite3.IntegrityError, LookupError) as exc:
+            messagebox.showerror("Não foi possível atualizar", str(exc), parent=self.root)
+
+    def _delete_selected_client(self, tree: ttk.Treeview) -> None:
+        client_id = self._tree_selected_id(tree)
+        if client_id is None:
+            return
+        client = self.db.get_client(client_id)
+        if not client:
+            return
+        ok = messagebox.askyesno(
+            "Excluir cliente", f"Excluir {client['nome']} e todos os vínculos, remunerações, documentos e cálculos associados?\n\nEsta ação não pode ser desfeita.", parent=self.root
+        )
+        if not ok:
+            return
+        self.db.delete_client(client_id)
+        if self.selected_client_id == client_id:
+            self._set_client(None)
+            self._select_first_client()
+        self._refresh_clients(tree)
+
+    def _open_selected_client(self, tree: ttk.Treeview) -> None:
+        client_id = self._tree_selected_id(tree)
+        if client_id is None:
+            return
+        self._set_client(client_id)
+        self.show_dashboard()
+
+    def _choose_client(self) -> None:
+        clients = self.db.list_clients()
+        if not clients:
+            messagebox.showinfo("Sem clientes", "Cadastre um cliente antes de selecionar.", parent=self.root)
+            self.show_clients()
+            return
+        dialog = FormDialog(
+            self.root, "Selecionar cliente",
+            [{"key": "client", "label": "Cliente", "type": "combo", "values": [f"{c['id']} — {c['nome']} ({self._mask_cpf(c['cpf'])})" for c in clients]}],
+            {"client": f"{clients[0]['id']} — {clients[0]['nome']} ({self._mask_cpf(clients[0]['cpf'])})"},
+        )
+        self.root.wait_window(dialog)
+        if dialog.result:
+            match = re.match(r"(\d+)", str(dialog.result.get("client", "")))
+            if match:
+                self._set_client(int(match.group(1)))
+                self.navigate(self.current_view)
+
+    def _require_client(self) -> bool:
+        if self.selected_client_id is None:
+            messagebox.showwarning("Selecione um cliente", "Escolha ou cadastre um cliente antes de trabalhar com o CNIS.", parent=self.root)
+            self.show_clients()
+            return False
+        return True
+
+    def show_vinculos(self) -> None:
+        page = self._begin_view("vinculos", "Vínculos e CNIS")
+        title = "Vínculos previdenciários"
+        if self.selected_client:
+            title += f" — {self.selected_client['nome']}"
+        tk.Label(page, text=title, bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        tk.Label(page, text="Os dados importados começam fora do cálculo. Revise empregador, datas, categoria e indicadores antes de incluí-los.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
+        toolbar = tk.Frame(page, bg=BG)
+        toolbar.pack(fill="x", pady=(0, 10))
+        ttk.Button(toolbar, text="Importar PDF CNIS", command=self._import_cnis).pack(side="left")
+        ttk.Button(toolbar, text="Editar vínculo", command=self._edit_selected_vinculo).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_vinculo).pack(side="left")
+        ttk.Button(toolbar, text="Marcar revisado", command=self._mark_vinculo_reviewed).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="Excluir vínculo", command=self._delete_vinculo).pack(side="right")
+        self.vinculo_tree = self._tree(page, [
+            ("id", "ID", 45), ("categoria", "Categoria", 115), ("empregador", "Empregador / origem", 240),
+            ("inicio", "Data início", 105), ("fim", "Data fim", 105), ("tipo", "Tipo filiado", 140),
+            ("indicadores", "Indicadores", 150), ("calculo", "C/E", 55), ("status", "Revisão", 150),
+        ], height=16)
+        self.vinculo_tree.tag_configure("pending", background="#FFF7E6")
+        self.vinculo_tree.tag_configure("included", background="#EAF7F0")
+        self._refresh_vinculos()
+
+    def _refresh_vinculos(self) -> None:
+        if not hasattr(self, "vinculo_tree"):
+            return
+        tree = self.vinculo_tree
+        tree.delete(*tree.get_children())
+        if not self.selected_client_id:
+            return
+        with self.db.connection() as conn:
+            rows = conn.execute("SELECT * FROM vinculos WHERE cliente_id = ? ORDER BY data_inicio, id", (self.selected_client_id,)).fetchall()
+        for row in rows:
+            included = bool(row["incluir_calculo"])
+            status = row["status_revisao"] or "PENDENTE"
+            tree.insert("", "end", iid=str(row["id"]), values=(
+                row["id"], row["categoria"], row["empregador"] or row["origem_vinculo"] if "origem_vinculo" in row.keys() else row["empregador"] or "—",
+                row["data_inicio"], row["data_fim"] or "—", row["tipo_filiado"] or "—", row["indicador_cnis"] or "—",
+                "C" if included else "E", status,
+            ), tags=("included" if included else "pending",))
+
+    def _import_cnis(self) -> None:
+        if not self._require_client():
+            return
+        path = filedialog.askopenfilename(parent=self.root, title="Selecionar extrato CNIS em PDF", filetypes=[("PDF", "*.pdf"), ("Todos os arquivos", "*.*")])
+        if not path:
+            return
+        try:
+            result = read_cnis(path)
+            insured_cpf = digits(result.segurado.cpf)
+            selected_cpf = digits(self.selected_client.get("cpf") if self.selected_client else "")
+            if insured_cpf and selected_cpf and insured_cpf != selected_cpf:
+                raise CNISReaderError(
+                    "O CPF identificado no PDF não corresponde ao cliente selecionado.\n"
+                    f"CPF do cadastro: {self._mask_cpf(selected_cpf)}\nCPF do extrato: {self._mask_cpf(insured_cpf)}\n\n"
+                    "A importação foi bloqueada para evitar misturar dados de pessoas diferentes."
+                )
+            saved = save_to_database(result, int(self.selected_client_id), database=self.db)
+            self._set_client(int(self.selected_client_id))
+            detail = (
+                f"Documento registrado como pendente de revisão.\n\n"
+                f"Vínculos incluídos: {saved['vinculos_inseridos']}\n"
+                f"Remunerações incluídas: {saved['remuneracoes_inseridas']}\n"
+                f"PDF original copiado para a pasta de dados do aplicativo:\n{saved['arquivo_armazenado']}\n"
+                f"Registros ignorados por falta de dados essenciais: {saved['vinculos_ignorados'] + saved['remuneracoes_ignoradas']}\n"
+                f"Páginas lidas: {result.paginas}\n\n"
+                "Nada foi incluído automaticamente no cálculo."
+            )
+            if result.avisos:
+                detail += "\n\nAvisos da leitura:\n• " + "\n• ".join(result.avisos[:8])
+            messagebox.showinfo("Importação concluída", detail, parent=self.root)
+            self.show_vinculos()
+        except (CNISReaderError, OSError, ValueError, sqlite3.Error) as exc:
+            messagebox.showerror("Falha na importação do CNIS", str(exc), parent=self.root)
+        except Exception as exc:  # mantém erro técnico rastreável para suporte
+            messagebox.showerror("Erro inesperado", f"A importação não foi concluída.\n\n{type(exc).__name__}: {exc}", parent=self.root)
+
+    def _selected_vinculo(self) -> Optional[dict[str, Any]]:
+        if not hasattr(self, "vinculo_tree"):
+            return None
+        record_id = self._tree_selected_id(self.vinculo_tree)
+        if record_id is None:
+            return None
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM vinculos WHERE id=? AND cliente_id=?", (record_id, self.selected_client_id)).fetchone()
+        return dict(row) if row else None
+
+    def _edit_selected_vinculo(self) -> None:
+        row = self._selected_vinculo()
+        if not row:
+            return
+        fields = [
+            {"key": "categoria", "label": "Categoria", "type": "combo", "values": ["COMUM", "ESPECIAL", "RURAL", "BENEFICIO", "RECOLHIMENTO", "NAO_CLASSIFICADO"]},
+            {"key": "empregador", "label": "Empregador / origem"},
+            {"key": "data_inicio", "label": "Data início", "hint": "Formato AAAA-MM-DD."},
+            {"key": "data_fim", "label": "Data fim", "hint": "Deixe vazio para período em aberto."},
+            {"key": "tipo_filiado", "label": "Tipo de filiado"},
+            {"key": "indicador_cnis", "label": "Indicadores CNIS"},
+            {"key": "especial_grau", "label": "Grau especial", "type": "combo", "values": ["", "15", "20", "25"]},
+            {"key": "rural", "label": "Reconhecer como rural", "type": "check", "check_text": "Sim"},
+            {"key": "magisterio", "label": "Reconhecer como magistério", "type": "check", "check_text": "Sim"},
+            {"key": "pcd", "label": "Reconhecer como PcD", "type": "check", "check_text": "Sim"},
+            {"key": "incluir_calculo", "label": "Incluir na simulação", "type": "check", "check_text": "C — incluir"},
+            {"key": "observacoes", "label": "Observações da revisão", "type": "text"},
+        ]
+        initial = dict(row)
+        initial["especial_grau"] = str(row.get("especial_grau") or "")
+        initial["rural"] = bool(row.get("rural"))
+        initial["magisterio"] = bool(row.get("magisterio"))
+        initial["pcd"] = bool(row.get("pcd"))
+        initial["incluir_calculo"] = bool(row.get("incluir_calculo"))
+        dialog = FormDialog(self.root, "Revisar vínculo", fields, initial)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+        data = dialog.result
+        try:
+            start = iso_date_or_none(str(data.get("data_inicio", "")), "data início", required=True)
+            end = iso_date_or_none(str(data.get("data_fim", "")), "data fim")
+            if end and start and end < start:
+                raise ValueError("A data fim não pode ser anterior à data início.")
+            grade = str(data.get("especial_grau", "")).strip()
+            if grade and grade not in {"15", "20", "25"}:
+                raise ValueError("Grau especial inválido.")
+            update = {
+                "categoria": str(data.get("categoria", "COMUM")),
+                "empregador": str(data.get("empregador", "")).strip() or None,
+                "data_inicio": start,
+                "data_fim": end,
+                "tipo_filiado": str(data.get("tipo_filiado", "")).strip() or None,
+                "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
+                "especial_grau": int(grade) if grade else None,
+                "rural": int(bool(data.get("rural"))),
+                "magisterio": int(bool(data.get("magisterio"))),
+                "pcd": int(bool(data.get("pcd"))),
+                "incluir_calculo": int(bool(data.get("incluir_calculo"))),
+                "status_revisao": "REVISADO",
+                "observacoes": str(data.get("observacoes", "")).strip() or None,
+                "atualizado_em": Database._now(),
+            }
+            self._update_audited("vinculos", int(row["id"]), update)
+            self._refresh_vinculos()
+        except (ValueError, sqlite3.Error) as exc:
+            messagebox.showerror("Revisão não salva", str(exc), parent=self.root)
+
+    def _update_audited(self, table: str, record_id: int, update: dict[str, Any]) -> None:
+        if table not in {"vinculos", "remuneracoes"}:
+            raise ValueError("Tabela não autorizada para atualização pela interface.")
+        with self.db.connection() as conn:
+            before_row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
+            if before_row is None:
+                raise LookupError("Registro não encontrado.")
+            before = dict(before_row)
+            assignments = ", ".join(f"{key}=?" for key in update)
+            conn.execute(f"UPDATE {table} SET {assignments} WHERE id=?", [*update.values(), record_id])
+            after_row = conn.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
+            after = dict(after_row) if after_row else update
+            conn.execute(
+                """INSERT INTO historico_alteracoes
+                   (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                   VALUES (?, ?, 'REVISAO_MANUAL', ?, ?, ?, 'USUARIO_INTERFACE')""",
+                (table, record_id, json.dumps(before, ensure_ascii=False), json.dumps(after, ensure_ascii=False), Database._now()),
+            )
+
+    def _toggle_vinculo(self) -> None:
+        row = self._selected_vinculo()
+        if not row:
+            return
+        new_value = 0 if row["incluir_calculo"] else 1
+        update = {"incluir_calculo": new_value, "atualizado_em": Database._now()}
+        self._update_audited("vinculos", int(row["id"]), update)
+        self._refresh_vinculos()
+
+    def _mark_vinculo_reviewed(self) -> None:
+        row = self._selected_vinculo()
+        if not row:
+            return
+        self._update_audited("vinculos", int(row["id"]), {"status_revisao": "REVISADO", "atualizado_em": Database._now()})
+        self._refresh_vinculos()
+
+    def _delete_vinculo(self) -> None:
+        row = self._selected_vinculo()
+        if not row:
+            return
+        if not messagebox.askyesno("Excluir vínculo", "Excluir este vínculo? As remunerações associadas permanecerão no CNIS, mas perderão o vínculo associado.", parent=self.root):
+            return
+        with self.db.connection() as conn:
+            conn.execute("INSERT INTO historico_alteracoes (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario) VALUES ('vinculos', ?, 'EXCLUSAO_MANUAL', ?, NULL, ?, 'USUARIO_INTERFACE')", (row["id"], json.dumps(row, ensure_ascii=False), Database._now()))
+            conn.execute("DELETE FROM vinculos WHERE id=?", (row["id"],))
+        self._refresh_vinculos()
+
+    def show_remuneracoes(self) -> None:
+        page = self._begin_view("remuneracoes", "Competências e salários")
+        title = f"Competências e recolhimentos — {self.selected_client['nome']}" if self.selected_client else "Competências e recolhimentos"
+        tk.Label(page, text=title, bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        tk.Label(page, text="Confira competência, pagamento, contribuição, salário de contribuição e indicadores. E = descartar na simulação; C = manter.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
+        toolbar = tk.Frame(page, bg=BG)
+        toolbar.pack(fill="x", pady=(0, 10))
+        ttk.Button(toolbar, text="Adicionar competência", command=self._add_remuneracao).pack(side="left")
+        ttk.Button(toolbar, text="Editar", command=self._edit_remuneracao).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_remuneracao).pack(side="left")
+        ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
+        self.rem_tree = self._tree(page, [
+            ("id", "ID", 45), ("competencia", "Competência", 100), ("pagamento", "Data Pgto.", 105),
+            ("contribuicao", "Contribuição", 125), ("salario", "Salário de contribuição", 155),
+            ("indicadores", "Indicadores", 150), ("tipo", "Tipo", 120), ("ce", "C/E", 55), ("status", "Validação", 145),
+        ], height=16)
+        self.rem_tree.tag_configure("pending", background="#FFF7E6")
+        self.rem_tree.tag_configure("included", background="#EAF7F0")
+        self._refresh_remuneracoes()
+
+    def _refresh_remuneracoes(self) -> None:
+        if not hasattr(self, "rem_tree"):
+            return
+        tree = self.rem_tree
+        tree.delete(*tree.get_children())
+        if not self.selected_client_id:
+            return
+        with self.db.connection() as conn:
+            rows = conn.execute("SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (self.selected_client_id,)).fetchall()
+        for row in rows:
+            keep = not bool(row["descartar"])
+            tree.insert("", "end", iid=str(row["id"]), values=(
+                row["id"], row["competencia"], row["data_pagamento"] or "—",
+                money(row["valor_contribuicao_centavos"]), "—" if row["salario_contribuicao_ausente"] else money(row["valor_centavos"]),
+                row["indicador_cnis"] or "—", row["tipo_lancamento"], "C" if keep else "E", row["status_validacao"],
+            ), tags=("included" if keep else "pending",))
+
+    def _selected_remuneracao(self) -> Optional[dict[str, Any]]:
+        if not hasattr(self, "rem_tree"):
+            return None
+        record_id = self._tree_selected_id(self.rem_tree)
+        if record_id is None:
+            return None
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM remuneracoes WHERE id=? AND cliente_id=?", (record_id, self.selected_client_id)).fetchone()
+        return dict(row) if row else None
+
+    def _remuneracao_dialog(self, initial: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+        fields = [
+            {"key": "competencia", "label": "Competência", "hint": "Formato AAAA-MM."},
+            {"key": "data_pagamento", "label": "Data de pagamento", "hint": "Formato AAAA-MM-DD, se disponível."},
+            {"key": "valor_contribuicao", "label": "Valor da contribuição", "hint": "Ex.: 165,00"},
+            {"key": "salario_contribuicao", "label": "Salário de contribuição", "hint": "Ex.: 1.500,00"},
+            {"key": "indicador_cnis", "label": "Indicadores CNIS"},
+            {"key": "tipo_lancamento", "label": "Tipo de lançamento", "type": "combo", "values": ["REMUNERACAO", "CONTRIBUICAO"]},
+            {"key": "descartar", "label": "Descartar na simulação", "type": "check", "check_text": "E — excluir da simulação"},
+            {"key": "observacoes", "label": "Observações", "type": "text"},
+        ]
+        dialog = FormDialog(self.root, "Editar competência" if initial else "Adicionar competência", fields, initial or {"tipo_lancamento": "REMUNERACAO"})
+        self.root.wait_window(dialog)
+        return dialog.result
+
+    def _add_remuneracao(self) -> None:
+        if not self._require_client():
+            return
+        data = self._remuneracao_dialog()
+        if not data:
+            return
+        try:
+            comp = month_or_raise(str(data.get("competencia", "")))
+            payment = iso_date_or_none(str(data.get("data_pagamento", "")), "data de pagamento")
+            salary_raw = str(data.get("salario_contribuicao", "")).strip()
+            if not salary_raw:
+                raise ValueError("Informe o salário de contribuição. Para registro sem esse dado, importe o CNIS e deixe a revisão pendente.")
+            salary = Database.money_to_cents(salary_raw)
+            contribution_raw = str(data.get("valor_contribuicao", "")).strip()
+            contribution = Database.money_to_cents(contribution_raw) if contribution_raw else None
+            now = Database._now()
+            with self.db.connection() as conn:
+                cursor = conn.execute(
+                    """INSERT INTO remuneracoes
+                       (cliente_id, vinculo_id, competencia, valor_centavos, indicador_cnis, origem,
+                        status_validacao, descartar, salario_contribuicao_ausente, observacoes,
+                        criado_em, atualizado_em, data_pagamento, valor_contribuicao_centavos, tipo_lancamento)
+                       VALUES (?, NULL, ?, ?, ?, 'MANUAL', 'PENDENTE_CONFERENCIA', ?, 0, ?, ?, ?, ?, ?, ?)""",
+                    (self.selected_client_id, comp, salary, str(data.get("indicador_cnis", "")).strip() or None,
+                     int(bool(data.get("descartar"))), str(data.get("observacoes", "")).strip() or None,
+                     now, now, payment, contribution, str(data.get("tipo_lancamento", "REMUNERACAO"))),
+                )
+                record_id = int(cursor.lastrowid)
+                after = conn.execute("SELECT * FROM remuneracoes WHERE id=?", (record_id,)).fetchone()
+                conn.execute(
+                    """INSERT INTO historico_alteracoes (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                       VALUES ('remuneracoes', ?, 'INSERCAO_MANUAL', NULL, ?, ?, 'USUARIO_INTERFACE')""",
+                    (record_id, json.dumps(dict(after), ensure_ascii=False), now),
+                )
+            self._refresh_remuneracoes()
+        except (ValueError, sqlite3.Error) as exc:
+            messagebox.showerror("Competência não salva", str(exc), parent=self.root)
+
+    def _edit_remuneracao(self) -> None:
+        row = self._selected_remuneracao()
+        if not row:
+            return
+        initial = dict(row)
+        initial["valor_contribuicao"] = (f"{int(row['valor_contribuicao_centavos']) / 100:.2f}".replace(".", ",") if row.get("valor_contribuicao_centavos") is not None else "")
+        initial["salario_contribuicao"] = ("" if row.get("salario_contribuicao_ausente") else f"{int(row['valor_centavos']) / 100:.2f}".replace(".", ","))
+        initial["descartar"] = bool(row["descartar"])
+        dialog = self._remuneracao_dialog(initial)
+        if not dialog:
+            return
+        data = dialog
+        try:
+            comp = month_or_raise(str(data.get("competencia", "")))
+            payment = iso_date_or_none(str(data.get("data_pagamento", "")), "data de pagamento")
+            salary_raw = str(data.get("salario_contribuicao", "")).strip()
+            salary_missing = not bool(salary_raw)
+            salary = Database.money_to_cents(salary_raw) if salary_raw else 0
+            contribution_raw = str(data.get("valor_contribuicao", "")).strip()
+            contribution = Database.money_to_cents(contribution_raw) if contribution_raw else None
+            update = {
+                "competencia": comp,
+                "data_pagamento": payment,
+                "valor_centavos": salary,
+                "salario_contribuicao_ausente": int(salary_missing),
+                "valor_contribuicao_centavos": contribution,
+                "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
+                "tipo_lancamento": str(data.get("tipo_lancamento", "REMUNERACAO")),
+                "descartar": int(bool(data.get("descartar"))),
+                "observacoes": str(data.get("observacoes", "")).strip() or None,
+                "status_validacao": "REVISADO",
+                "atualizado_em": Database._now(),
+            }
+            self._update_audited("remuneracoes", int(row["id"]), update)
+            self._refresh_remuneracoes()
+        except (ValueError, sqlite3.Error) as exc:
+            messagebox.showerror("Competência não atualizada", str(exc), parent=self.root)
+
+    def _toggle_remuneracao(self) -> None:
+        row = self._selected_remuneracao()
+        if not row:
+            return
+        update = {"descartar": 0 if row["descartar"] else 1, "atualizado_em": Database._now()}
+        self._update_audited("remuneracoes", int(row["id"]), update)
+        self._refresh_remuneracoes()
+
+    def _mark_remuneracao_reviewed(self) -> None:
+        row = self._selected_remuneracao()
+        if not row:
+            return
+        self._update_audited("remuneracoes", int(row["id"]), {"status_validacao": "REVISADO", "atualizado_em": Database._now()})
+        self._refresh_remuneracoes()
+
+    def show_documentos(self) -> None:
+        page = self._begin_view("documentos", "Documentos importados")
+        tk.Label(page, text="Documentos CNIS", bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        tk.Label(page, text="O arquivo original, seu hash e os dados extraídos são preservados para conferência.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
+        toolbar = tk.Frame(page, bg=BG)
+        toolbar.pack(fill="x", pady=(0, 10))
+        ttk.Button(toolbar, text="Importar outro PDF CNIS", command=self._import_cnis).pack(side="left")
+        ttk.Button(toolbar, text="Ver detalhes da leitura", command=self._show_document_details).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="Abrir PDF original", command=self._open_selected_document).pack(side="left", padx=7)
+        self.doc_tree = self._tree(page, [("id", "ID", 55), ("arquivo", "Arquivo", 300), ("importado", "Importado em", 160), ("status", "Status", 180), ("mensagem", "Mensagem", 400)], height=16)
+        self._refresh_documents()
+
+    def _refresh_documents(self) -> None:
+        if not hasattr(self, "doc_tree"):
+            return
+        self.doc_tree.delete(*self.doc_tree.get_children())
+        if not self.selected_client_id:
+            return
+        with self.db.connection() as conn:
+            rows = conn.execute("SELECT * FROM documentos_cnis WHERE cliente_id=? ORDER BY id DESC", (self.selected_client_id,)).fetchall()
+        for row in rows:
+            self.doc_tree.insert("", "end", iid=str(row["id"]), values=(row["id"], row["nome_arquivo"], row["importado_em"], row["status_leitura"], row["mensagem_leitura"] or "—"))
+
+    def _open_selected_document(self) -> None:
+        if not hasattr(self, "doc_tree"):
+            return
+        doc_id = self._tree_selected_id(self.doc_tree)
+        if doc_id is None:
+            messagebox.showinfo("Selecione um documento", "Selecione um PDF CNIS na lista.", parent=self.root)
+            return
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT caminho_arquivo, nome_arquivo FROM documentos_cnis WHERE id=? AND cliente_id=?",
+                (doc_id, self.selected_client_id),
+            ).fetchone()
+        if not row:
+            messagebox.showerror("Documento não encontrado", "O registro do documento não está disponível.", parent=self.root)
+            return
+        path = Path(row["caminho_arquivo"] or "")
+        if not path.is_file():
+            messagebox.showwarning(
+                "Arquivo ausente",
+                f"O PDF armazenado não foi encontrado:\n{path}\n\nUse o backup ou importe novamente o documento.",
+                parent=self.root,
+            )
+            return
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(path))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path)])
+        except (OSError, subprocess.SubprocessError) as exc:
+            messagebox.showerror("Não foi possível abrir o PDF", str(exc), parent=self.root)
+
+    def _show_document_details(self) -> None:
+        if not hasattr(self, "doc_tree"):
+            return
+        doc_id = self._tree_selected_id(self.doc_tree)
+        if doc_id is None:
+            return
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM documentos_cnis WHERE id=? AND cliente_id=?", (doc_id, self.selected_client_id)).fetchone()
+        if not row:
+            return
+        data = json.loads(row["dados_extraidos_json"] or "{}")
+        insured = data.get("segurado", {})
+        text = (
+            f"Arquivo: {row['nome_arquivo']}\nCaminho: {row['caminho_arquivo']}\nSHA-256: {row['sha256']}\n"
+            f"Importado em: {row['importado_em']}\nPáginas: {data.get('paginas', '—')}\n"
+            f"Tipos de extrato: {', '.join(data.get('tipo_extrato', []))}\n\n"
+            f"Segurado identificado: {insured.get('nome') or 'não identificado'}\n"
+            f"CPF: {insured.get('cpf') or 'não identificado'}\nNIT: {insured.get('nit') or 'não identificado'}\n\n"
+            f"Vínculos extraídos: {len(data.get('vinculos', []))}\nRemunerações extraídas: {len(data.get('remuneracoes', []))}\n\n"
+            "Avisos:\n• " + "\n• ".join(data.get("avisos", []))
+        )
+        win = tk.Toplevel(self.root)
+        win.title("Detalhes da importação CNIS")
+        win.geometry("760x580")
+        txt = tk.Text(win, wrap="word", font=("Consolas", 9), padx=14, pady=14)
+        txt.pack(fill="both", expand=True)
+        txt.insert("1.0", text)
+        txt.configure(state="disabled")
+
+    def show_regras(self) -> None:
+        page = self._begin_view("regras", "Bases e regras")
+        tk.Label(page, text="Bases de referência registradas", bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        tk.Label(page, text="Cada conjunto exibe sua cobertura real. Amostras incompletas não podem fundamentar cálculo integral.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
+        rows = self.db.reference_data_status()
+        frame = tk.Frame(page, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="both", expand=True)
+        tree = ttk.Treeview(frame, columns=("tipo", "versao", "inicio", "fim", "status", "completo", "fonte"), show="headings", height=12)
+        for key, title, width in [("tipo", "Tipo", 150), ("versao", "Versão", 150), ("inicio", "Início", 90), ("fim", "Fim", 90), ("status", "Status", 220), ("completo", "Completa?", 85), ("fonte", "Fonte registrada", 350)]:
+            tree.heading(key, text=title); tree.column(key, width=width, anchor="w")
+        tree.pack(fill="both", expand=True, padx=8, pady=8)
+        self.reference_sources = {}
+        for idx, row in enumerate(rows):
+            iid = str(idx)
+            self.reference_sources[iid] = row.get("fonte_url")
+            tree.insert("", "end", iid=iid, values=(row["tipo"], row["versao"], row["periodo_inicio"] or "—", row["periodo_fim"] or "—", row["status"], "Sim" if row["completo"] else "Não", row.get("fonte_titulo") or "—"))
+        source_bar = tk.Frame(page, bg=BG)
+        source_bar.pack(fill="x", pady=(8, 0))
+        ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
+        tree.bind("<Double-1>", lambda _event: self._open_reference_source(tree))
+        warning = tk.Frame(page, bg="#FFF7E6", highlightbackground="#F0D69B", highlightthickness=1, padx=16, pady=14)
+        warning.pack(fill="x", pady=(14, 0))
+        tk.Label(warning, text="ATENÇÃO — BASES PARCIAIS", bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        tk.Label(
+            warning,
+            text=("O banco inicial contém amostras de INPC 2024–2025, salário mínimo 2023–2026, teto RGPS 2025–2026 e poucos pontos da tábua de mortalidade. "
+                  "Ainda não existe série histórica completa para corrigir salários desde julho de 1994 nem tabela integral de expectativa de sobrevida. "
+                  "Por isso, a interface não libera RMI definitiva nem fator previdenciário como resultado válido."),
+            bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9), wraplength=980, justify="left",
+        ).pack(anchor="w", pady=(6, 0))
+
+    def _open_reference_source(self, tree: ttk.Treeview) -> None:
+        selection = tree.selection()
+        if not selection:
+            messagebox.showinfo("Selecione uma base", "Escolha uma linha para abrir a fonte registrada.", parent=self.root)
+            return
+        url = self.reference_sources.get(selection[0])
+        if not url:
+            messagebox.showwarning("Fonte indisponível", "Esta base não possui endereço de fonte registrado.", parent=self.root)
+            return
+        webbrowser.open(url)
+
+    def show_calculos(self) -> None:
+        page = self._begin_view("calculos", "Planejamento e cálculos")
+        tk.Label(page, text="Prévia de requisitos e histórico contributivo", bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
+        tk.Label(
+            page,
+            text="A prévia utiliza somente vínculos marcados C e remunerações marcadas como revisadas. O resultado é uma triagem, não uma decisão de concessão.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1000, justify="left",
+        ).pack(anchor="w", pady=(4, 12))
+        toolbar = tk.Frame(page, bg=BG)
+        toolbar.pack(fill="x", pady=(0, 12))
+        ttk.Button(toolbar, text="Atualizar prévia", command=self._run_calculation_preview).pack(side="left")
+        ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
+        if self.selected_client:
+            tk.Label(toolbar, text=f"Cliente: {self.selected_client['nome']}", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
+
+        summary = tk.Frame(page, bg=BG)
+        summary.pack(fill="x", pady=(0, 14))
+        summary.grid_columnconfigure((0, 1, 2, 3, 4), weight=1)
+        self.calc_summary_vars = [tk.StringVar(value="—") for _ in range(5)]
+        summary_items = [
+            ("DATA DE REFERÊNCIA", "data"),
+            ("PRIMEIRA FILIAÇÃO", "filiacao"),
+            ("TEMPO CONTADO", "tempo"),
+            ("IDADE", "idade"),
+            ("CARÊNCIA", "carencia"),
+        ]
+        for idx, (caption, _key) in enumerate(summary_items):
+            card = tk.Frame(summary, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=13, pady=12)
+            card.grid(row=0, column=idx, sticky="nsew", padx=(0 if idx == 0 else 7, 0))
+            tk.Label(card, text=caption, bg=PANEL, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+            tk.Label(card, textvariable=self.calc_summary_vars[idx], bg=PANEL, fg=TEXT, font=("Segoe UI", 13, "bold")).pack(anchor="w", pady=(7, 0))
+
+        tk.Label(page, text="Regras urbanas gerais — resultado preliminar", bg=BG, fg=TEXT, font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(3, 8))
+        self.calc_tree = self._tree(page, [
+            ("regra", "Regra", 355), ("resultado", "Resultado preliminar", 180),
+            ("tempo", "Tempo apurado", 115), ("idade", "Idade", 90),
+            ("pontos", "Pontos", 90), ("rmi", "RMI", 120),
+        ], height=8)
+        self.calc_tree.tag_configure("yes", background="#EAF7F0")
+        self.calc_tree.tag_configure("no", background="#FFF7E6")
+        self.calc_tree.bind("<<TreeviewSelect>>", self._show_calculation_rule_detail)
+
+        lower = tk.Frame(page, bg=BG)
+        lower.pack(fill="both", expand=True, pady=(12, 0))
+        warnings_panel = tk.Frame(lower, bg="#FFF7E6", highlightbackground="#F0D69B", highlightthickness=1, padx=13, pady=10)
+        warnings_panel.pack(side="left", fill="both", expand=True, padx=(0, 7))
+        tk.Label(warnings_panel, text="Limitações e dados pendentes", bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        self.calc_warnings = tk.Text(warnings_panel, height=7, wrap="word", bg="#FFF7E6", fg="#7A5612", relief="flat", font=("Segoe UI", 8), padx=2, pady=5)
+        self.calc_warnings.pack(fill="both", expand=True)
+        self.calc_warnings.insert("1.0", "Clique em Atualizar prévia para examinar o histórico revisado.")
+        self.calc_warnings.configure(state="disabled")
+
+        detail_panel = tk.Frame(lower, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=13, pady=10)
+        detail_panel.pack(side="left", fill="both", expand=True, padx=(7, 0))
+        tk.Label(detail_panel, text="Fundamentos e observações da regra", bg=PANEL, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        self.calc_detail = tk.Text(detail_panel, height=7, wrap="word", bg=PANEL, fg=MUTED, relief="flat", font=("Segoe UI", 8), padx=2, pady=5)
+        self.calc_detail.pack(fill="both", expand=True)
+        self.calc_detail.insert("1.0", "Selecione uma regra para consultar as observações.")
+        self.calc_detail.configure(state="disabled")
+        self.calc_rule_objects: dict[str, Any] = {}
+        if self.selected_client_id:
+            self._run_calculation_preview()
+        else:
+            self.calc_warnings.configure(state="normal")
+            self.calc_warnings.delete("1.0", "end")
+            self.calc_warnings.insert("1.0", "Nenhum cliente selecionado. Cadastre ou selecione um cliente para iniciar.")
+            self.calc_warnings.configure(state="disabled")
+
+    def _run_calculation_preview(self) -> None:
+        if not self.selected_client_id:
+            messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de atualizar a prévia.", parent=self.root)
+            return
+        try:
+            result = analisar_cliente(self.db, self.selected_client_id)
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror("Não foi possível avaliar", str(exc), parent=self.root)
+            return
+
+        age_y, age_m, age_d = result["idade"]
+        first = result["primeira_filiacao"] or "Não identificada"
+        if first != "Não identificada":
+            try:
+                first = date.fromisoformat(first).strftime("%d/%m/%Y")
+            except ValueError:
+                pass
+        self.calc_summary_vars[0].set(date.fromisoformat(result["data_referencia"]).strftime("%d/%m/%Y"))
+        self.calc_summary_vars[1].set(first)
+        self.calc_summary_vars[2].set(f"{result['tempo_anos_decimal']:.2f}".replace(".", ",") + " anos")
+        self.calc_summary_vars[3].set(f"{age_y}a {age_m}m {age_d}d")
+        self.calc_summary_vars[4].set(f"{result['carencia_meses']} meses")
+
+        self.calc_tree.delete(*self.calc_tree.get_children())
+        self.calc_rule_objects = {}
+        for index, rule in enumerate(result["regras"]):
+            iid = str(index)
+            status = "Requisitos identificados" if rule.elegivel else "Não identificados na base"
+            points = f"{rule.pontos:.2f}".replace(".", ",")
+            time_years = f"{rule.tempo_dias / 365.2425:.2f}".replace(".", ",")
+            self.calc_tree.insert("", "end", iid=iid, values=(
+                rule.regra, status, time_years + " anos", f"{rule.idade_anos} anos", points, "Não calculada",
+            ), tags=("yes" if rule.elegivel else "no",))
+            self.calc_rule_objects[iid] = rule
+
+        warnings = [
+            "Esta tela é uma prévia de requisitos; não é parecer jurídico nem cálculo oficial do INSS.",
+            f"Vínculos C usados na contagem urbana geral: {result['vinculos_selecionados']}.",
+            f"Remunerações revisadas usadas na prévia de carência: {result['remuneracoes_revisadas']}.",
+            "RMI indisponível: fatores de correção monetária e séries oficiais completas ainda não foram integrados.",
+        ] + result["avisos"]
+        self.calc_warnings.configure(state="normal")
+        self.calc_warnings.delete("1.0", "end")
+        self.calc_warnings.insert("1.0", "\n".join("• " + item for item in warnings))
+        self.calc_warnings.configure(state="disabled")
+        self.calc_detail.configure(state="normal")
+        self.calc_detail.delete("1.0", "end")
+        self.calc_detail.insert("1.0", "Selecione uma regra para consultar seus critérios e observações.")
+        self.calc_detail.configure(state="disabled")
+
+    def _show_calculation_rule_detail(self, _event: Any = None) -> None:
+        if not hasattr(self, "calc_tree") or not hasattr(self, "calc_detail"):
+            return
+        selection = self.calc_tree.selection()
+        if not selection:
+            return
+        rule = self.calc_rule_objects.get(selection[0])
+        if not rule:
+            return
+        lines = [rule.regra, "", f"Resultado preliminar: {'requisitos identificados' if rule.elegivel else 'requisitos não identificados na base revisada'}"]
+        lines.append(f"Tempo contado: {rule.tempo_dias} dias")
+        lines.append(f"Idade em anos completos: {rule.idade_anos}")
+        lines.append(f"Pontuação estimada: {rule.pontos:.4f}")
+        lines.append("RMI: não calculada nesta versão.")
+        if rule.observacoes:
+            lines.extend(["", "Observações:"] + ["• " + item for item in rule.observacoes])
+        self.calc_detail.configure(state="normal")
+        self.calc_detail.delete("1.0", "end")
+        self.calc_detail.insert("1.0", "\n".join(lines))
+        self.calc_detail.configure(state="disabled")
+
+    def _on_close(self) -> None:
+        self.root.destroy()
+
+    def run(self) -> None:
+        self.root.mainloop()
+
+
+def main() -> int:
+    try:
+        app = PrevidenciarioApp()
+        app.run()
+        return 0
+    except Exception as exc:
+        try:
+            messagebox.showerror("Falha ao iniciar", f"O aplicativo não conseguiu iniciar.\n\n{type(exc).__name__}: {exc}")
+        except Exception:
+            print(f"Falha ao iniciar: {type(exc).__name__}: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

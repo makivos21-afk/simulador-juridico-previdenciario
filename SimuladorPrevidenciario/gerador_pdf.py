@@ -1,0 +1,316 @@
+"""Geração de relatório PDF preliminar a partir da prévia revisada do cliente.
+
+O relatório não emite parecer, não calcula RMI e não substitui conferência
+jurídica/documental nem a decisão administrativa do INSS.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak,
+    KeepTogether, HRFlowable,
+)
+
+from database import Database
+from integracao_calculos import analisar_cliente
+
+NAVY = colors.HexColor("#14233F")
+BLUE = colors.HexColor("#2463A6")
+PALE = colors.HexColor("#EEF3F9")
+MUTED = colors.HexColor("#65748B")
+BORDER = colors.HexColor("#DCE3EC")
+GREEN_BG = colors.HexColor("#EAF7F0")
+AMBER_BG = colors.HexColor("#FFF7E6")
+RED_BG = colors.HexColor("#FCEEEE")
+
+
+def _register_fonts() -> tuple[str, str]:
+    candidates = [
+        (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"), Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")),
+        (Path("/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"), Path("/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf")),
+    ]
+    for regular, bold in candidates:
+        if regular.exists() and bold.exists():
+            try:
+                pdfmetrics.registerFont(TTFont("PrevSans", str(regular)))
+                pdfmetrics.registerFont(TTFont("PrevSans-Bold", str(bold)))
+                return "PrevSans", "PrevSans-Bold"
+            except Exception:
+                continue
+    return "Helvetica", "Helvetica-Bold"
+
+
+FONT, FONT_BOLD = _register_fonts()
+
+
+def _fmt_date(value: str | None) -> str:
+    if not value:
+        return "Não informada"
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").strftime("%d/%m/%Y")
+    except (ValueError, TypeError):
+        return str(value)
+
+
+def _fmt_decimal(value: Any, digits: int = 2) -> str:
+    if value is None:
+        return "—"
+    return f"{float(value):,.{digits}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _styles() -> dict[str, ParagraphStyle]:
+    base = getSampleStyleSheet()
+    return {
+        "title": ParagraphStyle("PrevTitle", parent=base["Title"], fontName=FONT_BOLD, fontSize=20, leading=25, textColor=NAVY, alignment=TA_LEFT, spaceAfter=4),
+        "subtitle": ParagraphStyle("PrevSubtitle", parent=base["Normal"], fontName=FONT, fontSize=9, leading=13, textColor=MUTED, spaceAfter=10),
+        "section": ParagraphStyle("PrevSection", parent=base["Heading2"], fontName=FONT_BOLD, fontSize=12, leading=15, textColor=NAVY, spaceBefore=10, spaceAfter=6),
+        "body": ParagraphStyle("PrevBody", parent=base["BodyText"], fontName=FONT, fontSize=8.5, leading=12, textColor=colors.HexColor("#27364B"), spaceAfter=4),
+        "small": ParagraphStyle("PrevSmall", parent=base["BodyText"], fontName=FONT, fontSize=7.2, leading=9.5, textColor=MUTED, spaceAfter=3, wordWrap="CJK"),
+        "table": ParagraphStyle("PrevTable", parent=base["BodyText"], fontName=FONT, fontSize=7.1, leading=9, textColor=colors.HexColor("#27364B")),
+        "table_bold": ParagraphStyle("PrevTableBold", parent=base["BodyText"], fontName=FONT_BOLD, fontSize=7.1, leading=9, textColor=NAVY),
+        "white": ParagraphStyle("PrevWhite", parent=base["BodyText"], fontName=FONT_BOLD, fontSize=8, leading=10, textColor=colors.white),
+        "callout": ParagraphStyle("PrevCallout", parent=base["BodyText"], fontName=FONT_BOLD, fontSize=8.4, leading=12, textColor=colors.HexColor("#7A5612")),
+        "center": ParagraphStyle("PrevCenter", parent=base["BodyText"], fontName=FONT, fontSize=7.4, leading=9, alignment=TA_CENTER, textColor=MUTED),
+    }
+
+
+def _p(text: Any, style: ParagraphStyle) -> Paragraph:
+    return Paragraph(str(text), style)
+
+
+def _header_footer(canvas, doc) -> None:
+    canvas.saveState()
+    width, height = A4
+    canvas.setFillColor(NAVY)
+    canvas.rect(0, height - 7 * mm, width, 7 * mm, stroke=0, fill=1)
+    canvas.setStrokeColor(BORDER)
+    canvas.line(18 * mm, 15 * mm, width - 18 * mm, 15 * mm)
+    canvas.setFont(FONT, 7)
+    canvas.setFillColor(MUTED)
+    canvas.drawString(18 * mm, 10 * mm, "SIMULADOR JURÍDICO PREVIDENCIÁRIO • RELATÓRIO PRELIMINAR")
+    canvas.drawRightString(width - 18 * mm, 10 * mm, f"Página {doc.page}")
+    canvas.restoreState()
+
+
+def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: str | Path) -> Path:
+    """Gera relatório PDF de triagem; não inclui RMI nesta versão."""
+    result = analisar_cliente(database, client_id)
+    client = result["cliente"]
+    target = Path(destino).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    styles = _styles()
+
+    with database.connection() as conn:
+        links = [dict(r) for r in conn.execute(
+            "SELECT categoria, empregador, data_inicio, data_fim, indicador_cnis, status_revisao, incluir_calculo "
+            "FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id", (client_id,)
+        ).fetchall()]
+        salary_stats = conn.execute(
+            """SELECT COUNT(*) total,
+                      SUM(CASE WHEN status_validacao='REVISADO' AND descartar=0 AND salario_contribuicao_ausente=0 AND valor_centavos>0 THEN 1 ELSE 0 END) revisadas,
+                      SUM(CASE WHEN status_validacao<>'REVISADO' AND descartar=0 THEN 1 ELSE 0 END) pendentes,
+                      SUM(CASE WHEN descartar=1 THEN 1 ELSE 0 END) descartadas
+               FROM remuneracoes WHERE cliente_id=?""", (client_id,)
+        ).fetchone()
+
+    age_y, age_m, age_d = result["idade"]
+    first_affiliation = _fmt_date(result.get("primeira_filiacao"))
+    first_confirmed = _fmt_date(result.get("primeira_filiacao_confirmada"))
+    rule_year = result["data_referencia"][:4]
+    transition = database.get_transition_rule(int(rule_year), client["sexo"])
+    sex_label = {"M": "Masculino", "F": "Feminino"}.get(client.get("sexo"), "Não informado")
+
+    doc = SimpleDocTemplate(
+        str(target), pagesize=A4,
+        rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=17 * mm, bottomMargin=22 * mm,
+        title=f"Relatório preliminar - {client['nome']}",
+        author="Simulador Jurídico Previdenciário",
+        subject="Triagem previdenciária baseada nos registros revisados",
+    )
+    story: list[Any] = []
+
+    story.extend([
+        Spacer(1, 5 * mm),
+        _p("Relatório preliminar de planejamento previdenciário", styles["title"]),
+        _p("Triagem técnica do histórico contributivo e dos requisitos gerais do RGPS", styles["subtitle"]),
+        HRFlowable(width="100%", thickness=1.2, color=BLUE, spaceAfter=8),
+    ])
+
+    generated = datetime.now().astimezone().strftime("%d/%m/%Y às %H:%M %Z")
+    details = [
+        [_p("SEGURADO(A)", styles["table_bold"]), _p(escape(client["nome"]), styles["table"])],
+        [_p("NASCIMENTO", styles["table_bold"]), _p(_fmt_date(client.get("data_nascimento")), styles["table"])],
+        [_p("SEXO CADASTRADO", styles["table_bold"]), _p(sex_label, styles["table"])],
+        [_p("DER CADASTRADA", styles["table_bold"]), _p(_fmt_date(client.get("der")), styles["table"])],
+        [_p("DATA DE REFERÊNCIA", styles["table_bold"]), _p(_fmt_date(result["data_referencia"]), styles["table"])],
+        [_p("RELATÓRIO GERADO", styles["table_bold"]), _p(generated, styles["table"])],
+    ]
+    info_table = Table(details, colWidths=[42 * mm, 132 * mm])
+    info_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), PALE),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.extend([info_table, Spacer(1, 5 * mm)])
+
+    story.append(_p("Indicadores apurados na base revisada", styles["section"]))
+    metrics = [
+        [_p("IDADE NA REFERÊNCIA", styles["table_bold"]), _p("TEMPO DE CONTRIBUIÇÃO", styles["table_bold"]), _p("CARÊNCIA", styles["table_bold"])],
+        [_p(f"{age_y} anos, {age_m} meses e {age_d} dias", styles["table"]), _p(f"{_fmt_decimal(result['tempo_anos_decimal'])} anos ({result['tempo_dias']} dias)", styles["table"]), _p(f"{result['carencia_meses']} meses identificados", styles["table"])],
+        [_p("VÍNCULOS C CONTADOS", styles["table_bold"]), _p("REMUNERAÇÕES REVISADAS", styles["table_bold"]), _p("RMI", styles["table_bold"])],
+        [_p(str(result["vinculos_selecionados"]), styles["table"]), _p(str(result["remuneracoes_revisadas"]), styles["table"]), _p("Não calculada", styles["table_bold"])],
+    ]
+    metric_table = Table(metrics, colWidths=[58 * mm, 58 * mm, 58 * mm])
+    metric_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), PALE),
+        ("BACKGROUND", (0, 2), (-1, 2), PALE),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+    ]))
+    story.extend([metric_table, Spacer(1, 3 * mm)])
+    story.append(_p(
+        f"Primeira filiação extraída: <b>{first_affiliation}</b>. "
+        f"Primeira filiação confirmada para uso na regra permanente: <b>{first_confirmed}</b>.",
+        styles["body"],
+    ))
+
+    if transition:
+        transition_text = (
+            f"Para o ano de referência {rule_year}, a tabela anual cadastrada indica "
+            f"<b>{escape(str(transition['pontos_minimos']))} pontos</b> e idade mínima progressiva de "
+            f"<b>{escape(str(transition['idade_progressiva']))} anos</b> para o sexo cadastrado. "
+            "Esses parâmetros são requisitos da regra correspondente e não significam, isoladamente, direito ao benefício."
+        )
+        story.append(_p(transition_text, styles["body"]))
+
+    story.append(_p("Resultado por regra urbana geral", styles["section"]))
+    rule_rows = [[
+        _p("REGRA", styles["white"]), _p("TRIAGEM", styles["white"]),
+        _p("TEMPO", styles["white"]), _p("IDADE", styles["white"]), _p("PONTOS", styles["white"]),
+    ]]
+    for rule in result["regras"]:
+        status = "Requisitos identificados" if rule.elegivel else "Não identificados na base"
+        rule_rows.append([
+            _p(escape(rule.regra), styles["table"]),
+            _p(status, styles["table"]),
+            _p(f"{_fmt_decimal(rule.tempo_dias / 365.2425)} a", styles["table"]),
+            _p(f"{rule.idade_anos} a", styles["table"]),
+            _p(_fmt_decimal(rule.pontos), styles["table"]),
+        ])
+    rule_table = Table(rule_rows, colWidths=[67 * mm, 43 * mm, 22 * mm, 18 * mm, 24 * mm], repeatRows=1)
+    rule_table_style = [
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]
+    for idx, rule in enumerate(result["regras"], start=1):
+        rule_table_style.append(("BACKGROUND", (0, idx), (-1, idx), GREEN_BG if rule.elegivel else AMBER_BG))
+    rule_table.setStyle(TableStyle(rule_table_style))
+    story.extend([rule_table, Spacer(1, 2 * mm), _p("A coluna de triagem indica apenas o resultado do motor sobre os dados selecionados e revisados; não é reconhecimento administrativo do direito.", styles["small"])])
+
+    story.append(PageBreak())
+    story.append(_p("Vínculos e registros considerados", styles["section"]))
+    link_rows = [[_p("CATEGORIA", styles["white"]), _p("EMPREGADOR / DESCRIÇÃO", styles["white"]), _p("INÍCIO", styles["white"]), _p("FIM", styles["white"]), _p("STATUS", styles["white"])]]
+    selected_links = [link for link in links if link.get("incluir_calculo") and link.get("status_revisao") == "REVISADO"]
+    if selected_links:
+        for link in selected_links:
+            link_rows.append([
+                _p(escape(str(link.get("categoria") or "—")), styles["table"]),
+                _p(escape(str(link.get("empregador") or "Não identificado")), styles["table"]),
+                _p(_fmt_date(link.get("data_inicio")), styles["table"]),
+                _p(_fmt_date(link.get("data_fim")), styles["table"]),
+                _p(escape(str(link.get("status_revisao") or "—")), styles["table"]),
+            ])
+    else:
+        link_rows.append([_p("Nenhum vínculo selecionado", styles["table"]), "", "", "", ""])
+    link_table = Table(link_rows, colWidths=[27 * mm, 72 * mm, 24 * mm, 24 * mm, 27 * mm], repeatRows=1)
+    link_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.extend([link_table, Spacer(1, 2 * mm)])
+    story.append(_p(
+        f"Vínculos marcados C, mas pendentes de revisão: {result.get('vinculos_pendentes', 0)}. "
+        f"Remunerações no banco: {int(salary_stats['total'] or 0)}; revisadas e com salário identificado: "
+        f"{int(salary_stats['revisadas'] or 0)}; pendentes de revisão: {int(salary_stats['pendentes'] or 0)}; "
+        f"descartadas: {int(salary_stats['descartadas'] or 0)}.", styles["small"]
+    ))
+
+    story.append(_p("Pendências, limitações e alertas", styles["section"]))
+    warnings = list(result["avisos"])
+    warnings.extend([
+        "A RMI não foi calculada neste relatório porque a base não dispõe de fatores de correção monetária completos por competência.",
+        "As bases históricas de INPC, salário mínimo, teto do RGPS e tábua de mortalidade ainda são parciais. Não use esta prévia como cálculo final de benefício.",
+        "As regras especiais, professor, atividade rural/híbrida, PcD, benefícios por incapacidade, complementações e agrupamentos exigem módulos próprios e não são resolvidos por esta prévia urbana geral.",
+        "Vínculos e remunerações importados do CNIS devem ser comparados com documentos e corrigidos antes de qualquer conclusão.",
+    ])
+    for warning in warnings:
+        story.append(_p("• " + escape(str(warning)), styles["body"]))
+
+    story.append(_p("Fontes normativas e de referência registradas", styles["section"]))
+    sources = []
+    if transition:
+        sources.extend([
+            (transition.get("fonte_legal_titulo") or "Emenda Constitucional nº 103/2019", transition.get("fonte_legal_url") or ""),
+            (transition.get("fonte_titulo") or "Cronograma oficial anual de regras de transição", transition.get("fonte_url") or ""),
+        ])
+    if not sources:
+        sources.append(("Emenda Constitucional nº 103/2019 - Planalto", "https://www.planalto.gov.br/ccivil_03/constituicao/emendas/emc/emc103.htm"))
+    for title, url in sources:
+        safe_title = escape(str(title))
+        safe_url = escape(str(url))
+        suffix = f" - <link href='{safe_url}' color='#2463A6'>{safe_url}</link>" if url else ""
+        story.append(_p("• " + safe_title + suffix, styles["small"]))
+
+    story.extend([
+        Spacer(1, 5 * mm),
+        Table([[ _p(
+            "IMPORTANTE: este documento é uma prévia de planejamento produzida por ferramenta de simulação. "
+            "Não substitui análise jurídica individualizada, prova documental, atualização integral das bases, "
+            "cálculo oficial ou decisão do INSS. Os dados do CNIS podem conter omissões, indicadores ou períodos "
+            "a serem retificados.", styles["callout"]
+        ) ]], colWidths=[174 * mm], style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), AMBER_BG),
+            ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#F0D69B")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 9),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+        ])),
+    ])
+
+    doc.build(story, onFirstPage=_header_footer, onLaterPages=_header_footer)
+    return target

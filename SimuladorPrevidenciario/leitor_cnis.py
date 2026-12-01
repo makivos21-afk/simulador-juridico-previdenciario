@@ -1,0 +1,1002 @@
+"""Leitor local de CNIS em PDF — Simulador Previdenciário.
+
+Etapa 2 do projeto.
+
+Objetivos:
+- Extrair texto de PDFs pesquisáveis com PyMuPDF e pdfplumber como alternativa.
+- Identificar dados do segurado, relações previdenciárias e remunerações/contribuições.
+- Preservar texto bruto, indicadores e avisos para conferência pelo profissional.
+- Exportar JSON local e, opcionalmente, gravar dados pendentes de revisão no SQLite.
+
+Limites importantes:
+- Não executa OCR. PDFs que sejam apenas imagens são sinalizados como não pesquisáveis.
+- O leiaute do CNIS varia. Campos não identificados permanecem vazios; nunca são inventados.
+- A extração não valida juridicamente vínculos, salários, indicadores ou direito a benefício.
+- A importação no banco fica pendente de revisão e os vínculos entram com incluir_calculo=0.
+
+Uso no terminal:
+    python leitor_cnis.py "C:\\Documentos\\CNIS.pdf"
+    python leitor_cnis.py "C:\\Documentos\\CNIS.pdf" --json "C:\\Documentos\\cnis_extraido.json"
+    python leitor_cnis.py "C:\\Documentos\\CNIS.pdf" --cliente-id 1 --salvar-banco
+
+Dependências:
+    pip install PyMuPDF pdfplumber
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+import unicodedata
+import shutil
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from pathlib import Path
+from typing import Any, Iterable, Optional
+
+APP_VERSION = "2.0.0-etapa2"
+DATE_RE = re.compile(r"\b\d{2}/\d{2}/\d{4}\b")
+COMPETENCIA_RE = re.compile(r"(?<![\d/])(0[1-9]|1[0-2])/(19\d{2}|20\d{2})\b")
+MONEY_RE = re.compile(r"(?<![\w/])(?:R\$\s*)?\(?-?\d{1,3}(?:\.\d{3})*,\d{2}\)?|(?<![\w/])(?:R\$\s*)?\(?-?\d+,\d{2}\)?")
+NIT_RE = re.compile(r"\b\d{3}\.?\d{5}\.?\d{2}-?\d\b")
+CPF_RE = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
+CNPJ_RE = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
+INDICATOR_RE = re.compile(r"\b[A-Z][A-Z0-9]{1,}(?:-[A-Z0-9]+)*\b")
+
+STOP_INDICATORS = {
+    "INSS", "CNIS", "CADASTRO", "NACIONAL", "INFORMACOES", "SOCIAIS",
+    "EXTRATO", "PREVIDENCIARIO", "RELACOES", "PREVIDENCIARIAS", "REMUNERACOES",
+    "CONTRIBUICOES", "COMPETENCIA", "REMUNERACAO", "SALARIO", "CONTRIB",
+    "CONTRIBUICAO", "INDICADORES", "IDENTIFICACAO", "FILIADO", "PAGAMENTO",
+    "PAGTO", "ORIGEM", "VINCULO", "VINCULOS", "TIPO", "FILIADO", "DATA",
+    "INICIO", "FIM", "ULT", "REMUN", "SEQ", "NIT", "CPF", "CNPJ", "NB",
+    "ESPECIE", "SITUACAO", "EMPREGADO", "EMPREGADOR", "BENEFICIO", "BENEFICIOS",
+    "PAGINA", "PAG", "EMITIDO", "EMISSAO", "AUTENTICADO", "DADOS", "NAO",
+    "INFORMADO", "INFORMADA", "TOTAL", "VALOR", "BASE", "CALCULO", "PORTAL",
+}
+
+
+class CNISReaderError(Exception):
+    """Erro esperado de leitura ou validação do arquivo CNIS."""
+
+
+@dataclass
+class Segurado:
+    nit: Optional[str] = None
+    cpf: Optional[str] = None
+    nome: Optional[str] = None
+    data_nascimento: Optional[str] = None  # ISO AAAA-MM-DD
+    nome_mae: Optional[str] = None
+
+
+@dataclass
+class Vinculo:
+    sequencia: Optional[int] = None
+    nit: Optional[str] = None
+    codigo_empregador: Optional[str] = None
+    empregador: Optional[str] = None
+    origem_vinculo: Optional[str] = None
+    tipo_filiado: Optional[str] = None
+    data_inicio: Optional[str] = None  # ISO AAAA-MM-DD
+    data_fim: Optional[str] = None  # ISO AAAA-MM-DD
+    ultima_remuneracao: Optional[str] = None  # AAAA-MM
+    indicadores: list[str] = field(default_factory=list)
+    natureza_registro: str = "VINCULO"  # VINCULO, BENEFICIO, RECOLHIMENTO ou NAO_CLASSIFICADO
+    especie_beneficio: Optional[str] = None
+    situacao_beneficio: Optional[str] = None
+    texto_original: str = ""
+    confianca: str = "BAIXA"
+
+
+@dataclass
+class Remuneracao:
+    sequencia_vinculo: Optional[int] = None
+    competencia: str = ""  # AAAA-MM
+    data_pagamento: Optional[str] = None  # ISO AAAA-MM-DD
+    valor_contribuicao_centavos: Optional[int] = None
+    salario_contribuicao_centavos: Optional[int] = None
+    indicadores: list[str] = field(default_factory=list)
+    tipo_lancamento: str = "REMUNERACAO"  # REMUNERACAO ou CONTRIBUICAO
+    texto_original: str = ""
+    confianca: str = "MEDIA"
+
+
+@dataclass
+class CNISResult:
+    arquivo: str
+    sha256: str
+    paginas: int
+    tipo_extrato: list[str]
+    segurado: Segurado
+    vinculos: list[Vinculo] = field(default_factory=list)
+    remuneracoes: list[Remuneracao] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
+    texto_extraido: str = ""
+    versao_leitor: str = APP_VERSION
+
+    def to_dict(self, incluir_texto_bruto: bool = True) -> dict[str, Any]:
+        data = asdict(self)
+        if not incluir_texto_bruto:
+            data.pop("texto_extraido", None)
+            for item in data.get("vinculos", []):
+                item.pop("texto_original", None)
+            for item in data.get("remuneracoes", []):
+                item.pop("texto_original", None)
+        return data
+
+
+# ---------------------------------------------------------------------------
+# Normalização e valores
+# ---------------------------------------------------------------------------
+def _normalize_space(value: str) -> str:
+    value = value.replace("\u00a0", " ").replace("\u200b", "")
+    return re.sub(r"[ \t]+", " ", value).strip()
+
+
+def _fold(value: str) -> str:
+    value = unicodedata.normalize("NFKD", value)
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    return value.upper()
+
+
+def _parse_date_br(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value.strip(), "%d/%m/%Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+def _parse_competencia(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    match = COMPETENCIA_RE.search(value)
+    if not match:
+        return None
+    month, year = match.group(1), match.group(2)
+    return f"{year}-{month}"
+
+
+def parse_money_to_cents(value: str) -> Optional[int]:
+    """Converte valor brasileiro em centavos; não utiliza float."""
+    raw = value.strip().replace("R$", "").replace(" ", "")
+    negative = raw.startswith("-") or (raw.startswith("(") and raw.endswith(")"))
+    raw = raw.replace("(", "").replace(")", "")
+    raw = raw.replace(".", "").replace(",", ".")
+    try:
+        amount = Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return None
+    cents = int((abs(amount) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return -cents if negative else cents
+
+
+def _money_matches(text: str) -> list[tuple[str, int, int]]:
+    results: list[tuple[str, int, int]] = []
+    for match in MONEY_RE.finditer(text):
+        raw = match.group(0).strip()
+        cents = parse_money_to_cents(raw)
+        if cents is not None:
+            results.append((raw, cents, match.start()))
+    return results
+
+
+def _extract_indicators(text: str) -> list[str]:
+    found: list[str] = []
+    for match in INDICATOR_RE.finditer(text.upper()):
+        token = match.group(0).strip("-_")
+        if token in STOP_INDICATORS or token.isdigit():
+            continue
+        if token not in found:
+            found.append(token)
+    return found
+
+
+def _label_value(text: str, label_pattern: str, next_labels: Iterable[str]) -> Optional[str]:
+    labels = "|".join(next_labels)
+    pattern = re.compile(
+        rf"(?:^|\b){label_pattern}\s*:?\s*(.*?)"
+        rf"(?=\s+(?:{labels})\s*:?|\s*$)",
+        re.IGNORECASE | re.DOTALL,
+    )
+    match = pattern.search(text)
+    if not match:
+        return None
+    value = _normalize_space(match.group(1)).strip(" :;|-\n\r")
+    if not value or _fold(value) in {"NAO INFORMADO", "NÃO INFORMADO", "N/A", "-"}:
+        return None
+    return value
+
+
+def _extract_insured(text: str) -> Segurado:
+    flat = _normalize_space(text.replace("\n", " "))
+
+    def simple(pattern: str) -> Optional[str]:
+        match = re.search(pattern, flat, flags=re.IGNORECASE)
+        if not match:
+            return None
+        value = _normalize_space(match.group(1)).strip(" :;|-\n\r")
+        if _fold(value) in {"NAO INFORMADO", "NÃO INFORMADO", "-", "N/A"}:
+            return None
+        return value or None
+
+    nit = simple(r"\bNIT\s*:?\s*([0-9.\-]{8,})")
+    cpf = simple(r"\bCPF\s*:?\s*([0-9.\-]{11,14})")
+    birth_raw = simple(r"\bData\s+de\s+nascimento\s*:?\s*(\d{2}/\d{2}/\d{4})")
+    birth = _parse_date_br(birth_raw)
+
+    nome = _label_value(
+        flat,
+        r"Nome",
+        [r"Data\s+de\s+nascimento", r"Nome\s+da\s+m[aã]e", r"NIT", r"CPF"],
+    )
+    nome_mae = _label_value(
+        flat,
+        r"Nome\s+da\s+m[aã]e",
+        [r"NIT", r"CPF", r"Data\s+de\s+nascimento", r"Rela[cç][oõ]es\s+Previdenci[aá]rias"],
+    )
+    # Em versões antigas, a identificação pode colocar todos os rótulos em linhas separadas.
+    if not nome:
+        nome = _value_from_lines(text, ["Nome:", "Nome do Filiado:"])
+    if not nome_mae:
+        nome_mae = _value_from_lines(text, ["Nome da mãe:", "Nome da mae:"])
+
+    return Segurado(
+        nit=nit,
+        cpf=cpf,
+        nome=nome,
+        data_nascimento=birth,
+        nome_mae=nome_mae,
+    )
+
+
+def _value_from_lines(text: str, labels: list[str]) -> Optional[str]:
+    lines = [_normalize_space(line) for line in text.splitlines()]
+    folded_labels = {_fold(label.rstrip(":").strip()) for label in labels}
+    for index, line in enumerate(lines):
+        folded = _fold(line)
+        for label in folded_labels:
+            if folded.startswith(label):
+                remainder = line[len(label):].strip(" :\t")
+                if remainder:
+                    return remainder
+                if index + 1 < len(lines) and lines[index + 1]:
+                    candidate = lines[index + 1]
+                    if not re.search(r"(?i)^(NIT|CPF|DATA|RELAÇÕES|RELACOES)", candidate):
+                        return candidate
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Extração de texto do PDF
+# ---------------------------------------------------------------------------
+def extract_pdf_text(pdf_path: str | Path) -> tuple[str, int, list[str]]:
+    path = Path(pdf_path).expanduser().resolve()
+    if not path.exists() or not path.is_file():
+        raise CNISReaderError(f"Arquivo não encontrado: {path}")
+    if path.suffix.lower() != ".pdf":
+        raise CNISReaderError("O arquivo selecionado não possui extensão .pdf.")
+
+    warnings: list[str] = []
+    texts: list[str] = []
+    page_count = 0
+
+    try:
+        import fitz  # PyMuPDF
+
+        with fitz.open(path) as document:
+            if document.is_encrypted:
+                raise CNISReaderError("O PDF está protegido por senha. Desbloqueie-o antes da importação.")
+            page_count = len(document)
+            for number, page in enumerate(document, start=1):
+                page_text = page.get_text("text", sort=True) or ""
+                if not page_text.strip():
+                    # Extração de blocos preserva texto de alguns PDFs com ordem incomum.
+                    blocks = page.get_text("blocks") or []
+                    page_text = "\n".join(str(block[4]) for block in blocks if len(block) > 4)
+                texts.append(page_text)
+    except CNISReaderError:
+        raise
+    except Exception as exc:
+        warnings.append(f"PyMuPDF não conseguiu ler o arquivo: {exc}")
+
+    primary_text = "\n\n".join(texts).strip()
+
+    # pdfplumber funciona como segunda estratégia de extração, não como OCR.
+    if len(primary_text) < 80:
+        try:
+            import pdfplumber
+
+            with pdfplumber.open(path) as pdf:
+                if not page_count:
+                    page_count = len(pdf.pages)
+                fallback_pages: list[str] = []
+                for page in pdf.pages:
+                    fallback_pages.append(page.extract_text(x_tolerance=2, y_tolerance=3) or "")
+                fallback_text = "\n\n".join(fallback_pages).strip()
+                if len(fallback_text) > len(primary_text):
+                    primary_text = fallback_text
+        except Exception as exc:
+            warnings.append(f"pdfplumber não conseguiu extrair texto: {exc}")
+
+    if not primary_text or len(re.sub(r"\s", "", primary_text)) < 50:
+        raise CNISReaderError(
+            "Não foi possível extrair texto suficiente do PDF. O arquivo pode ser digitalizado como imagem, "
+            "estar vazio ou usar um formato protegido. Este leitor não executa OCR; gere no Meu INSS um "
+            "Extrato Previdenciário em PDF pesquisável e tente novamente."
+        )
+
+    normalized = primary_text.replace("\x00", "").replace("\f", "\n")
+    if not re.search(r"(?i)CNIS|Cadastro Nacional de Informações Sociais|Extrato Previdenciário", normalized):
+        warnings.append("O arquivo não contém identificação textual inequívoca de CNIS. Confira se é o documento correto.")
+    return normalized, page_count, warnings
+
+
+# ---------------------------------------------------------------------------
+# Identificação do tipo de extrato e vínculos
+# ---------------------------------------------------------------------------
+def _detect_extract_types(text: str) -> list[str]:
+    folded = _fold(text)
+    kinds: list[str] = []
+    if "RELACOES PREVIDENCIARIAS" in folded:
+        kinds.append("RELACOES_PREVIDENCIARIAS")
+    if "REMUNERACOES" in folded or "SALARIO CONTRIB" in folded or "CONTRIBUICOES" in folded:
+        kinds.append("REMUNERACOES_E_CONTRIBUICOES")
+    if "ANO CIVIL" in folded:
+        kinds.append("ANO_CIVIL")
+    if not kinds:
+        kinds.append("NAO_IDENTIFICADO")
+    return kinds
+
+
+def _sequence_blocks(text: str) -> list[tuple[int, str]]:
+    """Agrupa blocos que começam por número de sequência, tolerando quebra de linha."""
+    lines = text.splitlines()
+    blocks: list[tuple[int, list[str]]] = []
+    current_seq: Optional[int] = None
+    current_lines: list[str] = []
+
+    def flush() -> None:
+        nonlocal current_seq, current_lines
+        if current_seq is not None and current_lines:
+            blocks.append((current_seq, current_lines[:]))
+        current_seq = None
+        current_lines = []
+
+    relations_section_seen = False
+    for raw_line in lines:
+        line = _normalize_space(raw_line)
+        if not line:
+            if current_seq is not None:
+                current_lines.append("")
+            continue
+        folded = _fold(line)
+        if "RELACOES PREVIDENCIARIAS" in folded or re.search(r"RELACAO PREVIDENCIARIA\s+\d+", folded):
+            relations_section_seen = True
+        # Ignora títulos repetidos de página, cabeçalhos e numeração de página.
+        seq_match = re.match(r"^(\d{1,3})\s+(.+)$", line)
+        starts_sequence = bool(seq_match and (DATE_RE.search(line) or NIT_RE.search(line) or CNPJ_RE.search(line)))
+        standalone_seq = bool(relations_section_seen and re.fullmatch(r"\d{1,3}", line))
+        if starts_sequence or standalone_seq:
+            flush()
+            current_seq = int(seq_match.group(1)) if seq_match else int(line)
+            current_lines = [line] if seq_match else []
+        elif current_seq is not None:
+            # Não levar texto de remuneração para o bloco do vínculo.
+            if re.search(r"(?i)^(Remunerações|Contribuições|Detalhamento de remunerações|Competência\b)", line):
+                flush()
+            else:
+                current_lines.append(line)
+    flush()
+    return [(seq, " ".join(part for part in lines_part if part)) for seq, lines_part in blocks]
+
+
+def _classify_filiado(text: str) -> Optional[str]:
+    value = _fold(text)
+    patterns = [
+        (r"EMPREGADO DOMESTICO|DOMESTICO", "EMPREGADO_DOMESTICO"),
+        (r"EMPREGADO|AGENTE PUBLICO", "EMPREGADO"),
+        (r"CONTRIBUINTE INDIVIDUAL|AUTONOMO|EMPRESARIO", "CONTRIBUINTE_INDIVIDUAL"),
+        (r"FACULTATIVO", "FACULTATIVO"),
+        (r"TRABALHADOR AVULSO|AVULSO", "TRABALHADOR_AVULSO"),
+        (r"SEGURADO ESPECIAL|RURAL", "SEGURADO_ESPECIAL"),
+        (r"BENEFICIO|AUXILIO|APOSENTADORIA|PENSAO", "BENEFICIO"),
+    ]
+    for pattern, category in patterns:
+        if re.search(pattern, value):
+            return category
+    return None
+
+
+def _parse_relation_block(sequence: int, block: str) -> Optional[Vinculo]:
+    dates = list(DATE_RE.finditer(block))
+    if not dates:
+        return None
+    start = _parse_date_br(dates[0].group(0))
+    end = _parse_date_br(dates[1].group(0)) if len(dates) > 1 else None
+    if not start:
+        return None
+
+    nit_match = NIT_RE.search(block)
+    cnpj_match = CNPJ_RE.search(block)
+    cpf_match = CPF_RE.search(block)
+    code_match = cnpj_match or cpf_match
+
+    # O texto da origem/empregador costuma ficar entre os identificadores e as datas.
+    first_date_pos = dates[0].start()
+    before_dates = block[:first_date_pos]
+    after_dates = block[dates[-1].end():]
+    clean_before = before_dates
+    clean_before = re.sub(rf"^\s*{sequence}\s+", "", clean_before)
+    if nit_match:
+        clean_before = clean_before.replace(nit_match.group(0), " ", 1)
+    if code_match:
+        clean_before = clean_before.replace(code_match.group(0), " ", 1)
+    clean_before = _normalize_space(clean_before).strip(" -|:")
+
+    tipo = _classify_filiado(block)
+    origem = None
+    empregador = None
+    if clean_before:
+        # Se a origem indicar recolhimento ou benefício, preservar o rótulo.
+        if re.search(r"(?i)RECOLHIMENTO|BENEFICIO|CONTRIBUICAO", clean_before):
+            origem = clean_before
+        else:
+            empregador = clean_before
+            origem = clean_before
+
+    tail_and_block = f"{block} {after_dates}"
+    last_comp_matches = list(COMPETENCIA_RE.finditer(after_dates))
+    last_rem = _parse_competencia(last_comp_matches[-1].group(0)) if last_comp_matches else None
+    indicators = _extract_indicators(after_dates)
+    nature = "BENEFICIO" if tipo == "BENEFICIO" or re.search(r"(?i)\bBENEFICIO\b", block) else "VINCULO"
+    if re.search(r"(?i)RECOLHIMENTO|CONTRIBUINTE INDIVIDUAL|FACULTATIVO", block) and not empregador:
+        nature = "RECOLHIMENTO"
+
+    species_match = re.search(r"(?i)(\d{1,3})\s*[-–]\s*([A-ZÀ-Ú][A-ZÀ-Ú /-]{3,})", block)
+    species = f"{species_match.group(1)} - {species_match.group(2).strip()}" if species_match else None
+    situation_match = re.search(r"(?i)\b(CESSADO|ATIVO|SUSPENSO|ENCERRADO)\b", block)
+
+    confidence = "ALTA" if len(dates) >= 2 and (nit_match or code_match or tipo) else "MEDIA"
+    if len(dates) == 1:
+        confidence = "BAIXA"
+
+    return Vinculo(
+        sequencia=sequence,
+        nit=nit_match.group(0) if nit_match else None,
+        codigo_empregador=code_match.group(0) if code_match else None,
+        empregador=empregador,
+        origem_vinculo=origem,
+        tipo_filiado=tipo,
+        data_inicio=start,
+        data_fim=end,
+        ultima_remuneracao=last_rem,
+        indicadores=indicators,
+        natureza_registro=nature,
+        especie_beneficio=species,
+        situacao_beneficio=situation_match.group(1).upper() if situation_match else None,
+        texto_original=block,
+        confianca=confidence,
+    )
+
+
+def _parse_vinculos(text: str) -> list[Vinculo]:
+    parsed: list[Vinculo] = []
+    seen: set[tuple[Any, ...]] = set()
+    for seq, block in _sequence_blocks(text):
+        item = _parse_relation_block(seq, block)
+        if not item:
+            continue
+        key = (item.sequencia, item.data_inicio, item.data_fim, item.codigo_empregador, item.origem_vinculo)
+        if key not in seen:
+            parsed.append(item)
+            seen.add(key)
+
+    # Fallback: layouts com número de sequência e datas dentro da mesma linha, mas sem quebra clara.
+    if not parsed:
+        for line in text.splitlines():
+            line = _normalize_space(line)
+            match = re.match(r"^(\d{1,3})\s+(.+)$", line)
+            if not match or not DATE_RE.search(line):
+                continue
+            item = _parse_relation_block(int(match.group(1)), line)
+            if item:
+                key = (item.sequencia, item.data_inicio, item.data_fim, item.codigo_empregador, item.origem_vinculo)
+                if key not in seen:
+                    parsed.append(item)
+                    seen.add(key)
+    return parsed
+
+
+# ---------------------------------------------------------------------------
+# Remunerações e contribuições
+# ---------------------------------------------------------------------------
+def _current_sequence_before(text: str, position: int) -> Optional[int]:
+    prefix = text[max(0, position - 700):position]
+    patterns = [
+        r"(?i)(?:DETALHAMENTO\s+DE\s+REMUNERA[CÇ][OÕ]ES|CONTRIBUI[CÇ][OÕ]ES|REMUNERA[CÇ][OÕ]ES|RELA[CÇ][AÃ]O\s+PREVIDENCI[AÁ]RIA)\s*(?:[-–:]\s*)?SEQ\.?\s*(\d+)",
+        r"(?i)SEQ\.?\s*(\d+)\s*(?:\n|\s)*(?:REMUNERA[CÇ][OÕ]ES|CONTRIBUI[CÇ][OÕ]ES)",
+    ]
+    last: Optional[tuple[int, int]] = None
+    for pattern in patterns:
+        for match in re.finditer(pattern, prefix):
+            last = (match.start(), int(match.group(1)))
+    if last:
+        return last[1]
+    # Alguns layouts informam "Relação Previdenciária 1".
+    for match in re.finditer(r"(?i)RELA[CÇ][AÃ]O\s+PREVIDENCI[AÁ]RIA\s+(\d+)", prefix):
+        last = (match.start(), int(match.group(1)))
+    return last[1] if last else None
+
+
+def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remuneracao]:
+    parsed: list[Remuneracao] = []
+    seen: set[tuple[Any, ...]] = set()
+    competencies = list(COMPETENCIA_RE.finditer(text))
+
+    for index, comp_match in enumerate(competencies):
+        start = comp_match.start()
+        end = competencies[index + 1].start() if index + 1 < len(competencies) else min(len(text), comp_match.end() + 240)
+        chunk = text[comp_match.end():end]
+        # Ignora datas soltas de última remuneração/cabeçalho sem valor monetário.
+        amounts = _money_matches(chunk)
+        if not amounts:
+            continue
+        # Evita capturar números de benefício ou valores que aparecem depois de um novo cabeçalho.
+        if len(amounts) > 3:
+            amounts = amounts[:3]
+
+        payment_match = DATE_RE.search(chunk[:100])
+        payment = _parse_date_br(payment_match.group(0)) if payment_match else None
+        values = [item[1] for item in amounts]
+        raw_money = [item[0] for item in amounts]
+
+        # Tabela "Contribuições": Data Pgto. + valor da contribuição + salário de contribuição.
+        # Tabela "Remunerações": competência + salário/remuneração.
+        context_start = max(0, start - 250)
+        context = _fold(text[context_start:start])
+        is_contribution_table = "CONTRIBUICOES" in context or "DATA PGTO" in context or "SALARIO CONTRIB" in context
+        is_competence_row_with_payment = bool(payment_match and len(values) >= 2)
+        if is_contribution_table or is_competence_row_with_payment:
+            tipo = "CONTRIBUICAO"
+            if len(values) >= 2:
+                paid_value, salary_value = values[0], values[1]
+            else:
+                paid_value, salary_value = None, values[0]
+        else:
+            tipo = "REMUNERACAO"
+            paid_value, salary_value = None, values[0]
+
+        # Se o valor isolado parece ser apenas a contribuição recolhida, não há base salarial identificada.
+        if salary_value is None:
+            continue
+
+        indicators = _extract_indicators(chunk)
+        seq = _current_sequence_before(text, start)
+        if seq not in known_sequences:
+            seq = None
+        confidence = "ALTA" if len(values) >= 2 and payment else "MEDIA"
+        if tipo == "REMUNERACAO" and len(values) == 1:
+            confidence = "MEDIA"
+
+        competencia = f"{comp_match.group(2)}-{comp_match.group(1)}"
+        key = (seq, competencia, payment, paid_value, salary_value, tuple(indicators), tipo)
+        if key in seen:
+            continue
+        seen.add(key)
+        parsed.append(
+            Remuneracao(
+                sequencia_vinculo=seq,
+                competencia=competencia,
+                data_pagamento=payment,
+                valor_contribuicao_centavos=paid_value,
+                salario_contribuicao_centavos=salary_value,
+                indicadores=indicators,
+                tipo_lancamento=tipo,
+                texto_original=f"{comp_match.group(0)} {chunk[:180]}".strip(),
+                confianca=confidence,
+            )
+        )
+
+    parsed.sort(key=lambda item: (item.competencia, item.sequencia_vinculo or 0))
+    return parsed
+
+
+# ---------------------------------------------------------------------------
+# Serviço público do leitor
+# ---------------------------------------------------------------------------
+def read_cnis(pdf_path: str | Path) -> CNISResult:
+    path = Path(pdf_path).expanduser().resolve()
+    text, pages, extraction_warnings = extract_pdf_text(path)
+    sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    insured = _extract_insured(text)
+    types = _detect_extract_types(text)
+    vinculos = _parse_vinculos(text)
+    sequences = {item.sequencia for item in vinculos if item.sequencia is not None}
+    remuneracoes = _parse_remunerations(text, sequences)
+
+    warnings = list(extraction_warnings)
+    if not insured.nome:
+        warnings.append("Nome do segurado não identificado automaticamente; conferir a primeira página.")
+    if not insured.cpf and not insured.nit:
+        warnings.append("CPF e NIT não foram identificados; conferir os dados de identificação.")
+    if not vinculos:
+        warnings.append(
+            "Nenhum vínculo estruturado foi reconhecido com segurança. O texto bruto foi preservado; "
+            "o leiaute precisa de conferência antes de qualquer importação definitiva."
+        )
+    if not remuneracoes:
+        warnings.append(
+            "Nenhuma remuneração/contribuição foi reconhecida automaticamente. Verifique se foi emitido "
+            "o extrato que contém remunerações ou contribuições."
+        )
+    if len(vinculos) > 1 and any(item.sequencia_vinculo is None for item in remuneracoes):
+        warnings.append(
+            "Há remunerações sem sequência de vínculo identificada. Elas foram preservadas sem associação "
+            "automática a um vínculo para evitar atribuição indevida."
+        )
+    if "ANO_CIVIL" in types:
+        warnings.append(
+            "Foi identificada seção Ano Civil. O formato pode diferir do Extrato Previdenciário tradicional; "
+            "confira a extração e não presuma que todos os dados mensais estejam presentes."
+        )
+    if any(item.confianca == "BAIXA" for item in vinculos):
+        warnings.append("Há vínculos com baixa confiança de extração; revise datas, empregador e sequência.")
+
+    return CNISResult(
+        arquivo=str(path),
+        sha256=sha256,
+        paginas=pages,
+        tipo_extrato=types,
+        segurado=insured,
+        vinculos=vinculos,
+        remuneracoes=remuneracoes,
+        avisos=warnings,
+        texto_extraido=text,
+    )
+
+
+def export_json(result: CNISResult, destination: str | Path, include_raw_text: bool = True) -> Path:
+    target = Path(destination).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(result.to_dict(incluir_texto_bruto=include_raw_text), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return target
+
+
+# ---------------------------------------------------------------------------
+# Persistência opcional no banco da Etapa 1
+# ---------------------------------------------------------------------------
+def _ensure_db_columns(conn: Any) -> None:
+    """Migração aditiva e segura para guardar campos existentes no CNIS novo."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(remuneracoes)").fetchall()}
+    if "data_pagamento" not in columns:
+        conn.execute("ALTER TABLE remuneracoes ADD COLUMN data_pagamento TEXT")
+    if "valor_contribuicao_centavos" not in columns:
+        conn.execute("ALTER TABLE remuneracoes ADD COLUMN valor_contribuicao_centavos INTEGER")
+    if "tipo_lancamento" not in columns:
+        conn.execute("ALTER TABLE remuneracoes ADD COLUMN tipo_lancamento TEXT NOT NULL DEFAULT 'REMUNERACAO'")
+    if "salario_contribuicao_ausente" not in columns:
+        conn.execute("ALTER TABLE remuneracoes ADD COLUMN salario_contribuicao_ausente INTEGER NOT NULL DEFAULT 0")
+
+
+def _store_original_pdf(result: CNISResult, database: Any, cliente_id: int) -> tuple[Path, bool]:
+    """Copia o CNIS para a área persistente do aplicativo e confere seu hash."""
+    source = Path(result.arquivo).expanduser().resolve()
+    if not source.is_file():
+        raise CNISReaderError("O PDF original não foi encontrado no caminho informado; selecione novamente o arquivo CNIS.")
+
+    digest = hashlib.sha256()
+    with source.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    actual_hash = digest.hexdigest()
+    if result.sha256 and actual_hash.lower() != result.sha256.lower():
+        raise CNISReaderError("O PDF foi alterado depois da leitura. Faça a importação novamente para preservar o arquivo correto.")
+
+    original_name = source.stem
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", original_name).strip("._-") or "CNIS"
+    extension = source.suffix.lower() if source.suffix.lower() == ".pdf" else ".pdf"
+    target_dir = Path(database.db_path).parent / "documentos" / f"cliente_{int(cliente_id)}"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"CNIS_{actual_hash[:12]}_{safe_stem}{extension}"
+
+    if target.exists():
+        existing_hash = hashlib.sha256(target.read_bytes()).hexdigest()
+        if existing_hash == actual_hash:
+            return target, False
+        raise CNISReaderError("Já existe um arquivo com o nome interno do documento, mas seu conteúdo diverge. Faça backup e contate o suporte.")
+
+    temporary = target.with_suffix(target.suffix + ".copying")
+    try:
+        shutil.copy2(source, temporary)
+        copied_hash = hashlib.sha256(temporary.read_bytes()).hexdigest()
+        if copied_hash != actual_hash:
+            raise CNISReaderError("A cópia de segurança do PDF não passou na conferência de integridade.")
+        temporary.replace(target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return target, True
+
+
+def save_to_database(
+    result: CNISResult,
+    cliente_id: int,
+    database: Optional[Any] = None,
+) -> dict[str, Any]:
+    """Grava uma importação pendente de conferência no banco do aplicativo.
+
+    Quando `database` é informado, a persistência usa exatamente a mesma instância
+    que a interface utiliza, inclusive quando o banco foi configurado por caminho.
+    """
+    try:
+        from database import Database
+    except ImportError as exc:
+        raise CNISReaderError(
+            "Não encontrei database.py. Coloque leitor_cnis.py na mesma pasta do projeto da Etapa 1."
+        ) from exc
+
+    if int(cliente_id) <= 0:
+        raise CNISReaderError("O identificador do cliente deve ser um número inteiro positivo.")
+
+    database = database or Database()
+    database.initialize(seed=False)
+    serialized = json.dumps(result.to_dict(incluir_texto_bruto=True), ensure_ascii=False)
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+
+    with database.connection() as conn:
+        _ensure_db_columns(conn)
+        client = conn.execute("SELECT id FROM clientes WHERE id = ?", (int(cliente_id),)).fetchone()
+        if client is None:
+            raise CNISReaderError(f"Não existe cliente com ID {cliente_id} no banco de dados.")
+
+        existing = conn.execute(
+            "SELECT id FROM documentos_cnis WHERE cliente_id = ? AND sha256 = ?",
+            (int(cliente_id), result.sha256),
+        ).fetchone()
+        if existing:
+            raise CNISReaderError(
+                f"Este mesmo PDF já foi importado para o cliente (documento ID {existing['id']}). "
+                "A importação duplicada foi bloqueada."
+            )
+
+        stored_pdf, copied_new_file = _store_original_pdf(result, database, int(cliente_id))
+        cursor = conn.execute(
+            """INSERT INTO documentos_cnis
+               (cliente_id, nome_arquivo, caminho_arquivo, sha256, importado_em,
+                status_leitura, mensagem_leitura, dados_extraidos_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                int(cliente_id),
+                Path(result.arquivo).name,
+                str(stored_pdf),
+                result.sha256,
+                now,
+                "EXTRAIDO_PENDENTE_REVISAO",
+                "Extração automática concluída. Campos e documentos precisam de conferência profissional.",
+                serialized,
+            ),
+        )
+        document_id = int(cursor.lastrowid)
+
+        link_ids: dict[int, int] = {}
+        inserted_links = 0
+        skipped_links = 0
+        for link in result.vinculos:
+            if not link.data_inicio:
+                skipped_links += 1
+                continue
+            observations = json.dumps(
+                {
+                    "documento_cnis_id": document_id,
+                    "sequencia_cnis": link.sequencia,
+                    "natureza_registro": link.natureza_registro,
+                    "indicadores": link.indicadores,
+                    "texto_original": link.texto_original,
+                    "confianca_extracao": link.confianca,
+                },
+                ensure_ascii=False,
+            )
+            cursor = conn.execute(
+                """INSERT INTO vinculos
+                   (cliente_id, categoria, empregador, cnpj, nit_pis_pasep,
+                    data_inicio, data_fim, tipo_filiado, indicador_cnis,
+                    incluir_calculo, status_revisao, observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'PENDENTE_CONFERENCIA', ?, ?, ?)""",
+                (
+                    int(cliente_id),
+                    "COMUM" if link.natureza_registro == "VINCULO" else link.natureza_registro,
+                    link.empregador,
+                    link.codigo_empregador,
+                    link.nit,
+                    link.data_inicio,
+                    link.data_fim,
+                    link.tipo_filiado,
+                    ", ".join(link.indicadores) if link.indicadores else None,
+                    observations,
+                    now,
+                    now,
+                ),
+            )
+            link_id = int(cursor.lastrowid)
+            if link.sequencia is not None:
+                link_ids[link.sequencia] = link_id
+            inserted_links += 1
+
+        inserted_remunerations = 0
+        skipped_remunerations = 0
+        for remuneration in result.remuneracoes:
+            salary_cents = remuneration.salario_contribuicao_centavos
+            contribution_cents = remuneration.valor_contribuicao_centavos
+            salary_missing = salary_cents is None
+            if salary_cents is not None and salary_cents < 0:
+                skipped_remunerations += 1
+                continue
+            if salary_missing and contribution_cents is None:
+                skipped_remunerations += 1
+                continue
+            # SQLite mantém valor_centavos como NOT NULL por compatibilidade. O
+            # flag dedicado evita mostrar o placeholder 0 como salário real.
+            stored_salary_cents = 0 if salary_missing else int(salary_cents)
+            link_id = link_ids.get(remuneration.sequencia_vinculo)
+            obs = json.dumps(
+                {
+                    "documento_cnis_id": document_id,
+                    "texto_original": remuneration.texto_original,
+                    "confianca_extracao": remuneration.confianca,
+                    "indicadores": remuneration.indicadores,
+                },
+                ensure_ascii=False,
+            )
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos, indicador_cnis,
+                    origem, status_validacao, descartar, salario_contribuicao_ausente,
+                    observacoes, criado_em, atualizado_em, data_pagamento,
+                    valor_contribuicao_centavos, tipo_lancamento)
+                   VALUES (?, ?, ?, ?, ?, 'CNIS_PDF', 'PENDENTE_CONFERENCIA', 0, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    int(cliente_id),
+                    link_id,
+                    remuneration.competencia,
+                    stored_salary_cents,
+                    ", ".join(remuneration.indicadores) if remuneration.indicadores else None,
+                    int(salary_missing),
+                    obs,
+                    now,
+                    now,
+                    remuneration.data_pagamento,
+                    remuneration.valor_contribuicao_centavos,
+                    remuneration.tipo_lancamento,
+                ),
+            )
+            inserted_remunerations += 1
+
+        conn.execute(
+            """INSERT INTO historico_alteracoes
+               (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+               VALUES ('documentos_cnis', ?, 'IMPORTACAO_CNIS', NULL, ?, ?, 'IMPORTADOR_CNIS')""",
+            (document_id, json.dumps({
+                "cliente_id": int(cliente_id),
+                "vinculos_inseridos": inserted_links,
+                "vinculos_ignorados": skipped_links,
+                "remuneracoes_inseridas": inserted_remunerations,
+                "remuneracoes_ignoradas": skipped_remunerations,
+            }, ensure_ascii=False), now),
+        )
+
+    return {
+        "documento_id": document_id,
+        "arquivo_armazenado": str(stored_pdf),
+        "banco": str(database.db_path),
+        "vinculos_inseridos": inserted_links,
+        "vinculos_ignorados": skipped_links,
+        "remuneracoes_inseridas": inserted_remunerations,
+        "remuneracoes_ignoradas": skipped_remunerations,
+        "status": "PENDENTE_CONFERENCIA",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Resumo e linha de comando
+# ---------------------------------------------------------------------------
+def _format_money(cents: Optional[int]) -> str:
+    if cents is None:
+        return "—"
+    value = Decimal(cents) / Decimal(100)
+    return f"R$ {value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def print_summary(result: CNISResult) -> None:
+    insured = result.segurado
+    print("\n" + "=" * 68)
+    print("LEITURA DO CNIS — RESULTADO PRELIMINAR")
+    print("=" * 68)
+    print(f"Arquivo: {Path(result.arquivo).name}")
+    print(f"Páginas: {result.paginas}")
+    print(f"Tipo(s) detectado(s): {', '.join(result.tipo_extrato)}")
+    print(f"Segurado: {insured.nome or 'NÃO IDENTIFICADO'}")
+    print(f"CPF: {insured.cpf or '—'} | NIT: {insured.nit or '—'}")
+    print(f"Nascimento: {insured.data_nascimento or '—'}")
+    print(f"Vínculos/registros identificados: {len(result.vinculos)}")
+    print(f"Remunerações/contribuições identificadas: {len(result.remuneracoes)}")
+
+    for item in result.vinculos:
+        period = f"{item.data_inicio or 'sem início'} até {item.data_fim or 'em aberto'}"
+        label = item.empregador or item.origem_vinculo or item.tipo_filiado or "Registro não classificado"
+        print(f"  Seq. {item.sequencia or '?'} | {period} | {label} | confiança: {item.confianca}")
+
+    if result.remuneracoes:
+        totals = sum(item.salario_contribuicao_centavos or 0 for item in result.remuneracoes)
+        print(f"Soma simples dos valores extraídos (não é cálculo de benefício): {_format_money(totals)}")
+
+    if result.avisos:
+        print("\nAVISOS PARA CONFERÊNCIA:")
+        for warning in result.avisos:
+            print(f"  - {warning}")
+    print("\nAtenção: a leitura é preliminar. Revise o PDF original antes de usar os dados em qualquer cálculo.")
+    print("=" * 68 + "\n")
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Extrai localmente dados de um Extrato Previdenciário CNIS em PDF pesquisável."
+    )
+    parser.add_argument("pdf", help="Caminho do arquivo PDF do CNIS")
+    parser.add_argument("--json", dest="json_path", help="Caminho para exportar os dados extraídos em JSON")
+    parser.add_argument(
+        "--sem-texto-bruto",
+        action="store_true",
+        help="Não incluir o texto completo extraído no arquivo JSON",
+    )
+    parser.add_argument("--cliente-id", type=int, help="ID do cliente já cadastrado no SQLite")
+    parser.add_argument(
+        "--salvar-banco",
+        action="store_true",
+        help="Grava a importação como pendente de conferência no banco da Etapa 1",
+    )
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.salvar_banco and not args.cliente_id:
+        parser.error("--salvar-banco exige também --cliente-id.")
+
+    try:
+        result = read_cnis(args.pdf)
+        print_summary(result)
+
+        if args.json_path:
+            output = export_json(result, args.json_path, include_raw_text=not args.sem_texto_bruto)
+            print(f"JSON salvo em: {output}")
+
+        if args.salvar_banco:
+            saved = save_to_database(result, args.cliente_id)
+            print("\nIMPORTAÇÃO REGISTRADA NO BANCO:")
+            print(json.dumps(saved, ensure_ascii=False, indent=2))
+            print("\nTodos os vínculos e remunerações foram marcados para conferência. Nenhum vínculo foi ativado para cálculo.")
+
+        return 0
+    except CNISReaderError as exc:
+        print(f"ERRO NA LEITURA DO CNIS: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("Operação cancelada pelo usuário.", file=sys.stderr)
+        return 130
+    except Exception as exc:
+        print(f"ERRO INESPERADO: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

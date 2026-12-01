@@ -1,0 +1,1076 @@
+"""Banco de dados local do Simulador de Cálculo Jurídico Previdenciário.
+
+Etapa 1 — estrutura SQLite, dados oficiais de demonstração e operações básicas.
+
+O arquivo SQLite é criado na pasta de dados do usuário, fora da pasta do programa:
+- Windows: %LOCALAPPDATA%\\SimuladorPrevidenciario\\
+- macOS: ~/Library/Application Support/SimuladorPrevidenciario/
+- Linux: ~/.local/share/SimuladorPrevidenciario/
+
+Para testes ou uso portátil, defina SIMULADOR_PREV_DB_PATH (caminho completo) ou
+SIMULADOR_PREV_DB_DIR (pasta de dados) antes de iniciar o programa.
+
+IMPORTANTE: os dados de referência incluídos neste arquivo são amostras oficiais,
+mas não formam uma série previdenciária histórica completa. Cada conjunto é marcado
+como incompleto para impedir que uma amostra seja confundida com uma base pronta
+para cálculos jurídicos reais.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+import zipfile
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Iterator, Optional, Sequence
+
+APP_FOLDER = "SimuladorPrevidenciario"
+DB_FILENAME = "simulador_previdenciario.sqlite3"
+SCHEMA_VERSION = 4
+DATA_ACESSO = "2026-12-01"
+
+
+# ---------------------------------------------------------------------------
+# Fontes oficiais utilizadas nos dados iniciais
+# ---------------------------------------------------------------------------
+SOURCES = {
+    "IBGE_INPC_2025": {
+        "orgao": "IBGE",
+        "titulo": "Indicadores IBGE — IPCA e INPC — Dezembro de 2025, série histórica do INPC",
+        "url": "https://ftp.ibge.gov.br/Precos_Indices_de_Precos_ao_Consumidor/INPC/Fasciculo_Indicadores_IBGE/2025/ipca-inpc_202512caderno.pdf",
+        "data_publicacao": "2026-01-09",
+        "observacoes": "Série histórica nacional do INPC; quadro de série histórica na página 24 do PDF. Foram incluídas apenas as competências de 01/2024 a 12/2025 como amostra. Índice da série: dez/1993 = 100.",
+    },
+    "MPS_SALARIO_MINIMO_AEPS": {
+        "orgao": "Ministério da Previdência Social",
+        "titulo": "AEPS 2025 — Indicador econômico 47.1: Salário mínimo — 2023/2025",
+        "url": "https://www.gov.br/previdencia/pt-br/assuntos/previdencia-social/arquivos/copy_of_aeps-2025/secao-xv-indicadores-economicos/capitulo-47-indicadores-economicos/47-1-salario-minimo-2017-2019",
+        "data_publicacao": "2026-10-26",
+        "observacoes": "Tabela oficial mensal para 2023, 2024 e 2025. O valor de 2023 muda de R$ 1.302,00 para R$ 1.320,00 em maio.",
+    },
+    "PLANALTO_MINIMO_2026": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Decreto nº 12.797, de 23 de dezembro de 2025",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/decreto/d12797.htm",
+        "data_publicacao": "2025-12-24",
+        "observacoes": "Fixa o salário mínimo nacional em R$ 1.621,00 a partir de 01/01/2026.",
+    },
+    "IBGE_TABUA_2024": {
+        "orgao": "IBGE",
+        "titulo": "Tábuas completas de mortalidade para o Brasil — 2024",
+        "url": "https://biblioteca.ibge.gov.br/visualizacao/periodicos/3097/tcmb_2024.pdf",
+        "data_publicacao": "2025",
+        "observacoes": "Tábua completa por sexo e idade. Amostra inicial: expectativas de vida nas idades exatas 55, 60, 65 e 70 anos para homens e mulheres. Não contém todas as idades.",
+    },
+    "MPS_TETO_2025": {
+        "orgao": "Ministério da Previdência Social",
+        "titulo": "Portaria Interministerial MPS/MF nº 6, de 10 de janeiro de 2025",
+        "url": "https://www.gov.br/previdencia/pt-br/assuntos/rpps/legislacao-dos-rpps/2025/PortariaInterministerialMPSMFn6de10jan2025.pdf",
+        "data_publicacao": "2025-01-10",
+        "observacoes": "Limite máximo do salário de contribuição e do salário de benefício do RGPS em R$ 8.157,41 a partir de janeiro de 2025.",
+    },
+    "MPS_TETO_2026": {
+        "orgao": "Ministério da Previdência Social",
+        "titulo": "Portaria Interministerial MPS/MF nº 13, de 9 de janeiro de 2026 — divulgação oficial",
+        "url": "https://www.gov.br/previdencia/pt-br/noticias/2026/janeiro/beneficios-com-valor-acima-do-salario-minimo-sao-reajustados-em-3-9",
+        "data_publicacao": "2026-01-09",
+        "observacoes": "Divulgação oficial do teto do RGPS de R$ 8.475,55 a partir de janeiro de 2026.",
+    },
+    "EC103_2019": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Emenda Constitucional nº 103, de 12 de novembro de 2019",
+        "url": "https://www.planalto.gov.br/ccivil_03/constituicao/emendas/emc/emc103.htm",
+        "data_publicacao": "2019-11-13",
+        "observacoes": "Fundamento constitucional das regras de transição dos arts. 15 e 16, entre outras disposições.",
+    },
+    "MPS_REGRAS_2027": {
+        "orgao": "Ministério da Previdência Social / INSS",
+        "titulo": "INSS 2027 — novas regras de transição para aposentadoria no RGPS",
+        "url": "https://www.gov.br/previdencia/pt-br/noticias/2026/novembro/inss-2027-conheca-as-novas-regras-para-se-aposentar/",
+        "data_publicacao": "2026-11-26",
+        "observacoes": "Cronograma oficial para a progressão anual da pontuação e da idade mínima progressiva, incluindo valores de 2026 a 2033.",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Amostras oficiais de INPC: competência, número-índice e variação mensal (%)
+# Fonte: IBGE, fascículo de dezembro/2025, série histórica nacional.
+# ---------------------------------------------------------------------------
+INPC_RECORDS = [
+    ("2024-01", 6994.38, 0.57),
+    ("2024-02", 7051.03, 0.81),
+    ("2024-03", 7064.43, 0.19),
+    ("2024-04", 7090.57, 0.37),
+    ("2024-05", 7123.19, 0.46),
+    ("2024-06", 7141.00, 0.25),
+    ("2024-07", 7159.57, 0.26),
+    ("2024-08", 7149.55, -0.14),
+    ("2024-09", 7183.87, 0.48),
+    ("2024-10", 7227.69, 0.61),
+    ("2024-11", 7251.54, 0.33),
+    ("2024-12", 7286.35, 0.48),
+    ("2025-01", 7286.35, 0.00),
+    ("2025-02", 7394.19, 1.48),
+    ("2025-03", 7431.90, 0.51),
+    ("2025-04", 7467.57, 0.48),
+    ("2025-05", 7493.71, 0.35),
+    ("2025-06", 7510.95, 0.23),
+    ("2025-07", 7526.72, 0.21),
+    ("2025-08", 7510.91, -0.21),
+    ("2025-09", 7549.97, 0.52),
+    ("2025-10", 7552.23, 0.03),
+    ("2025-11", 7554.50, 0.03),
+    ("2025-12", 7570.36, 0.21),
+]
+
+# Expectativa de vida à idade exata (E(x)), em anos. Valores extraídos das
+# tábuas específicas de Homens e Mulheres do IBGE — 2024.
+MORTALITY_RECORDS = [
+    (2024, "M", 55, 24.6),
+    (2024, "M", 60, 20.8),
+    (2024, "M", 65, 17.2),
+    (2024, "M", 70, 14.0),
+    (2024, "F", 55, 28.4),
+    (2024, "F", 60, 24.2),
+    (2024, "F", 65, 20.1),
+    (2024, "F", 70, 16.3),
+]
+
+
+SCHEMA_SQL = r"""
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version         INTEGER PRIMARY KEY,
+    applied_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+    chave           TEXT PRIMARY KEY,
+    valor           TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fontes_dados (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    codigo              TEXT NOT NULL UNIQUE,
+    orgao               TEXT NOT NULL,
+    titulo              TEXT NOT NULL,
+    url                 TEXT NOT NULL,
+    data_publicacao     TEXT,
+    data_consulta       TEXT NOT NULL,
+    oficial             INTEGER NOT NULL DEFAULT 1 CHECK (oficial IN (0, 1)),
+    observacoes         TEXT
+);
+
+CREATE TABLE IF NOT EXISTS conjuntos_referencia (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    codigo              TEXT NOT NULL,
+    versao              TEXT NOT NULL,
+    descricao           TEXT NOT NULL,
+    tipo                TEXT NOT NULL,
+    periodo_inicio      TEXT,
+    periodo_fim         TEXT,
+    completo            INTEGER NOT NULL DEFAULT 0 CHECK (completo IN (0, 1)),
+    status              TEXT NOT NULL DEFAULT 'AMOSTRA_INCOMPLETA',
+    fonte_id            INTEGER NOT NULL,
+    importado_em        TEXT NOT NULL,
+    checksum            TEXT,
+    observacoes         TEXT,
+    UNIQUE (codigo, versao),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
+);
+
+CREATE TABLE IF NOT EXISTS inpc_mensal (
+    competencia         TEXT PRIMARY KEY,
+    numero_indice       REAL NOT NULL,
+    variacao_mensal     REAL NOT NULL,
+    base_indice         TEXT NOT NULL DEFAULT '1993-12=100',
+    conjunto_id         INTEGER NOT NULL,
+    fonte_id            INTEGER NOT NULL,
+    observacoes         TEXT,
+    FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
+);
+
+CREATE TABLE IF NOT EXISTS salario_minimo (
+    competencia         TEXT PRIMARY KEY,
+    valor_centavos      INTEGER NOT NULL CHECK (valor_centavos > 0),
+    conjunto_id         INTEGER NOT NULL,
+    fonte_id            INTEGER NOT NULL,
+    fundamento_legal    TEXT,
+    FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
+);
+
+CREATE TABLE IF NOT EXISTS teto_rgps (
+    competencia         TEXT PRIMARY KEY,
+    valor_centavos      INTEGER NOT NULL CHECK (valor_centavos > 0),
+    conjunto_id         INTEGER NOT NULL,
+    fonte_id            INTEGER NOT NULL,
+    fundamento_legal    TEXT,
+    FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
+);
+
+CREATE TABLE IF NOT EXISTS tabua_mortalidade (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    ano_tabu            INTEGER NOT NULL,
+    sexo                TEXT NOT NULL CHECK (sexo IN ('M', 'F')),
+    idade               INTEGER NOT NULL CHECK (idade >= 0),
+    expectativa_vida    REAL NOT NULL CHECK (expectativa_vida >= 0),
+    prob_morte_por_mil  REAL,
+    sobreviventes       INTEGER,
+    conjunto_id         INTEGER NOT NULL,
+    fonte_id            INTEGER NOT NULL,
+    UNIQUE (ano_tabu, sexo, idade, conjunto_id),
+    FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
+);
+
+CREATE TABLE IF NOT EXISTS clientes (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome                TEXT NOT NULL,
+    cpf                 TEXT NOT NULL UNIQUE,
+    data_nascimento     TEXT NOT NULL,
+    sexo                TEXT NOT NULL CHECK (sexo IN ('M', 'F', 'NAO_INFORMADO')),
+    der                 TEXT,
+    dib                 TEXT,
+    observacoes         TEXT,
+    criado_em           TEXT NOT NULL,
+    atualizado_em       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vinculos (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id          INTEGER NOT NULL,
+    categoria           TEXT NOT NULL DEFAULT 'COMUM',
+    empregador          TEXT,
+    cnpj                TEXT,
+    nit_pis_pasep       TEXT,
+    data_inicio         TEXT NOT NULL,
+    data_fim            TEXT,
+    tipo_filiado        TEXT,
+    indicador_cnis      TEXT,
+    descricao_indicador TEXT,
+    especial_grau       INTEGER CHECK (especial_grau IN (15, 20, 25) OR especial_grau IS NULL),
+    rural               INTEGER NOT NULL DEFAULT 0 CHECK (rural IN (0, 1)),
+    magisterio          INTEGER NOT NULL DEFAULT 0 CHECK (magisterio IN (0, 1)),
+    pcd                 INTEGER NOT NULL DEFAULT 0 CHECK (pcd IN (0, 1)),
+    incluir_calculo     INTEGER NOT NULL DEFAULT 1 CHECK (incluir_calculo IN (0, 1)),
+    status_revisao      TEXT NOT NULL DEFAULT 'NAO_REVISADO',
+    observacoes         TEXT,
+    criado_em           TEXT NOT NULL,
+    atualizado_em       TEXT NOT NULL,
+    FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS regras_transicao_anuais (
+    ano                 INTEGER NOT NULL,
+    sexo                TEXT NOT NULL CHECK (sexo IN ('M', 'F')),
+    pontos_minimos      TEXT NOT NULL,
+    idade_progressiva   TEXT NOT NULL,
+    tempo_minimo_anos   INTEGER NOT NULL,
+    vigencia_inicio     TEXT NOT NULL,
+    vigencia_fim        TEXT NOT NULL,
+    fundamento_legal    TEXT NOT NULL,
+    conjunto_id         INTEGER NOT NULL,
+    fonte_id            INTEGER NOT NULL,
+    fonte_legal_id      INTEGER NOT NULL,
+    observacoes         TEXT,
+    PRIMARY KEY (ano, sexo),
+    FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id),
+    FOREIGN KEY (fonte_legal_id) REFERENCES fontes_dados(id)
+);
+
+CREATE TABLE IF NOT EXISTS remuneracoes (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id          INTEGER NOT NULL,
+    vinculo_id          INTEGER,
+    competencia         TEXT NOT NULL,
+    valor_centavos      INTEGER NOT NULL CHECK (valor_centavos >= 0),
+    indicador_cnis      TEXT,
+    origem              TEXT NOT NULL DEFAULT 'MANUAL',
+    status_validacao    TEXT NOT NULL DEFAULT 'PENDENTE',
+    descartar           INTEGER NOT NULL DEFAULT 0 CHECK (descartar IN (0, 1)),
+    salario_contribuicao_ausente INTEGER NOT NULL DEFAULT 0 CHECK (salario_contribuicao_ausente IN (0, 1)),
+    observacoes         TEXT,
+    criado_em           TEXT NOT NULL,
+    atualizado_em       TEXT NOT NULL,
+    FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE CASCADE,
+    FOREIGN KEY (vinculo_id) REFERENCES vinculos(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS documentos_cnis (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id          INTEGER NOT NULL,
+    nome_arquivo        TEXT NOT NULL,
+    caminho_arquivo     TEXT NOT NULL,
+    sha256              TEXT NOT NULL,
+    importado_em        TEXT NOT NULL,
+    status_leitura      TEXT NOT NULL DEFAULT 'AGUARDANDO',
+    mensagem_leitura    TEXT,
+    dados_extraidos_json TEXT,
+    FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS calculos (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id          INTEGER NOT NULL,
+    nome_calculo        TEXT NOT NULL,
+    der                 TEXT,
+    data_referencia     TEXT NOT NULL,
+    versao_motor        TEXT NOT NULL,
+    resultado_json      TEXT NOT NULL,
+    criado_em           TEXT NOT NULL,
+    FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS configuracoes (
+    chave               TEXT PRIMARY KEY,
+    valor               TEXT NOT NULL,
+    atualizado_em       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS historico_alteracoes (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    tabela              TEXT NOT NULL,
+    registro_id         INTEGER NOT NULL,
+    acao                TEXT NOT NULL,
+    antes_json          TEXT,
+    depois_json         TEXT,
+    alterado_em         TEXT NOT NULL,
+    usuario             TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_vinculos_cliente_datas
+    ON vinculos (cliente_id, data_inicio, data_fim);
+CREATE INDEX IF NOT EXISTS idx_remuneracoes_cliente_competencia
+    ON remuneracoes (cliente_id, competencia);
+CREATE INDEX IF NOT EXISTS idx_calculos_cliente_data
+    ON calculos (cliente_id, criado_em DESC);
+CREATE INDEX IF NOT EXISTS idx_tabua_ano_sexo_idade
+    ON tabua_mortalidade (ano_tabu, sexo, idade);
+"""
+
+
+class Database:
+    """Camada de acesso ao SQLite, com caminhos e transações controlados."""
+
+    def __init__(self, db_path: Optional[str | Path] = None) -> None:
+        self.db_path = Path(db_path).expanduser().resolve() if db_path else self.default_db_path()
+
+    @staticmethod
+    def default_db_path() -> Path:
+        explicit_path = os.getenv("SIMULADOR_PREV_DB_PATH")
+        if explicit_path:
+            return Path(explicit_path).expanduser().resolve()
+
+        explicit_dir = os.getenv("SIMULADOR_PREV_DB_DIR")
+        if explicit_dir:
+            base_dir = Path(explicit_dir).expanduser()
+        elif sys.platform == "win32":
+            base_dir = Path(os.getenv("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+            base_dir = base_dir / APP_FOLDER
+        elif sys.platform == "darwin":
+            base_dir = Path.home() / "Library" / "Application Support" / APP_FOLDER
+        else:
+            base_dir = Path.home() / ".local" / "share" / APP_FOLDER
+        return (base_dir / DB_FILENAME).resolve()
+
+    def _connect(self) -> sqlite3.Connection:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 15000")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        return conn
+
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        """Abre uma conexão, confirma a transação ou desfaz em caso de erro."""
+        conn = self._connect()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _ensure_optional_columns(conn: sqlite3.Connection) -> None:
+        """Migrações aditivas para campos introduzidos após a primeira versão.
+
+        Não remove nem sobrescreve dados do usuário.
+        """
+        additions = {
+            "remuneracoes": {
+                "data_pagamento": "TEXT",
+                "valor_contribuicao_centavos": "INTEGER",
+                "tipo_lancamento": "TEXT NOT NULL DEFAULT 'REMUNERACAO'",
+                "salario_contribuicao_ausente": "INTEGER NOT NULL DEFAULT 0 CHECK (salario_contribuicao_ausente IN (0, 1))",
+            }
+        }
+        for table, columns in additions.items():
+            existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            for name, sql_type in columns.items():
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+
+    def initialize(self, seed: bool = True) -> Path:
+        """Cria o esquema, aplica migrações aditivas e insere amostras idempotentes."""
+        with self.connection() as conn:
+            conn.executescript(SCHEMA_SQL)
+            self._ensure_optional_columns(conn)
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (SCHEMA_VERSION, self._now()),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO app_meta (chave, valor) VALUES (?, ?)",
+                ("schema_version", str(SCHEMA_VERSION)),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO configuracoes (chave, valor, atualizado_em) VALUES (?, ?, ?)",
+                ("escritorio_nome", json.dumps("Meu Escritório", ensure_ascii=False), self._now()),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO configuracoes (chave, valor, atualizado_em) VALUES (?, ?, ?)",
+                ("moeda", json.dumps("BRL"), self._now()),
+            )
+            if seed:
+                self._seed_reference_data(conn)
+        return self.db_path
+
+    @staticmethod
+    def _now() -> str:
+        return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+    @staticmethod
+    def _month_date(competencia: str) -> date:
+        if not re.fullmatch(r"\d{4}-\d{2}", competencia):
+            raise ValueError("Competência inválida. Use o formato AAAA-MM.")
+        year, month = map(int, competencia.split("-"))
+        return date(year, month, 1)
+
+    @staticmethod
+    def _date_iso(value: str, field_name: str) -> str:
+        try:
+            return date.fromisoformat(value).isoformat()
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{field_name} deve estar no formato AAAA-MM-DD.") from exc
+
+    @staticmethod
+    def _cpf_digits(cpf: str) -> str:
+        digits = re.sub(r"\D", "", cpf or "")
+        if len(digits) != 11:
+            raise ValueError("CPF deve conter 11 dígitos.")
+        return digits
+
+    @staticmethod
+    def money_to_cents(value: int | float | str) -> int:
+        """Converte valor em reais para centavos, evitando guardar dinheiro em float."""
+        from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+        raw = str(value).strip().replace("R$", "").replace(" ", "")
+        if "," in raw:
+            raw = raw.replace(".", "").replace(",", ".")
+        try:
+            amount = Decimal(raw)
+        except InvalidOperation as exc:
+            raise ValueError("Valor monetário inválido.") from exc
+        if amount < 0:
+            raise ValueError("Valor monetário não pode ser negativo.")
+        return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+    @staticmethod
+    def cents_to_reais(value: int) -> str:
+        from decimal import Decimal
+
+        amount = Decimal(int(value)) / Decimal(100)
+        return f"R$ {amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    def _insert_source(self, conn: sqlite3.Connection, code: str) -> int:
+        source = SOURCES[code]
+        conn.execute(
+            """INSERT OR IGNORE INTO fontes_dados
+               (codigo, orgao, titulo, url, data_publicacao, data_consulta, oficial, observacoes)
+               VALUES (?, ?, ?, ?, ?, ?, 1, ?)""",
+            (
+                code,
+                source["orgao"],
+                source["titulo"],
+                source["url"],
+                source.get("data_publicacao"),
+                DATA_ACESSO,
+                source.get("observacoes"),
+            ),
+        )
+        row = conn.execute("SELECT id FROM fontes_dados WHERE codigo = ?", (code,)).fetchone()
+        if row is None:
+            raise RuntimeError(f"Não foi possível registrar a fonte {code}.")
+        return int(row["id"])
+
+    def _insert_dataset(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        code: str,
+        version: str,
+        description: str,
+        data_type: str,
+        period_start: str,
+        period_end: str,
+        source_id: int,
+        notes: str,
+    ) -> int:
+        checksum = hashlib.sha256(f"{code}|{version}|{description}".encode("utf-8")).hexdigest()
+        conn.execute(
+            """INSERT OR IGNORE INTO conjuntos_referencia
+               (codigo, versao, descricao, tipo, periodo_inicio, periodo_fim,
+                completo, status, fonte_id, importado_em, checksum, observacoes)
+               VALUES (?, ?, ?, ?, ?, ?, 0, 'AMOSTRA_OFICIAL_INCOMPLETA', ?, ?, ?, ?)""",
+            (
+                code,
+                version,
+                description,
+                data_type,
+                period_start,
+                period_end,
+                source_id,
+                self._now(),
+                checksum,
+                notes,
+            ),
+        )
+        row = conn.execute(
+            "SELECT id FROM conjuntos_referencia WHERE codigo = ? AND versao = ?",
+            (code, version),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError(f"Não foi possível registrar o conjunto {code}.")
+        return int(row["id"])
+
+    def _seed_reference_data(self, conn: sqlite3.Connection) -> None:
+        source_ids = {code: self._insert_source(conn, code) for code in SOURCES}
+
+        inpc_set = self._insert_dataset(
+            conn,
+            code="INPC_BR_MENSAL",
+            version="2024-2025_amostra_v1",
+            description="INPC Brasil — número-índice e variação mensal, amostra 2024-2025",
+            data_type="INPC_MENSAL",
+            period_start="2024-01",
+            period_end="2025-12",
+            source_id=source_ids["IBGE_INPC_2025"],
+            notes="Amostra oficial limitada a 24 competências. Não cobre 07/1994 até a DER e não deve ser usada isoladamente para RMI.",
+        )
+        for competencia, numero_indice, variacao in INPC_RECORDS:
+            conn.execute(
+                """INSERT OR IGNORE INTO inpc_mensal
+                   (competencia, numero_indice, variacao_mensal, base_indice,
+                    conjunto_id, fonte_id, observacoes)
+                   VALUES (?, ?, ?, '1993-12=100', ?, ?, ?)""",
+                (
+                    competencia,
+                    numero_indice,
+                    variacao,
+                    inpc_set,
+                    source_ids["IBGE_INPC_2025"],
+                    "Amostra de série oficial IBGE; não representa a série completa.",
+                ),
+            )
+
+        min_set = self._insert_dataset(
+            conn,
+            code="SALARIO_MINIMO_BR",
+            version="2023-2026_amostra_v1",
+            description="Salário mínimo nacional — valores mensais de 2023 a 2026",
+            data_type="SALARIO_MINIMO",
+            period_start="2023-01",
+            period_end="2026-12",
+            source_id=source_ids["MPS_SALARIO_MINIMO_AEPS"],
+            notes="Valores oficiais para 2023-2025 (AEPS/MPS) e 2026 (Decreto 12.797/2025). A série histórica anterior a 2023 não está incluída.",
+        )
+        for year in range(2023, 2027):
+            for month in range(1, 13):
+                if year == 2023:
+                    reais = 1302.00 if month <= 4 else 1320.00
+                    source_code = "MPS_SALARIO_MINIMO_AEPS"
+                    legal_basis = "AEPS 2025, indicador 47.1; valores de 2023"
+                elif year == 2024:
+                    reais = 1412.00
+                    source_code = "MPS_SALARIO_MINIMO_AEPS"
+                    legal_basis = "Decreto nº 11.864/2023; tabela AEPS 2025, indicador 47.1"
+                elif year == 2025:
+                    reais = 1518.00
+                    source_code = "MPS_SALARIO_MINIMO_AEPS"
+                    legal_basis = "Decreto nº 12.342/2024; tabela AEPS 2025, indicador 47.1"
+                else:
+                    reais = 1621.00
+                    source_code = "PLANALTO_MINIMO_2026"
+                    legal_basis = "Decreto nº 12.797/2025, vigente desde 01/01/2026"
+
+                conn.execute(
+                    """INSERT OR IGNORE INTO salario_minimo
+                       (competencia, valor_centavos, conjunto_id, fonte_id, fundamento_legal)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (
+                        f"{year:04d}-{month:02d}",
+                        int(round(reais * 100)),
+                        min_set,
+                        source_ids[source_code],
+                        legal_basis,
+                    ),
+                )
+
+        teto_set = self._insert_dataset(
+            conn,
+            code="TETO_RGPS",
+            version="2025-2026_amostra_v1",
+            description="Teto mensal do RGPS — valores vigentes em 2025 e 2026",
+            data_type="TETO_RGPS",
+            period_start="2025-01",
+            period_end="2026-12",
+            source_id=source_ids["MPS_TETO_2026"],
+            notes="Somente competências de 2025 e 2026; série de tetos anteriores não incluída.",
+        )
+        for year, reais, source_code, basis in [
+            (2025, 8157.41, "MPS_TETO_2025", "Portaria Interministerial MPS/MF nº 6/2025"),
+            (2026, 8475.55, "MPS_TETO_2026", "Portaria Interministerial MPS/MF nº 13/2026"),
+        ]:
+            for month in range(1, 13):
+                conn.execute(
+                    """INSERT OR IGNORE INTO teto_rgps
+                       (competencia, valor_centavos, conjunto_id, fonte_id, fundamento_legal)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (
+                        f"{year:04d}-{month:02d}",
+                        int(round(reais * 100)),
+                        teto_set,
+                        source_ids[source_code],
+                        basis,
+                    ),
+                )
+
+        mortality_set = self._insert_dataset(
+            conn,
+            code="TABUA_IBGE_MORTALIDADE",
+            version="2024_amostra_v1",
+            description="Tábua completa de mortalidade IBGE 2024 — amostra de E(x) por sexo",
+            data_type="TABUA_MORTALIDADE",
+            period_start="2024",
+            period_end="2024",
+            source_id=source_ids["IBGE_TABUA_2024"],
+            notes="Amostra de 8 pontos (idades 55, 60, 65 e 70 para cada sexo). Para fator previdenciário, importar a tábua integral da idade exata antes de calcular.",
+        )
+        for year_tab, sex, age, expectation in MORTALITY_RECORDS:
+            conn.execute(
+                """INSERT OR IGNORE INTO tabua_mortalidade
+                   (ano_tabu, sexo, idade, expectativa_vida, conjunto_id, fonte_id)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (year_tab, sex, age, expectation, mortality_set, source_ids["IBGE_TABUA_2024"]),
+            )
+
+        transition_set = self._insert_dataset(
+            conn,
+            code="TRANSICAO_RGPS_ANUAL",
+            version="2026-2033_v1",
+            description="Progressão anual das regras de pontos e idade mínima progressiva do RGPS",
+            data_type="REGRAS_TRANSICAO_ANUAL",
+            period_start="2026",
+            period_end="2033",
+            source_id=source_ids["MPS_REGRAS_2027"],
+            notes="Cronograma oficial de requisitos anuais, com fundamento nos arts. 15 e 16 da EC 103/2019. Não substitui o exame das demais condições de cada benefício.",
+        )
+        conn.execute(
+            "UPDATE conjuntos_referencia SET completo=1, status='CRONOGRAMA_OFICIAL_2026_2033' WHERE id=?",
+            (transition_set,),
+        )
+        for year in range(2026, 2034):
+            points_f = min(100, 93 + (year - 2026))
+            points_m = min(105, 103 + (year - 2026))
+            age_f = min(62, Decimal("59.5") + Decimal("0.5") * Decimal(year - 2026))
+            age_m = min(65, Decimal("64.5") + Decimal("0.5") * Decimal(year - 2026))
+            for sex, points, age, min_years in [
+                ("F", points_f, age_f, 30),
+                ("M", points_m, age_m, 35),
+            ]:
+                conn.execute(
+                    """INSERT OR IGNORE INTO regras_transicao_anuais
+                       (ano, sexo, pontos_minimos, idade_progressiva, tempo_minimo_anos,
+                        vigencia_inicio, vigencia_fim, fundamento_legal, conjunto_id, fonte_id, fonte_legal_id, observacoes)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        year, sex, str(points), str(age), min_years,
+                        f"{year:04d}-01-01", f"{year:04d}-12-31",
+                        "Emenda Constitucional nº 103/2019, arts. 15 e 16; escalonamento anual do RGPS.",
+                        transition_set, source_ids["MPS_REGRAS_2027"], source_ids["EC103_2019"],
+                        "Requisito anual registrado para uso na prévia. Verificar os demais requisitos e a situação individual.",
+                    ),
+                )
+
+    # ------------------------------------------------------------------
+    # Operações de clientes
+    # ------------------------------------------------------------------
+    def add_client(
+        self,
+        *,
+        nome: str,
+        cpf: str,
+        data_nascimento: str,
+        sexo: str,
+        der: Optional[str] = None,
+        dib: Optional[str] = None,
+        observacoes: Optional[str] = None,
+    ) -> int:
+        nome = (nome or "").strip()
+        if not nome:
+            raise ValueError("Nome do cliente é obrigatório.")
+        cpf_digits = self._cpf_digits(cpf)
+        nascimento = self._date_iso(data_nascimento, "Data de nascimento")
+        if sexo not in {"M", "F", "NAO_INFORMADO"}:
+            raise ValueError("Sexo deve ser M, F ou NAO_INFORMADO.")
+        der_iso = self._date_iso(der, "DER") if der else None
+        dib_iso = self._date_iso(dib, "DIB") if dib else None
+        now = self._now()
+        with self.connection() as conn:
+            cursor = conn.execute(
+                """INSERT INTO clientes
+                   (nome, cpf, data_nascimento, sexo, der, dib, observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (nome, cpf_digits, nascimento, sexo, der_iso, dib_iso, observacoes, now, now),
+            )
+            return int(cursor.lastrowid)
+
+    def update_client(self, client_id: int, **fields: Any) -> None:
+        allowed = {"nome", "cpf", "data_nascimento", "sexo", "der", "dib", "observacoes"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Campos não permitidos: {', '.join(sorted(unknown))}")
+        if not fields:
+            return
+        cleaned = dict(fields)
+        if "nome" in cleaned:
+            cleaned["nome"] = (cleaned["nome"] or "").strip()
+            if not cleaned["nome"]:
+                raise ValueError("Nome do cliente não pode ficar vazio.")
+        if "cpf" in cleaned:
+            cleaned["cpf"] = self._cpf_digits(cleaned["cpf"])
+        if "data_nascimento" in cleaned:
+            cleaned["data_nascimento"] = self._date_iso(cleaned["data_nascimento"], "Data de nascimento")
+        if "sexo" in cleaned and cleaned["sexo"] not in {"M", "F", "NAO_INFORMADO"}:
+            raise ValueError("Sexo deve ser M, F ou NAO_INFORMADO.")
+        for field in ("der", "dib"):
+            if field in cleaned and cleaned[field]:
+                cleaned[field] = self._date_iso(cleaned[field], field.upper())
+        cleaned["atualizado_em"] = self._now()
+        assignments = ", ".join(f"{key} = ?" for key in cleaned)
+        values = list(cleaned.values()) + [int(client_id)]
+        with self.connection() as conn:
+            cursor = conn.execute(f"UPDATE clientes SET {assignments} WHERE id = ?", values)
+            if cursor.rowcount == 0:
+                raise LookupError("Cliente não encontrado.")
+
+    def get_client(self, client_id: int) -> Optional[dict[str, Any]]:
+        with self.connection() as conn:
+            row = conn.execute("SELECT * FROM clientes WHERE id = ?", (int(client_id),)).fetchone()
+            return dict(row) if row else None
+
+    def list_clients(self, search: str = "") -> list[dict[str, Any]]:
+        search = (search or "").strip()
+        with self.connection() as conn:
+            if search:
+                digits = re.sub(r"\D", "", search)
+                rows = conn.execute(
+                    """SELECT * FROM clientes
+                       WHERE nome LIKE ? OR cpf LIKE ?
+                       ORDER BY nome COLLATE NOCASE""",
+                    (f"%{search}%", f"%{digits}%"),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM clientes ORDER BY nome COLLATE NOCASE").fetchall()
+            return [dict(row) for row in rows]
+
+    def delete_client(self, client_id: int) -> None:
+        with self.connection() as conn:
+            cursor = conn.execute("DELETE FROM clientes WHERE id = ?", (int(client_id),))
+            if cursor.rowcount == 0:
+                raise LookupError("Cliente não encontrado.")
+
+    # ------------------------------------------------------------------
+    # Consultas às tabelas oficiais/amostrais
+    # ------------------------------------------------------------------
+    def get_inpc(self, competencia: str) -> Optional[dict[str, Any]]:
+        self._month_date(competencia)
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM inpc_mensal WHERE competencia = ?", (competencia,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def list_inpc(self, inicio: Optional[str] = None, fim: Optional[str] = None) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if inicio:
+            self._month_date(inicio)
+            clauses.append("competencia >= ?")
+            params.append(inicio)
+        if fim:
+            self._month_date(fim)
+            clauses.append("competencia <= ?")
+            params.append(fim)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.connection() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM inpc_mensal {where} ORDER BY competencia", params
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def get_salario_minimo(self, competencia: str) -> Optional[int]:
+        self._month_date(competencia)
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT valor_centavos FROM salario_minimo WHERE competencia = ?",
+                (competencia,),
+            ).fetchone()
+            return int(row["valor_centavos"]) if row else None
+
+    def get_teto_rgps(self, competencia: str) -> Optional[int]:
+        self._month_date(competencia)
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT valor_centavos FROM teto_rgps WHERE competencia = ?",
+                (competencia,),
+            ).fetchone()
+            return int(row["valor_centavos"]) if row else None
+
+    def get_expectativa_vida(self, ano_tabu: int, sexo: str, idade: int) -> Optional[float]:
+        if sexo not in {"M", "F"}:
+            raise ValueError("Sexo deve ser M ou F para consulta da tábua.")
+        with self.connection() as conn:
+            row = conn.execute(
+                """SELECT expectativa_vida FROM tabua_mortalidade
+                   WHERE ano_tabu = ? AND sexo = ? AND idade = ?
+                   ORDER BY id DESC LIMIT 1""",
+                (int(ano_tabu), sexo, int(idade)),
+            ).fetchone()
+            return float(row["expectativa_vida"]) if row else None
+
+    def get_transition_rule(self, ano: int, sexo: str) -> Optional[dict[str, Any]]:
+        """Obtém o requisito anual de pontos/idade com sua fonte registrada."""
+        if sexo not in {"M", "F"}:
+            raise ValueError("Sexo deve ser M ou F para consultar a regra anual.")
+        with self.connection() as conn:
+            row = conn.execute(
+                """SELECT r.*, f.titulo AS fonte_titulo, f.url AS fonte_url,
+                          lei.titulo AS fonte_legal_titulo, lei.url AS fonte_legal_url,
+                          c.versao AS conjunto_versao, c.status AS conjunto_status
+                   FROM regras_transicao_anuais r
+                   JOIN fontes_dados f ON f.id = r.fonte_id
+                   JOIN fontes_dados lei ON lei.id = r.fonte_legal_id
+                   JOIN conjuntos_referencia c ON c.id = r.conjunto_id
+                   WHERE r.ano=? AND r.sexo=?""",
+                (int(ano), sexo),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def reference_data_status(self) -> list[dict[str, Any]]:
+        """Mostra quais bases são amostras e o período efetivamente coberto."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT c.codigo, c.versao, c.descricao, c.tipo, c.periodo_inicio, c.periodo_fim,
+                          c.completo, c.status, c.observacoes, f.titulo AS fonte_titulo,
+                          f.url AS fonte_url, f.orgao AS fonte_orgao
+                   FROM conjuntos_referencia c
+                   JOIN fontes_dados f ON f.id = c.fonte_id
+                   ORDER BY c.tipo, c.codigo"""
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def add_inpc_record(
+        self,
+        *,
+        competencia: str,
+        numero_indice: float,
+        variacao_mensal: float,
+        conjunto_id: int,
+        fonte_id: int,
+        observacoes: Optional[str] = None,
+    ) -> None:
+        """Insere/atualiza um mês importado; fonte e conjunto precisam existir."""
+        self._month_date(competencia)
+        with self.connection() as conn:
+            conn.execute(
+                """INSERT INTO inpc_mensal
+                   (competencia, numero_indice, variacao_mensal, base_indice,
+                    conjunto_id, fonte_id, observacoes)
+                   VALUES (?, ?, ?, '1993-12=100', ?, ?, ?)
+                   ON CONFLICT(competencia) DO UPDATE SET
+                       numero_indice = excluded.numero_indice,
+                       variacao_mensal = excluded.variacao_mensal,
+                       conjunto_id = excluded.conjunto_id,
+                       fonte_id = excluded.fonte_id,
+                       observacoes = excluded.observacoes""",
+                (competencia, float(numero_indice), float(variacao_mensal), conjunto_id, fonte_id, observacoes),
+            )
+
+    def backup_database(self, destination: str | Path) -> Path:
+        """Cria backup consistente usando a API de backup do SQLite."""
+        target = Path(destination).expanduser().resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self.connection() as source_conn:
+            backup_conn = sqlite3.connect(str(target))
+            try:
+                source_conn.backup(backup_conn)
+            finally:
+                backup_conn.close()
+        return target
+
+    def backup_complete(self, destination: str | Path) -> Path:
+        """Cria pacote ZIP com cópia consistente do banco e PDFs CNIS vinculados.
+
+        O manifesto registra a correspondência entre IDs de documentos, hash,
+        caminho original e caminho interno no ZIP para permitir restauração/revinculação.
+        """
+        import hashlib
+
+        target = Path(destination).expanduser().resolve()
+        if target.suffix.lower() != ".zip":
+            target = target.with_suffix(".zip")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data_root = self.db_path.parent
+        docs_root = data_root / "documentos"
+        with tempfile.TemporaryDirectory(prefix="simprev_backup_", dir=str(target.parent)) as temp_dir:
+            temp_root = Path(temp_dir)
+            staged_db = temp_root / DB_FILENAME
+            self.backup_database(staged_db)
+            manifest: dict[str, Any] = {
+                "formato": "SIMULADOR_PREVIDENCIARIO_BACKUP",
+                "versao_formato": 1,
+                "gerado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "arquivo_banco": f"banco/{DB_FILENAME}",
+                "diretorio_dados_origem": str(data_root),
+                "documentos": [],
+            }
+            archived_paths: set[str] = set()
+            with self.connection() as conn:
+                document_rows = [dict(row) for row in conn.execute(
+                    "SELECT id, cliente_id, nome_arquivo, caminho_arquivo, sha256 FROM documentos_cnis ORDER BY cliente_id, id"
+                ).fetchall()]
+
+            staged_zip = temp_root / "backup_completo.zip"
+            with zipfile.ZipFile(staged_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+                archive.write(staged_db, f"banco/{DB_FILENAME}")
+                for row in document_rows:
+                    source = Path(row.get("caminho_arquivo") or "").expanduser()
+                    exists = source.is_file()
+                    archive_name = None
+                    digest = None
+                    if exists:
+                        try:
+                            digest_obj = hashlib.sha256()
+                            with source.open("rb") as stream:
+                                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                                    digest_obj.update(chunk)
+                            digest = digest_obj.hexdigest()
+                            expected_hash = (row.get("sha256") or "").lower()
+                            if expected_hash and digest.lower() != expected_hash:
+                                exists = False
+                                archive_name = None
+                            else:
+                                try:
+                                    relative = source.resolve().relative_to(docs_root.resolve())
+                                    archive_name = (Path("documentos") / relative).as_posix()
+                                except (ValueError, OSError):
+                                    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", source.name) or f"documento_{row['id']}.pdf"
+                                    archive_name = (Path("documentos") / f"cliente_{row['cliente_id']}" / f"legado_{row['id']}_{safe_name}").as_posix()
+                                if archive_name not in archived_paths:
+                                    archive.write(source, archive_name)
+                                    archived_paths.add(archive_name)
+                        except OSError:
+                            exists = False
+                    manifest["documentos"].append({
+                        "documento_id": row["id"],
+                        "cliente_id": row["cliente_id"],
+                        "nome_arquivo": row["nome_arquivo"],
+                        "caminho_original": row.get("caminho_arquivo"),
+                        "caminho_no_backup": archive_name,
+                        "sha256_registrado": row.get("sha256"),
+                        "sha256_copiado": digest,
+                        "incluido": bool(exists and archive_name),
+                        "validacao_integridade": "OK" if exists and archive_name else ("HASH_DIVERGENTE" if digest else "ARQUIVO_AUSENTE"),
+                    })
+
+                # Guarda também arquivos presentes na pasta documental sem referência
+                # atual no banco (podem resultar de uma importação interrompida).
+                if docs_root.exists():
+                    for source in docs_root.rglob("*"):
+                        if not source.is_file():
+                            continue
+                        try:
+                            relative = source.resolve().relative_to(docs_root.resolve())
+                        except ValueError:
+                            continue
+                        archive_name = (Path("documentos") / relative).as_posix()
+                        if archive_name not in archived_paths:
+                            archive.write(source, archive_name)
+                            archived_paths.add(archive_name)
+
+                archive.writestr(
+                    "manifesto.json",
+                    json.dumps(manifest, ensure_ascii=False, indent=2),
+                )
+                archive.writestr(
+                    "LEIA-ME.txt",
+                    "Backup do Simulador Jurídico Previdenciário.\n"
+                    "Contém uma cópia consistente do banco SQLite e os PDFs CNIS encontrados.\n"
+                    "O manifesto.json relaciona os documentos aos IDs e hashes originais.\n"
+                    "Guarde este arquivo em local seguro; ele contém dados pessoais e previdenciários.\n",
+                )
+            staged_zip.replace(target)
+        return target
+
+    def summary(self) -> dict[str, Any]:
+        """Retorna contagens úteis para conferir a inicialização do banco."""
+        tables = [
+            "fontes_dados",
+            "conjuntos_referencia",
+            "inpc_mensal",
+            "salario_minimo",
+            "teto_rgps",
+            "tabua_mortalidade",
+            "clientes",
+        ]
+        result: dict[str, Any] = {"caminho": str(self.db_path)}
+        with self.connection() as conn:
+            for table in tables:
+                row = conn.execute(f"SELECT COUNT(*) AS total FROM {table}").fetchone()
+                result[table] = int(row["total"])
+        return result
+
+
+def initialize_database(db_path: Optional[str | Path] = None, seed: bool = True) -> Database:
+    """Atalho para a aplicação: cria e inicializa o banco e retorna o objeto."""
+    database = Database(db_path=db_path)
+    database.initialize(seed=seed)
+    return database
+
+
+if __name__ == "__main__":
+    db = initialize_database()
+    print("Banco de dados inicializado com sucesso.")
+    for key, value in db.summary().items():
+        print(f"{key}: {value}")
+    print("\nAtenção: os conjuntos de referência iniciais são amostras incompletas.")

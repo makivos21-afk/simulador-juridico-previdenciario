@@ -1,0 +1,82 @@
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from motor_calculo import *
+
+def test_concomitancia_nao_duplica():
+    p=[Periodo('2000-01-01','2000-12-31'),Periodo('2000-06-01','2001-05-31')]
+    assert dias_contribuicao(p,'2001-05-31')==517
+
+def test_conversao_especial_so_ate_reforma():
+    p=[Periodo('2010-01-01','2020-01-01','ESPECIAL',25)]
+    d=dias_contribuicao(p,'2020-01-01',True,'M')
+    esperado=int(((date(2019,11,12)-date(2010,1,1)).days+1)*1.4)+(date(2020,1,1)-date(2019,11,13)).days+1
+    assert d==esperado
+
+def test_media_80_porcento():
+    s=[Salario(f'2020-{m:02d}',v) for m,v in enumerate([10000,20000,30000,40000,50000],1)]
+    assert media_beneficio(s,'2020-12-31','80')==35000
+
+def test_coeficiente_ec103():
+    assert coeficiente_ec103(20*365,'M')==Decimal('0.60')
+    assert coeficiente_ec103(25*365,'M').quantize(Decimal('0.01'))==Decimal('0.70')
+
+def test_regras_retorna_cenarios():
+    r=avaliar_regras(Segurado('1960-01-01','M','1980-01-01'),[Periodo('1980-01-01','2026-12-01')],[], '2026-12-01')
+    assert len(r)>=6
+
+
+def test_tabelas_de_transicao_sao_dinamicas_ate_2027():
+    from motor_calculo import _points_requirement, _progressive_age
+    assert _points_requirement('F', 2026) == Decimal('93')
+    assert _points_requirement('M', 2026) == Decimal('103')
+    assert _points_requirement('F', 2027) == Decimal('94')
+    assert _points_requirement('M', 2027) == Decimal('104')
+    assert _progressive_age('F', 2026) == Decimal('59.5')
+    assert _progressive_age('M', 2026) == Decimal('64.5')
+    assert _progressive_age('F', 2027) == Decimal('60.0')
+    assert _progressive_age('M', 2027) == Decimal('65')
+
+
+def test_pontos_consideram_fracao_de_idade_e_rmi_nao_sai_sem_indice():
+    pessoa = Segurado('1966-06-01', 'F', '2000-01-01')
+    periodos = [Periodo('2000-01-01', '2026-12-01')]
+    resultados = avaliar_regras(pessoa, periodos, [], '2026-12-01')
+    points_rule = next(r for r in resultados if r.regra == 'Transição — pontos (2026)')
+    assert points_rule.pontos > Decimal('86')
+    assert points_rule.media_centavos is None
+    assert points_rule.rmi_centavos is None
+
+
+def test_direito_adquirido_por_idade_e_avaliado_na_reforma():
+    from datetime import date
+    pessoa = Segurado('1960-01-01', 'F', '2004-10-01')
+    periodos = [Periodo('2004-10-01', '2019-10-31')]
+    salarios = []
+    year, month = 2004, 11
+    for _ in range(180):
+        salarios.append(Salario(f'{year:04d}-{month:02d}', 150000))
+        month += 1
+        if month == 13:
+            month = 1
+            year += 1
+    resultados = avaliar_regras(pessoa, periodos, salarios, '2026-12-01')
+    age_rule = next(r for r in resultados if r.regra == 'Direito adquirido — aposentadoria por idade')
+    assert not age_rule.elegivel
+
+
+def test_idade_minima_progressiva_usa_data_de_aniversario_exata():
+    from motor_calculo import _meets_minimum_age
+
+    # 59 anos e 6 meses completos na data da DER.
+    assert _meets_minimum_age('1967-06-01', '2026-12-01', Decimal('59.5'))
+    # Um dia antes do aniversário semestral ainda não atingiu a idade.
+    assert not _meets_minimum_age('1967-06-02', '2026-12-01', Decimal('59.5'))
+    # No dia seguinte, passa a cumprir a idade mínima.
+    assert _meets_minimum_age('1967-06-02', '2026-12-02', Decimal('59.5'))
+
+
+def test_idade_em_anos_meses_dias_nao_duplica_dias_desde_aniversario():
+    assert idade_em('1965-04-23', '2027-01-01') == (61, 8, 9)
+    assert idade_em('2000-01-31', '2000-03-30') == (0, 1, 30)
+    assert idade_em('2000-01-31', '2000-03-31') == (0, 2, 0)

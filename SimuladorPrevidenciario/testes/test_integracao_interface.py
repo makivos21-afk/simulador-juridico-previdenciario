@@ -1,0 +1,303 @@
+from pathlib import Path
+from decimal import Decimal
+import hashlib
+
+import pytest
+
+from database import Database
+from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database
+from app import month_or_raise, money
+
+
+def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
+    return CNISResult(
+        arquivo=arquivo,
+        sha256=sha,
+        paginas=2,
+        tipo_extrato=["EXTRATO_PREVIDENCIARIO"],
+        segurado=Segurado(cpf="12345678901", nome="Segurado Teste"),
+        vinculos=[
+            Vinculo(
+                sequencia=1,
+                empregador="EMPRESA TESTE",
+                data_inicio="1990-01-01",
+                data_fim="1995-12-31",
+                tipo_filiado="EMPREGADO",
+                natureza_registro="VINCULO",
+                confianca="ALTA",
+            )
+        ],
+        remuneracoes=[
+            Remuneracao(
+                sequencia_vinculo=1,
+                competencia="1990-01",
+                salario_contribuicao_centavos=150000,
+                valor_contribuicao_centavos=30000,
+                tipo_lancamento="REMUNERACAO",
+            )
+        ],
+        avisos=[],
+    )
+
+def _make_cnis_file(tmp_path: Path, name: str = "extrato-teste.pdf") -> CNISResult:
+    source = tmp_path / name
+    source.write_bytes(b"%PDF-1.4\n% fixture CNIS para teste de integridade\n%%EOF")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    return _cnis(digest, str(source))
+
+
+def test_migracao_aditiva_cria_colunas_de_remuneracao(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=False)
+    with db.connection() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(remuneracoes)")}
+    assert {"data_pagamento", "valor_contribuicao_centavos", "tipo_lancamento"} <= columns
+
+
+def test_importacao_cnis_usa_o_banco_injetado_e_fica_pendente(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1965-04-23",
+        sexo="M",
+    )
+
+    cnis = _make_cnis_file(tmp_path)
+    result = save_to_database(cnis, client_id, database=db)
+
+    assert result["vinculos_inseridos"] == 1
+    assert result["remuneracoes_inseridas"] == 1
+    with db.connection() as conn:
+        link = conn.execute("SELECT * FROM vinculos WHERE cliente_id=?", (client_id,)).fetchone()
+        salary = conn.execute("SELECT * FROM remuneracoes WHERE cliente_id=?", (client_id,)).fetchone()
+        document = conn.execute("SELECT * FROM documentos_cnis WHERE cliente_id=?", (client_id,)).fetchone()
+    assert link["incluir_calculo"] == 0
+    assert link["status_revisao"] == "PENDENTE_CONFERENCIA"
+    assert salary["valor_centavos"] == 150000
+    assert salary["valor_contribuicao_centavos"] == 30000
+    assert document["sha256"] == cnis.sha256
+    stored_pdf = Path(document["caminho_arquivo"])
+    assert stored_pdf.exists()
+    assert stored_pdf != Path(cnis.arquivo)
+    assert stored_pdf.read_bytes() == Path(cnis.arquivo).read_bytes()
+    assert result["arquivo_armazenado"] == str(stored_pdf)
+
+
+def test_importacao_duplicada_e_bloqueada(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1965-04-23",
+        sexo="M",
+    )
+    result = _make_cnis_file(tmp_path, "duplicado.pdf")
+    save_to_database(result, client_id, database=db)
+    with pytest.raises(CNISReaderError, match="já foi importado"):
+        save_to_database(result, client_id, database=db)
+
+
+def test_validacao_visual_de_valores_e_competencia() -> None:
+    assert money(123456) == "R$ 1.234,56"
+    assert month_or_raise("2024-02") == "2024-02"
+    with pytest.raises(ValueError):
+        month_or_raise("2024-13")
+
+
+def test_remuneracao_sem_salario_preserva_contribuicao_sem_exibir_zero(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1965-04-23",
+        sexo="M",
+    )
+    result = _make_cnis_file(tmp_path, "sem-salario.pdf")
+    result.remuneracoes = [
+        Remuneracao(
+            sequencia_vinculo=1,
+            competencia="1990-02",
+            salario_contribuicao_centavos=None,
+            valor_contribuicao_centavos=18000,
+            tipo_lancamento="CONTRIBUICAO",
+        )
+    ]
+
+    saved = save_to_database(result, client_id, database=db)
+    assert saved["remuneracoes_inseridas"] == 1
+    with db.connection() as conn:
+        row = conn.execute("SELECT * FROM remuneracoes WHERE cliente_id=?", (client_id,)).fetchone()
+    assert row["valor_contribuicao_centavos"] == 18000
+    assert row["salario_contribuicao_ausente"] == 1
+    assert row["valor_centavos"] == 0  # valor técnico protegido pelo flag de ausência
+
+
+def test_previa_usa_apenas_vinculos_c_e_salarios_revisados(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente de Análise",
+        cpf="98765432100",
+        data_nascimento="1965-04-23",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        cur = conn.execute(
+            """INSERT INTO vinculos (cliente_id, categoria, empregador, data_inicio, data_fim,
+               incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Vínculo selecionado', '1980-01-01', '2000-01-01', 1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        selected_id = int(cur.lastrowid)
+        conn.execute(
+            """INSERT INTO vinculos (cliente_id, categoria, empregador, data_inicio, data_fim,
+               incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Vínculo excluído', '2000-01-01', '2020-01-01', 0, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        conn.execute(
+            """INSERT INTO vinculos (cliente_id, categoria, empregador, data_inicio, data_fim,
+               incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Vínculo C pendente', '1970-01-01', '1979-12-31', 1, 'PENDENTE_CONFERENCIA', ?, ?)""",
+            (client_id, now, now),
+        )
+        conn.execute(
+            """INSERT INTO remuneracoes (cliente_id, vinculo_id, competencia, valor_centavos,
+               origem, status_validacao, descartar, salario_contribuicao_ausente, criado_em, atualizado_em)
+               VALUES (?, ?, '2024-01', 150000, 'MANUAL', 'REVISADO', 0, 0, ?, ?)""",
+            (client_id, selected_id, now, now),
+        )
+        conn.execute(
+            """INSERT INTO remuneracoes (cliente_id, vinculo_id, competencia, valor_centavos,
+               origem, status_validacao, descartar, salario_contribuicao_ausente, criado_em, atualizado_em)
+               VALUES (?, ?, '2024-02', 150000, 'MANUAL', 'PENDENTE_CONFERENCIA', 0, 0, ?, ?)""",
+            (client_id, selected_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, "2026-12-01")
+    assert result["vinculos_selecionados"] == 1
+    assert result["vinculos_pendentes"] == 1
+    assert result["remuneracoes_revisadas"] == 1
+    assert result["primeira_filiacao"] == "1970-01-01"
+    assert result["primeira_filiacao_confirmada"] == "1980-01-01"
+    assert result["carencia_meses"] == 1
+    assert any("não revisada" in warning for warning in result["avisos"])
+    assert any("pendentes de revisão documental" in warning for warning in result["avisos"])
+    assert result["rmi_disponivel"] is False
+
+
+def test_regras_transicao_anuais_ficam_rastreaveis_no_banco(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=True)
+    female = db.get_transition_rule(2027, "F")
+    male = db.get_transition_rule(2027, "M")
+    assert female is not None and male is not None
+    assert female["pontos_minimos"] == "94"
+    assert female["idade_progressiva"] == "60.0"
+    assert male["pontos_minimos"] == "104"
+    assert Decimal(male["idade_progressiva"]) == Decimal("65")
+    assert "Emenda Constitucional nº 103/2019" in female["fundamento_legal"]
+    assert "2027" in female["fonte_titulo"]
+    assert "planalto.gov.br" in female["fonte_legal_url"]
+
+
+def test_backup_database_cria_copia_sqlite_consistente(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = Database(tmp_path / "original.sqlite3")
+    db.initialize(seed=True)
+    db.add_client(
+        nome="Cliente Backup",
+        cpf="11122233344",
+        data_nascimento="1970-05-10",
+        sexo="F",
+    )
+
+    backup_path = db.backup_database(tmp_path / "backups" / "copia.sqlite3")
+    assert backup_path.exists()
+    with sqlite3.connect(backup_path) as conn:
+        clients = conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0]
+        transitions = conn.execute("SELECT COUNT(*) FROM regras_transicao_anuais").fetchone()[0]
+    assert clients == 1
+    assert transitions >= 16
+
+
+def test_relatorio_pdf_preliminar_e_exportado_com_alerta_de_rmi(tmp_path: Path) -> None:
+    import fitz
+    from gerador_pdf import gerar_relatorio_previdenciario
+
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Relatório",
+        cpf="55566677788",
+        data_nascimento="1965-04-23",
+        sexo="M",
+        der="2027-01-01",
+    )
+    output = gerar_relatorio_previdenciario(db, client_id, tmp_path / "relatorio.pdf")
+    assert output.exists()
+    assert output.read_bytes().startswith(b"%PDF-")
+    with fitz.open(output) as pdf:
+        content = "\\n".join(page.get_text() for page in pdf)
+    assert "Relatório preliminar" in content
+    assert "61 anos, 8 meses e 9 dias" in content
+    assert "RMI não foi calculada" in content
+    assert "planalto.gov.br" in content
+
+
+
+def test_backup_completo_inclui_banco_pdfs_cnis_e_manifesto(tmp_path: Path) -> None:
+    import json
+    import zipfile
+
+    db = Database(tmp_path / "dados" / "simulador.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Backup Completo",
+        cpf="22233344455",
+        data_nascimento="1970-01-01",
+        sexo="F",
+    )
+    cnis = _make_cnis_file(tmp_path, "origem-backup.pdf")
+    save_to_database(cnis, client_id, database=db)
+
+    package = db.backup_complete(tmp_path / "backup_completo.zip")
+    assert package.exists()
+    with zipfile.ZipFile(package) as archive:
+        names = set(archive.namelist())
+        assert "banco/simulador_previdenciario.sqlite3" in names
+        assert "manifesto.json" in names
+        assert "LEIA-ME.txt" in names
+        manifest = json.loads(archive.read("manifesto.json"))
+        record = manifest["documentos"][0]
+        assert record["incluido"] is True
+        assert record["sha256_registrado"] == cnis.sha256
+        assert record["caminho_no_backup"] in names
+        assert archive.read(record["caminho_no_backup"]) == Path(cnis.arquivo).read_bytes()
+
+
+def test_importacao_recusa_pdf_alterado_depois_da_extracao(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente Hash",
+        cpf="99988877766",
+        data_nascimento="1975-05-05",
+        sexo="F",
+    )
+    cnis = _make_cnis_file(tmp_path, "alterado.pdf")
+    Path(cnis.arquivo).write_bytes(b"%PDF-1.4\\nCONTEUDO ALTERADO\\n%%EOF")
+
+    with pytest.raises(CNISReaderError, match="foi alterado depois da leitura"):
+        save_to_database(cnis, client_id, database=db)
+    with db.connection() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM documentos_cnis").fetchone()[0]
+    assert count == 0
