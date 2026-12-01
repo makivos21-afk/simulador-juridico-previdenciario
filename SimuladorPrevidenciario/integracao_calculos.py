@@ -7,6 +7,8 @@ como REVISADO e não descartadas para entrar na prévia de carência.
 from __future__ import annotations
 
 from datetime import date
+import json
+import re
 from decimal import Decimal
 from typing import Any
 
@@ -23,6 +25,144 @@ from motor_calculo import (
 
 CATEGORIAS_URBANAS_GERAIS = {"COMUM", "RECOLHIMENTO"}
 CATEGORIAS_ESPECIAIS_NAO_CALCULADAS = {"ESPECIAL", "RURAL", "BENEFICIO", "PCD", "MAGISTERIO"}
+
+
+
+def _parse_species(value: Any) -> str | None:
+    match = re.match(r"\\s*(\\d{1,3})", str(value or ""))
+    return match.group(1) if match else None
+
+
+def _observation_payload(row: dict[str, Any]) -> dict[str, Any]:
+    try:
+        payload = json.loads(row.get("observacoes") or "{}")
+        return payload if isinstance(payload, dict) else {}
+    except (TypeError, json.JSONDecodeError):
+        return {}
+
+
+def triagem_beneficios_incapacidade(vinculos: list[dict[str, Any]], data_referencia: str) -> list[dict[str, Any]]:
+    """Aponta hipóteses de intercalamento sem reconhecer tempo ou carência automaticamente.
+
+    Para a triagem, atividade laborativa exige vínculo/recolhimento revisado e
+    não facultativo isolado. A conclusão jurídica permanece a cargo do revisor.
+    """
+    reference = date.fromisoformat(data_referencia)
+    activities: list[tuple[date, date, dict[str, Any]]] = []
+    benefits = [row for row in vinculos if (row.get("categoria") or "").upper() == "BENEFICIO"]
+
+    for row in vinculos:
+        category = (row.get("categoria") or "").upper()
+        if category == "BENEFICIO" or not row.get("incluir_calculo") or row.get("status_revisao") != "REVISADO":
+            continue
+        type_affiliate = str(row.get("tipo_filiado") or "").upper()
+        if "FACULTAT" in type_affiliate:
+            continue
+        try:
+            start = date.fromisoformat(str(row.get("data_inicio") or ""))
+            end = date.fromisoformat(str(row.get("data_fim") or data_referencia))
+            if end < start:
+                continue
+            end = min(end, reference)
+            if start <= reference and end >= start:
+                activities.append((start, end, row))
+        except (TypeError, ValueError):
+            continue
+
+    findings: list[dict[str, Any]] = []
+    for benefit in benefits:
+        payload = _observation_payload(benefit)
+        species_value = benefit.get("especie_beneficio") or payload.get("especie_beneficio")
+        species = _parse_species(species_value)
+        situation = benefit.get("situacao_beneficio") or payload.get("situacao_beneficio")
+        if not benefit.get("incluir_calculo"):
+            status = "EXCLUIDO_DA_SIMULACAO"
+            before = after = overlap = False
+        elif benefit.get("status_revisao") != "REVISADO":
+            status = "PENDENTE_REVISAO"
+            before = after = overlap = False
+        else:
+            try:
+                start = date.fromisoformat(str(benefit.get("data_inicio") or ""))
+                end = date.fromisoformat(str(benefit.get("data_fim") or data_referencia))
+                if end < start:
+                    raise ValueError("período invertido")
+                end = min(end, reference)
+                if start > reference:
+                    raise ValueError("período futuro")
+            except (TypeError, ValueError):
+                status = "DADOS_INCOMPLETOS"
+                before = after = overlap = False
+            else:
+                before = any(activity_end < start for _, activity_end, _ in activities)
+                after = any(activity_start > end for activity_start, _, _ in activities)
+                overlap = any(activity_start <= end and activity_end >= start for activity_start, activity_end, _ in activities)
+                if overlap:
+                    status = "CONCOMITANCIA_REQUER_ANALISE"
+                elif before and after:
+                    status = "CANDIDATO_A_INTERCALAMENTO"
+                elif before or after:
+                    status = "INTERCALAMENTO_NAO_DEMONSTRADO"
+                else:
+                    status = "SEM_ATIVIDADE_LABORATIVA_IDENTIFICADA"
+
+        eligible_species = species in {"31", "32", "91", "92"}
+        candidate = status == "CANDIDATO_A_INTERCALAMENTO" and eligible_species
+        findings.append({
+            "vinculo_id": benefit.get("id"),
+            "especie": species,
+            "especie_original": species_value,
+            "situacao": situation,
+            "data_inicio": benefit.get("data_inicio"),
+            "data_fim": benefit.get("data_fim"),
+            "status_triagem": status if eligible_species else (
+                "ESPECIE_NAO_IDENTIFICADA" if not species else "ESPECIE_FORA_DA_TRIAGEM"
+            ),
+            "atividade_antes": before,
+            "atividade_depois": after,
+            "periodo_concomitante": overlap,
+            "candidato_tempo_contribuicao": candidate,
+            "candidato_carencia_tema_1125": candidate and species in {"31", "91"},
+            "reconhecimento_automatico": False,
+            "observacao": (
+                "Hipótese para conferência de intercalamento. O período não foi somado ao tempo ou à carência."
+                if candidate else
+                "Confira espécie, datas, retorno à atividade e documentos. Recolhimento facultativo isolado não foi tratado como atividade laborativa."
+            ),
+        })
+    return findings
+
+
+def resumir_periodos_nao_urbanos(vinculos: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Relaciona períodos que precisam de módulo próprio, sem somá-los à prévia urbana."""
+    summary = []
+    for row in vinculos:
+        category = (row.get("categoria") or "").upper()
+        flags = []
+        if category == "ESPECIAL" or row.get("especial_grau"):
+            flags.append("ESPECIAL")
+        if category == "RURAL" or row.get("rural"):
+            flags.append("RURAL")
+        if category == "BENEFICIO":
+            flags.append("BENEFICIO")
+        if row.get("magisterio"):
+            flags.append("MAGISTERIO")
+        if row.get("pcd"):
+            flags.append("PCD")
+        if not flags:
+            continue
+        summary.append({
+            "vinculo_id": row.get("id"),
+            "categoria": category,
+            "classificacoes": flags,
+            "data_inicio": row.get("data_inicio"),
+            "data_fim": row.get("data_fim"),
+            "status_revisao": row.get("status_revisao"),
+            "incluir_calculo": bool(row.get("incluir_calculo")),
+            "especial_grau": row.get("especial_grau"),
+            "observacao": "Período mantido fora da prévia urbana geral; exige análise da modalidade própria.",
+        })
+    return summary
 
 
 def analisar_cliente(database: Database, client_id: int, data_referencia: str | None = None) -> dict[str, Any]:
@@ -161,6 +301,19 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     age = idade_em(client["data_nascimento"], referencia)
     days = dias_contribuicao(periods, referencia)
     months = carencia_meses(salaries, minimums, referencia)
+    incapacity_review = triagem_beneficios_incapacidade(all_links, referencia)
+    non_urban_review = resumir_periodos_nao_urbanos(all_links)
+    benefit_candidates = [item for item in incapacity_review if item["candidato_tempo_contribuicao"]]
+    if benefit_candidates:
+        warnings.append(
+            f"{len(benefit_candidates)} benefício(s) por incapacidade têm possível intercalamento antes e depois com atividade laborativa. "
+            "Nenhum foi somado automaticamente; confira espécies, datas e documentos. Para carência, a triagem separa as espécies 31/91 sob o Tema 1.125 do STF."
+        )
+    if non_urban_review:
+        warnings.append(
+            f"{len(non_urban_review)} vínculo(s)/período(s) exigem análise em módulo próprio (especial, rural, benefício, magistério ou PcD); "
+            "não foram incluídos na prévia urbana geral."
+        )
     annual_rule = database.get_transition_rule(date.fromisoformat(referencia).year, client["sexo"])
     if annual_rule is None:
         warnings.append("Não há requisito anual cadastrado para o ano da data de referência; foi usada a progressão matemática parametrizada na versão atual.")
@@ -179,6 +332,8 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "vinculos_pendentes": pending_links,
         "remuneracoes_revisadas": len(salaries),
         "regras": rules,
+        "beneficios_incapacidade": incapacity_review,
+        "periodos_nao_urbanos": non_urban_review,
         "avisos": warnings,
         "rmi_disponivel": False,
     }
