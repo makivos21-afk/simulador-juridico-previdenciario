@@ -250,6 +250,10 @@ def test_relatorio_pdf_preliminar_e_exportado_com_alerta_de_rmi(tmp_path: Path) 
     assert "Relatório preliminar" in content
     assert "61 anos, 8 meses e 9 dias" in content
     assert "RMI não foi calculada" in content
+    assert "referência 2027-01" in content
+    assert "Não há fatores oficiais MPS importados" in content
+    assert "O INPC é uma série estatística mensal" in content
+    assert "bases históricas de INPC" not in content
     assert "planalto.gov.br" in content
 
 
