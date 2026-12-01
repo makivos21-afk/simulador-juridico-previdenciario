@@ -286,7 +286,7 @@ def test_media_corrigida_fica_bloqueada_sem_marco_pbc_confirmado():
         salario_minimo_por_competencia={"2020-01": 103900, "2026-11": 162100},
         teto_por_competencia={"2020-01": 10000000, "2026-11": 10000000},
         fim_pbc="2026-11-30",
-        pbc_marco_confirmado=False,
+        pbc_media_habilitada=False,
     )
     assert all(result.media_centavos is None for result in results)
     assert all(result.rmi_centavos is None for result in results)
