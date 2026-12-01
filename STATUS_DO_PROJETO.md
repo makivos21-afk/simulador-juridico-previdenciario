@@ -22,7 +22,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Workflows de empacotamento Windows e macOS, ainda pendentes de execução/homologação em máquinas limpas.
 - Importador XLSX para fatores oficiais do MPS, art. 33 do Decreto 3.048/1999, com leitura da página oficial, validação de competência/fator, continuidade desde 07/1994, checksum, versionamento por mês de referência e bloqueio de lacunas.
 - Tela Bases e regras com ação para buscar a planilha mensal mais recente do MPS; exige confirmação e backup local anterior à substituição.
-- Workflow agendado/manual para validar a estrutura real da planilha MPS mais recente, ainda pendente da primeira execução confirmada em GitHub Actions.
+- Workflow agendado/manual para validar a estrutura real da planilha MPS mais recente. Em 01/12/2026, a execução ao vivo validou a planilha de referência 11/2026 com 388 competências, de 07/1994 a 10/2026, sem lacunas.
 
 ## Validação conhecida
 
@@ -41,7 +41,7 @@ Nenhum instalador Windows/macOS foi confirmado como gerado e testado nesta revis
 - Complementação/agrupamento abaixo do mínimo com atualização, juros/multa e validação legal; descarte com revalidação; DIB e atrasados. A soma mensal de remunerações concomitantes para carência/média está implementada de forma preliminar, ainda sem homologação do cálculo integral.
 - Série INPC completa no banco local, após geração/importação e conferência do pacote.
 - Fatores oficiais completos de atualização dos salários de contribuição para cada DER ainda não estão disponíveis na base local. O importador consulta e importa uma referência mensal por vez; a tabela de outro mês não pode ser reutilizada como se fosse da DER solicitada.
-- O parser XLSX possui testes com planilhas sintéticas; a leitura de uma planilha real do MPS e a primeira execução do workflow agendado ainda precisam ser confirmadas. A RMI continua bloqueada até essa validação e homologação do arredondamento/método.
+- O parser XLSX passou nos testes com planilhas sintéticas e também na validação ao vivo da planilha MPS de referência 11/2026 (388 competências: 07/1994–10/2026). A importação é por mês de referência e não extrapola a última competência publicada. A RMI continua bloqueada até importar a tabela do mês exato da DER, confirmar o tratamento do último mês do PBC e homologar o arredondamento/método e as demais fórmulas.
 - Tábua integral de mortalidade do IBGE, quando necessária ao cálculo.
 - Validação do leitor em vários leiautes reais de CNIS e eventual OCR.
 - Teste da restauração com volumes grandes, arquivos reais anonimizados e interrupções controladas.
