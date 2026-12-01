@@ -401,11 +401,11 @@ def test_snapshot_do_planejamento_nao_duplica_dados_pessoais() -> None:
 
 def test_leitor_preserva_competencia_sem_valor_legivel_em_tabela_cnis() -> None:
     raw_text = (
-        "DETALHAMENTO DE REMUNERAÇÕES - SEQ. 1\\n"
-        "Competência Remuneração\\n"
-        "01/2020 1.500,00\\n"
-        "02/2020\\n"
-        "03/2020 1.800,00\\n"
+        "DETALHAMENTO DE REMUNERAÇÕES - SEQ. 1\n"
+        "Competência Remuneração\n"
+        "01/2020 1.500,00\n"
+        "02/2020\n"
+        "03/2020 1.800,00\n"
     )
     items = _parse_remunerations(raw_text, {1})
     by_month = {item.competencia: item for item in items}
