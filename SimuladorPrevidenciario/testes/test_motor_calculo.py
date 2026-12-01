@@ -208,7 +208,9 @@ def test_rmi_nao_e_exibida_em_regra_sem_elegibilidade():
     tetos = {f"2020-{month:02d}": 700000 for month in range(1, 5)}
     results = avaliar_regras(
         pessoa, [Periodo("1980-01-01", "2026-12-01")],
-        salarios, "2026-12-01", teto_por_competencia=tetos,
+        salarios, "2026-12-01",
+        salario_minimo_por_competencia={f"2020-{month:02d}": 104500 for month in range(1, 5)},
+        teto_por_competencia=tetos,
     )
     assert any(result.media_centavos is not None for result in results)
     assert all(
