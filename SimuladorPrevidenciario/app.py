@@ -1623,7 +1623,7 @@ class PrevidenciarioApp:
                         f"ID {entry.get('vinculo_id')} ({entry.get('data_inicio')} a {entry.get('data_fim')})"
                         for entry in item.get("vinculos_facultativos_concomitantes", [])
                     )
-                    + "\\n"
+                    + "\n"
                     if item.get("vinculos_facultativos_concomitantes")
                     else ""
                 )
