@@ -56,6 +56,9 @@ jobs:
           if-no-files-found: error
 
   macos:
+    # Runner macOS fica reservado para tags de versão e execução manual.
+    # Pushes de desenvolvimento publicam o instalador Windows sem aguardar a fila Mac.
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - name: Obter código
