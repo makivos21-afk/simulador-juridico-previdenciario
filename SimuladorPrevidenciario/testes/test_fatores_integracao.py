@@ -168,6 +168,9 @@ def test_direito_adquirido_dib_divergente_da_der_gera_alerta(tmp_path):
     result = analisar_cliente(database, client_id)
 
     assert result["mes_referencia_fatores"] == "2026-12"
+    assert result["pbc_marco_confirmado"] is False
+    assert all(rule.media_centavos is None for rule in result["regras"])
+    assert all(rule.rmi_centavos is None for rule in result["regras"])
     assert any("DIB na DER" in warning for warning in result["avisos"])
 
 
@@ -209,4 +212,18 @@ def test_der_cadastrada_define_mes_provisorio_dos_fatores_mesmo_com_data_de_simu
     assert result["mes_referencia_fatores"] == "2026-10"
     assert result["fatores_correcao_ausentes"] == []
     assert any("mês da DER cadastrada" in warning for warning in result["avisos"])
+
+def test_direito_adquirido_sem_der_nao_confirma_pbc(tmp_path):
+    database, client_id = _client_with_one_salary(tmp_path)
+    database.update_client(client_id, der=None, pbc_marco="DIREITO_ADQUIRIDO_EC103")
+    _import_factor(database, tmp_path, data_referencia="2026-12")
+
+    result = analisar_cliente(database, client_id, "2026-12-01")
+
+    assert result["pbc_data_evento"] == "2019-11-13"
+    assert result["mes_referencia_fatores"] == "2026-12"
+    assert result["pbc_marco_confirmado"] is False
+    assert any("DER não está cadastrada" in warning for warning in result["avisos"])
+    assert all(rule.media_centavos is None for rule in result["regras"])
+    assert all(rule.rmi_centavos is None for rule in result["regras"])
 
