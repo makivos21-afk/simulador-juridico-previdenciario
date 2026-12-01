@@ -356,6 +356,16 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         # sem confundir a data de simulação com a data de início do benefício.
         data_inicio_beneficio = client.get("dib") or client.get("der") or referencia
     mes_referencia_fatores = date.fromisoformat(data_inicio_beneficio).strftime("%Y-%m")
+    # Uma única média compartilhada não pode misturar marcos próprios de
+    # aposentadorias programáveis e de benefícios por incapacidade/acidente.
+    # Até haver cálculo separado por hipótese, só a prévia DER geral habilita a média.
+    pbc_media_habilitada = pbc_marco_confirmado and pbc_marco == "DER"
+    if pbc_marco_confirmado and pbc_marco != "DER":
+        warnings.append(
+            "O marco alternativo do PBC foi registrado, mas a média corrigida fica bloqueada: "
+            "esta versão ainda não calcula médias separadas para cada hipótese de direito adquirido, "
+            "incapacidade ou acidente."
+        )
     if not client.get("dib") and not pbc_marco.startswith("DIREITO_ADQUIRIDO_"):
         if client.get("der"):
             provisional_reference = "mês da DER cadastrada"
@@ -546,7 +556,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         regra_anual=annual_rule,
         teto_por_competencia=ceilings,
         fim_pbc=pbc_fim,
-        pbc_marco_confirmado=pbc_marco_confirmado,
+        pbc_media_habilitada=pbc_media_habilitada,
     )
 
     return {
@@ -568,6 +578,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "pbc_marco": pbc_marco,
         "pbc_data_evento": pbc_data_evento,
         "pbc_marco_confirmado": pbc_marco_confirmado,
+        "pbc_media_habilitada": pbc_media_habilitada,
         "regras": rules,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
