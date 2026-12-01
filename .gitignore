@@ -1,0 +1,37 @@
+# Ambientes e caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Bancos locais e dados de clientes
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm/
+documentos/
+backups/
+exportados/
+
+# CNIS e documentos pessoais
+*.cnis.pdf
+CNIS*.pdf
+
+# Empacotamento
+build/
+dist/
+*.spec
+*.exe
+*.dmg
+*.app/
+
+# Configurações locais e segredos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
