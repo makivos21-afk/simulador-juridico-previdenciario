@@ -241,6 +241,15 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     # conservadora, pois a reforma entrou em vigor em 13/11/2019.
     car_pre = carencia_meses(salarios, minimo, "2019-10-31")
     idade_reforma = idade_decimal(segurado.nascimento, corte_reforma)
+    # As regras de transição e o direito adquirido pressupõem filiação ao RGPS
+    # até 12/11/2019. Não presumir esse requisito quando a data é desconhecida.
+    filiado_ate_reforma = bool(
+        segurado.primeira_filiacao
+        and _d(segurado.primeira_filiacao) < REFORMA
+    )
+    filiacao_transitoria_obs = [] if filiado_ate_reforma else [
+        "Não foi confirmada filiação ao RGPS até 12/11/2019. As regras de transição e o direito adquirido não podem ser marcados como preenchidos sem essa comprovação."
+    ]
 
     valid_salaries = [
         s for s in salarios
@@ -287,8 +296,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         ))
 
     tmin = Decimal(30 if sexo == "F" else 35)
-    # Direito adquirido: condições comprovadas até 12/11/2019.
-    tc_ok = tempo_pre >= tmin and car_pre >= 180
+    # Direito adquirido: condições e filiação comprovadas até 12/11/2019.
+    tc_ok = filiado_ate_reforma and tempo_pre >= tmin and car_pre >= 180
     add(
         "Direito adquirido — tempo de contribuição",
         tc_ok,
@@ -298,21 +307,26 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         [
             f"Tempo apurado até 12/11/2019: {tempo_pre:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
             "A aplicação do fator previdenciário e da regra de pontos 85/95 exige análise específica; RMI não liberada nesta versão.",
-        ],
+        ] + filiacao_transitoria_obs,
         rmi_enabled=False,
     )
 
     idade_ant = Decimal(60 if sexo == "F" else 65)
+    idade_adquirida_ok = (
+        filiado_ate_reforma
+        and _meets_minimum_age(segurado.nascimento, corte_reforma, idade_ant)
+        and car_pre >= 180
+    )
     add(
         "Direito adquirido — aposentadoria por idade",
-        _meets_minimum_age(segurado.nascimento, corte_reforma, idade_ant) and car_pre >= 180,
+        idade_adquirida_ok,
         media80,
         None,
         None,
         [
             f"Idade em 12/11/2019: {idade_reforma:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
             "Coeficiente e cálculo histórico não são exibidos sem validação integral da média e do histórico contributivo.",
-        ],
+        ] + filiacao_transitoria_obs,
         rmi_enabled=False,
     )
 
@@ -329,28 +343,29 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         )
     add(
         f"Transição — pontos ({ano_der})",
-        anos >= tmin and points >= pontos_req and car >= 180,
+        filiado_ate_reforma and anos >= tmin and points >= pontos_req and car >= 180,
         media100,
         coeficiente_ec103(dias, sexo),
         None,
-        [f"Exigência em {ano_der}: {pontos_req} pontos e {int(tmin)} anos de contribuição. Pontuação usa idade e tempo em frações de dias."] + fonte_regra,
+        [f"Exigência em {ano_der}: {pontos_req} pontos e {int(tmin)} anos de contribuição. Pontuação usa idade e tempo em frações de dias."] + fonte_regra + filiacao_transitoria_obs,
     )
 
     idade_req = Decimal(str(regra_anual["idade_progressiva"])) if regra_anual else _progressive_age(sexo, ano_der)
     add(
         f"Transição — idade mínima progressiva ({ano_der})",
-        anos >= tmin and _meets_minimum_age(segurado.nascimento, der, idade_req) and car >= 180,
+        filiado_ate_reforma and anos >= tmin and _meets_minimum_age(segurado.nascimento, der, idade_req) and car >= 180,
         media100,
         coeficiente_ec103(dias, sexo),
         None,
-        [f"Idade mínima em {ano_der}: {idade_req} anos; tempo mínimo: {int(tmin)} anos."] + fonte_regra,
+        [f"Idade mínima em {ano_der}: {idade_req} anos; tempo mínimo: {int(tmin)} anos."] + fonte_regra + filiacao_transitoria_obs,
     )
 
     # Pedágio de 50%: reservado a quem estava a menos de dois anos do tempo
     # mínimo na data de entrada em vigor da EC 103/2019.
     faltava = max(Decimal(0), tmin - tempo_pre)
     ped50_ok = (
-        Decimal(0) < faltava < Decimal(2)
+        filiado_ate_reforma
+        and Decimal(0) < faltava < Decimal(2)
         and anos >= tmin + faltava * Decimal("0.5")
         and car >= 180
     )
@@ -360,23 +375,23 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         media100,
         None,
         None,
-        [f"Tempo faltante em 12/11/2019: {faltava:.4f} anos; adicional de 50% do período faltante.", "Fator previdenciário não é calculado nesta versão."],
+        [f"Tempo faltante em 12/11/2019: {faltava:.4f} anos; adicional de 50% do período faltante.", "Fator previdenciário não é calculado nesta versão."] + filiacao_transitoria_obs,
         rmi_enabled=False,
     )
 
     idade_ped100 = Decimal(57 if sexo == "F" else 60)
-    ped100_ok = anos >= tmin + faltava and _meets_minimum_age(segurado.nascimento, der, idade_ped100) and car >= 180
+    ped100_ok = filiado_ate_reforma and anos >= tmin + faltava and _meets_minimum_age(segurado.nascimento, der, idade_ped100) and car >= 180
     add(
         "Transição — pedágio de 100%",
         ped100_ok,
         media100,
         None,
         None,
-        [f"Tempo faltante em 12/11/2019: {faltava:.4f} anos; adicional de 100% do período faltante.", f"Idade mínima: {idade_ped100} anos; coeficiente de 100% da média corrigida."],
+        [f"Tempo faltante em 12/11/2019: {faltava:.4f} anos; adicional de 100% do período faltante.", f"Idade mínima: {idade_ped100} anos; coeficiente de 100% da média corrigida."] + filiacao_transitoria_obs,
     )
 
     idade_perm = Decimal(62 if sexo == "F" else 65)
-    filiado_antes = bool(segurado.primeira_filiacao and _d(segurado.primeira_filiacao) < REFORMA)
+    filiado_antes = filiado_ate_reforma
     tempo_perm = Decimal(15 if sexo == "F" or filiado_antes else 20)
     add(
         "Regra permanente — aposentadoria urbana por idade",
