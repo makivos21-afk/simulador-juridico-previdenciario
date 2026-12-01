@@ -215,3 +215,25 @@ def test_rmi_nao_e_exibida_em_regra_sem_elegibilidade():
         result.rmi_centavos is None
         for result in results if not result.elegivel
     )
+
+
+def test_rmi_bloqueada_quando_salario_concomitante_somado_fica_abaixo_do_minimo():
+    pessoa = Segurado("1960-01-01", "M", "1980-01-01")
+    salarios = [
+        Salario("2020-01", 40000, indice_correcao=Decimal("1.10")),
+        Salario("2020-01", 50000, indice_correcao=Decimal("1.10")),
+    ]
+    results = avaliar_regras(
+        pessoa,
+        [Periodo("1980-01-01", "2026-12-01")],
+        salarios,
+        "2026-12-01",
+        salario_minimo_por_competencia={"2020-01": 100000},
+        teto_por_competencia={"2020-01": 500000},
+    )
+    assert all(result.media_centavos is None for result in results)
+    assert all(result.rmi_centavos is None for result in results)
+    assert all(
+        any("complementação, agrupamento" in warning for warning in result.observacoes)
+        for result in results
+    )
