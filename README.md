@@ -12,7 +12,7 @@ O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está c
 
 - Cadastro local de clientes.
 - Importação de CNIS PDF pesquisável, preservação do original e hash SHA-256.
-- Revisão manual de vínculos, competências, salários e indicadores.
+- Revisão manual de vínculos, competências, salários, alíquota, categoria/plano contributivo e indicadores.\n- Simulação exclusivamente aritmética de diferença nominal de 5%/11% para 20%, sem juros/multa e sem validação automática da elegibilidade.
 - Soma de remunerações concomitantes por competência para carência e média, com bloqueio conservador quando faltam dados mínimos.
 - Prévia conservadora de idade, tempo, carência e regras urbanas gerais.
 - Catálogo normativo/jurisprudencial versionado, incluindo ADI 6.309 do STF com embargos pendentes, e importador CSV controlado de bases oficiais.
@@ -26,7 +26,7 @@ Não publique CNIS reais, CPF, dados pessoais, banco SQLite, backups ou document
 
 ## Empacotamento
 
-A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o Inno Setup. O workflow .github/workflows/package-release.yml prepara artefatos Windows e macOS em runners próprios quando há alterações relevantes na branch principal, por execução manual ou tag de versão.
+A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o Inno Setup. O workflow `.github/workflows/package-release.yml` prepara artefatos Windows e macOS em runners próprios quando há alterações relevantes na branch principal, por execução manual ou tag de versão.
 
 **Ainda não há instalador final testado.** O Windows precisa ser validado em máquina limpa, incluindo atualização, atalhos, registro de desinstalação e preservação/exclusão de dados. O pacote macOS ainda precisa ser executado e validado em Mac compatível. As versões ainda não são assinadas/notarizadas.
 
