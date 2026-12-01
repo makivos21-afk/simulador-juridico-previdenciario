@@ -34,6 +34,7 @@ $PyInstallerArgs = @(
     "--hidden-import", "importador_tabelas",
     "--hidden-import", "restauracao_backup",
     "--hidden-import", "restaurar_backup",
+    "--hidden-import", "fatores_mps",
     "app.py"
 )
 python -m PyInstaller @PyInstallerArgs
