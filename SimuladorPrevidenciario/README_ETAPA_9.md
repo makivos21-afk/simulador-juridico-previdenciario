@@ -29,3 +29,14 @@
 ## Limitações
 
 A triagem não examina todos os documentos do benefício, não reconhece atividade por mera contribuição facultativa e não decide situações em que a tese ou a prova exige interpretação individual. A concessão e o reconhecimento final dependem de conferência profissional e do INSS/Judiciário conforme o caso.
+
+## Complemento — recolhimento facultativo concomitante
+
+- Recolhimentos facultativos que coincidam com a vigência de benefício agora são relacionados individualmente, com ID e datas.
+- A concomitância facultativa recebe status próprio e não é confundida com atividade laborativa ou intercalamento.
+- Se houver atividade laborativa efetivamente identificada antes e depois, o candidato a intercalamento permanece separado e o facultativo concomitante é exibido como alerta adicional.
+- A carência sob o Tema 1.125 permanece como candidata para espécies 31/91, com conferência da data do requerimento e do caso concreto.
+- Foram cadastrados também o AgInt no REsp 2.113.564/RS (2024) e o REsp 2.189.707/RJ (publicado em 28/10/2025), ambos como precedentes persuasivos de Turma.
+- Testes cobrem facultativo concomitante, facultativo pendente/excluído e as espécies 31, 32, 91 e 92.
+
+A triagem permanece sem reconhecimento automático, conforme as fontes e limites do caso concreto.
