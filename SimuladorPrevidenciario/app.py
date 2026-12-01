@@ -1330,7 +1330,7 @@ class PrevidenciarioApp:
                 "Escolher mês de referência dos fatores",
                 [{
                     "key": "referencia",
-                    "label": "Mês da DER a atualizar",
+                    "label": "Mês de início do benefício (DIB)",
                     "type": "combo",
                     "values": available_months,
                     "default": available_months[0],
