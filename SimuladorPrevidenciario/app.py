@@ -1312,7 +1312,7 @@ class PrevidenciarioApp:
         approved = messagebox.askyesno(
             "Atualizar fatores oficiais do MPS",
             "O aplicativo consultará somente o portal oficial do Ministério da Previdência "
-            "e baixará a planilha mensal de fatores do salário-de-benefício. "
+            "e permitirá escolher o mês de referência da planilha de fatores do salário-de-benefício. "
             "Nenhum dado de cliente, CNIS ou documento será enviado.\n\n"
             "A atualização depende de conexão com a internet. Deseja continuar?",
             parent=self.root,
@@ -1324,7 +1324,22 @@ class PrevidenciarioApp:
             links = consultar_links_mps()
             if not links:
                 raise ValueError("O portal oficial não disponibilizou planilhas mensais reconhecíveis.")
-            reference = max(links)
+            available_months = sorted(links, reverse=True)
+            dialog = FormDialog(
+                self.root,
+                "Escolher mês de referência dos fatores",
+                [{
+                    "key": "referencia",
+                    "label": "Mês da DER a atualizar",
+                    "type": "combo",
+                    "values": available_months,
+                    "default": available_months[0],
+                }],
+            )
+            self.root.wait_window(dialog)
+            if not dialog.result:
+                return
+            reference = dialog.result["referencia"]
             url = links[reference]
             with self.db.connection() as conn:
                 existing = int(conn.execute(
