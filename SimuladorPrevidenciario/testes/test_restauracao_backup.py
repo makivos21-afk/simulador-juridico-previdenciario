@@ -205,3 +205,17 @@ def test_nao_altera_dados_atuais_quando_hash_e_invalido(tmp_path):
         connection.close()
     assert name == "NAO ALTERAR"
     assert database.initialize_calls == 0
+
+def test_rejeita_manifesto_que_omite_documento_existente_no_banco(tmp_path):
+    archive = tmp_path / "backup_manifesto_incompleto.zip"
+    _make_backup(archive)
+    with zipfile.ZipFile(archive, "r") as original:
+        entries = {name: original.read(name) for name in original.namelist()}
+    manifest = json.loads(entries["manifesto.json"])
+    manifest["documentos"] = []
+    entries["manifesto.json"] = json.dumps(manifest).encode("utf-8")
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as changed:
+        for name, payload in entries.items():
+            changed.writestr(name, payload)
+    with pytest.raises(BackupValidationError, match="não corresponde"):
+        validar_backup(archive)
