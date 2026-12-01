@@ -29,7 +29,7 @@ CATEGORIAS_ESPECIAIS_NAO_CALCULADAS = {"ESPECIAL", "RURAL", "BENEFICIO", "PCD", 
 
 
 def _parse_species(value: Any) -> str | None:
-    match = re.match(r"\\s*(\\d{1,3})", str(value or ""))
+    match = re.match(r"\s*(\d{1,3})", str(value or ""))
     return match.group(1) if match else None
 
 
@@ -115,8 +115,11 @@ def triagem_beneficios_incapacidade(vinculos: list[dict[str, Any]], data_referen
             "situacao": situation,
             "data_inicio": benefit.get("data_inicio"),
             "data_fim": benefit.get("data_fim"),
-            "status_triagem": status if eligible_species else (
-                "ESPECIE_NAO_IDENTIFICADA" if not species else "ESPECIE_FORA_DA_TRIAGEM"
+            "status_triagem": (
+                status if status in {"EXCLUIDO_DA_SIMULACAO", "PENDENTE_REVISAO", "DADOS_INCOMPLETOS", "CONCOMITANCIA_REQUER_ANALISE"}
+                else status if eligible_species
+                else "ESPECIE_NAO_IDENTIFICADA" if not species
+                else "ESPECIE_FORA_DA_TRIAGEM"
             ),
             "atividade_antes": before,
             "atividade_depois": after,
