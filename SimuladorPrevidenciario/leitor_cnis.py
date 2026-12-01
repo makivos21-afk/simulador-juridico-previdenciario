@@ -609,27 +609,31 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         values = [item[1] for item in amounts]
         raw_money = [item[0] for item in amounts]
         is_competence_row_with_payment = bool(payment_match and len(values) >= 2)
-        if is_contribution_table or is_competence_row_with_payment:
+        if is_contribution_table:
             tipo = "CONTRIBUICAO"
             if len(values) >= 2:
                 paid_value, salary_value = values[0], values[1]
             else:
-                paid_value, salary_value = None, values[0]
+                # Em tabela de contribuições, um único valor não pode ser
+                # presumido como salário: preservá-lo no campo de contribuição.
+                paid_value = values[0] if values else None
+                salary_value = None
+        elif is_competence_row_with_payment:
+            tipo = "CONTRIBUICAO"
+            paid_value, salary_value = values[0], values[1]
         else:
             tipo = "REMUNERACAO"
             paid_value, salary_value = None, values[0]
-
-        # Se o valor isolado parece ser apenas a contribuição recolhida, não há base salarial identificada.
-        if salary_value is None:
-            continue
 
         indicators = _extract_indicators(chunk)
         seq = _current_sequence_before(text, start)
         if seq not in known_sequences:
             seq = None
-        confidence = "ALTA" if len(values) >= 2 and payment else "MEDIA"
-        if tipo == "REMUNERACAO" and len(values) == 1:
-            confidence = "MEDIA"
+        confidence = (
+            "BAIXA" if salary_value is None
+            else "ALTA" if len(values) >= 2 and payment
+            else "MEDIA"
+        )
 
         competencia = f"{comp_match.group(2)}-{comp_match.group(1)}"
         key = (seq, competencia, payment, paid_value, salary_value, tuple(indicators), tipo)
