@@ -139,6 +139,27 @@ def _read_and_check(archive: zipfile.ZipFile) -> tuple[dict[str, Any], str, list
     return manifest, db_member, infos
 
 
+def _check_manifest_database_links(db_path: Path, manifest: dict[str, Any]) -> None:
+    """Impede restaurar banco com registro documental não mapeado pelo manifesto."""
+    connection = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    try:
+        rows = connection.execute(
+            "SELECT id, cliente_id FROM documentos_cnis"
+        ).fetchall()
+    finally:
+        connection.close()
+    database_ids = {(int(row[1]), int(row[0])) for row in rows}
+    manifest_ids = {
+        (int(item["cliente_id"]), int(item["documento_id"]))
+        for item in manifest["documentos"]
+        if item.get("incluido")
+    }
+    if database_ids != manifest_ids:
+        raise BackupValidationError(
+            "O manifesto não corresponde à lista de documentos gravada no banco SQLite."
+        )
+
+
 def validar_backup(arquivo: str | Path) -> dict[str, Any]:
     """Valida estrutura, manifesto, hashes dos documentos e integridade SQLite."""
     source = Path(arquivo).expanduser().resolve()
@@ -152,6 +173,7 @@ def validar_backup(arquivo: str | Path) -> dict[str, Any]:
                 db_path = Path(temp) / "backup.sqlite3"
                 db_path.write_bytes(archive.read(db_member))
                 _check_sqlite(db_path)
+                _check_manifest_database_links(db_path, manifest)
 
             docs_count = sum(1 for item in manifest["documentos"] if item.get("incluido"))
             return {
