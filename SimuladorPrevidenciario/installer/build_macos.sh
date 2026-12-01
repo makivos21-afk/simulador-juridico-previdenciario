@@ -9,7 +9,7 @@ DMG_PATH="release-assets/Simulador_Juridico_Previdenciario_${APP_VERSION}_macOS.
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pytest -q
-python -m py_compile app.py database.py leitor_cnis.py motor_calculo.py integracao_calculos.py gerador_pdf.py restauracao_backup.py restaurar_backup.py importador_tabelas.py base_juridica.py bases_oficiais.py pacote_bases.py
+python -m py_compile app.py database.py leitor_cnis.py motor_calculo.py integracao_calculos.py gerador_pdf.py restauracao_backup.py restaurar_backup.py importador_tabelas.py base_juridica.py bases_oficiais.py pacote_bases.py dados_historicos_oficiais.py atualizador_fatores_mps.py
 
 python -m PyInstaller --noconfirm --clean --windowed \
   --name "$APP_NAME" \
@@ -18,6 +18,8 @@ python -m PyInstaller --noconfirm --clean --windowed \
   --collect-all pdfplumber \
   --collect-all reportlab \
   --collect-all PIL \
+  --collect-all openpyxl \
+  --hidden-import atualizador_fatores_mps \
   app.py
 
 mkdir -p release-assets
