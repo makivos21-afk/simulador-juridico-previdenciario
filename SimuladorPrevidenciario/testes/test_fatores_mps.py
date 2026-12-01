@@ -9,6 +9,8 @@ from database import Database
 from fatores_mps import (
     MPSFactorError,
     latest_mps_factor_url,
+    mps_factor_url_for_reference,
+    baixar_planilha_mps_referencia,
     parse_mps_factor_xlsx,
     reference_month_from_filename,
     importar_planilha_mps,
@@ -120,3 +122,36 @@ def test_importacao_grava_fatores_por_mes_de_referencia_e_e_idempotente(tmp_path
 
     second = importar_planilha_mps(database, payload, **kwargs)
     assert second["ja_estava_importado"] is True
+
+
+def test_localiza_exatamente_a_referencia_solicitada():
+    html = '''
+      <a href="/files/fatores_de_atualizacao_10_2026_art_33.xlsx">Outubro</a>
+      <a href="/files/fatores_de_atualizacao_11_2026_art_33.xlsx">Novembro</a>
+    '''
+    assert mps_factor_url_for_reference(html, "2026-10").endswith(
+        "fatores_de_atualizacao_10_2026_art_33.xlsx"
+    )
+    with pytest.raises(MPSFactorError, match="não apresenta"):
+        mps_factor_url_for_reference(html, "2026-09")
+
+
+def test_download_por_referencia_exata_nao_usa_mes_vizinho():
+    html = (
+        '<a href="/arquivos/fatores_de_atualizacao_11_2026_art_33.xlsx">Novembro</a>'
+    )
+    calls = []
+
+    def page_fetch(_url):
+        return html
+
+    def file_fetch(url):
+        calls.append(url)
+        return b"PK-workbook"
+
+    url, payload = baixar_planilha_mps_referencia(
+        "2026-11", page_fetch=page_fetch, file_fetch=file_fetch
+    )
+    assert url.endswith("fatores_de_atualizacao_11_2026_art_33.xlsx")
+    assert payload == b"PK-workbook"
+    assert len(calls) == 1
