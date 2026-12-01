@@ -113,7 +113,7 @@ def validar_backup(arquivo: str | Path) -> dict[str, Any]:
                     connection.close()
 
             return {
-                "valido": hash_errors == 0,
+                "valido": hash_errors == 0 and missing_docs == 0,
                 "arquivo": str(source),
                 "versao_formato": manifest.get("versao_formato"),
                 "gerado_em": manifest.get("gerado_em"),
