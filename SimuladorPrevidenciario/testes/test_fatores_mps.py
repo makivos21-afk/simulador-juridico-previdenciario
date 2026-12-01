@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from io import BytesIO
 
 import pytest
@@ -48,8 +49,8 @@ def test_latest_url_uses_latest_official_file_not_future_reference():
 def test_parser_extracts_official_index_column_and_months():
     factors = parse_mps_factor_xlsx(_make_workbook(), reference_month="2026-11")
     assert list(factors) == ["1994-07", "1994-08", "1994-09", "1994-10"]
-    assert factors["1994-07"] == pytest.approx(10.004575)
-    assert factors["1994-08"] == pytest.approx(9.431159)
+    assert factors["1994-07"] == Decimal("10.004575")
+    assert factors["1994-08"] == Decimal("9.431159")
 
 
 def test_parser_rejects_reference_when_series_has_gap_or_wrong_start():
