@@ -186,3 +186,15 @@ def test_especie_92_tem_candidato_a_tempo_mas_nao_e_rotulada_tema_1125():
     finding = triagem_beneficios_incapacidade(rows, "2026-12-01")[0]
     assert finding["candidato_tempo_contribuicao"] is True
     assert finding["candidato_carencia_tema_1125"] is False
+
+
+def test_facultativo_pendente_ou_excluido_nao_e_sinalizado_como_concomitante():
+    rows = [
+        _benefit("31"),
+        _facultative("2018-06-01", "2019-02-28", status_revisao="PENDENTE_CONFERENCIA"),
+        _facultative("2018-03-01", "2018-04-30", incluir_calculo=0),
+    ]
+    finding = triagem_beneficios_incapacidade(rows, "2026-12-01")[0]
+    assert finding["facultativo_concomitante"] is False
+    assert finding["vinculos_facultativos_concomitantes"] == []
+    assert finding["candidato_tempo_contribuicao"] is False
