@@ -26,6 +26,24 @@ def _xlsx(rows, headers=("Competência", "Fator de atualização")):
     return buffer.getvalue()
 
 
+def _full_mps_rows(reference, first_factor=1.234567):
+    """Gera uma série sintética até o mês anterior à referência."""
+    year, month = map(int, reference.split("-"))
+    month -= 1
+    if month == 0:
+        year -= 1
+        month = 12
+    end = year * 12 + month - 1
+    start = 1994 * 12 + 6
+    rows = []
+    for ordinal in range(start, end + 1):
+        y, month_zero_based = divmod(ordinal, 12)
+        month_number = month_zero_based + 1
+        factor = first_factor if ordinal == start else 1.0 + (ordinal - start) / 10000
+        rows.append((f"{month_number:02d}/{y:04d}", factor))
+    return rows
+
+
 class _Database:
     def __init__(self, path):
         self.path = path
@@ -120,15 +138,15 @@ def test_encontra_links_mps_por_mes_e_rejeita_dominio_externo():
 
 def test_importa_fatores_no_sqlite_com_checksum_e_origem(tmp_path):
     db = _Database(tmp_path / "mps.sqlite3")
-    data = _xlsx([("07/1994", 1.234567), ("08/1994", 1.220001)])
+    data = _xlsx(_full_mps_rows("2026-11"))
     result = importar_fatores_mps(
         db, "2026-11",
         url_fonte="https://www.gov.br/previdencia/fatores_de_atualizacao_11_2026_art_33.xlsx",
         arquivo_xlsx=data,
     )
-    assert result["registros_importados"] == 2
+    assert result["registros_importados"] == 388
     assert result["periodo_inicio"] == "1994-07"
-    assert result["periodo_fim"] == "1994-08"
+    assert result["periodo_fim"] == "2026-10"
     assert len(result["sha256"]) == 64
     with db.connection() as conn:
         row = conn.execute(
@@ -143,7 +161,7 @@ def test_importa_fatores_no_sqlite_com_checksum_e_origem(tmp_path):
 
 def test_nao_sobrescreve_fatores_existentes_sem_confirmacao(tmp_path):
     db = _Database(tmp_path / "mps-guard.sqlite3")
-    data = _xlsx([("07/1994", 1.234567), ("08/1994", 1.220001)])
+    data = _xlsx(_full_mps_rows("2026-11"))
     args = dict(
         database=db, data_referencia="2026-11",
         url_fonte="https://www.gov.br/previdencia/fatores_de_atualizacao_11_2026_art_33.xlsx",
@@ -160,7 +178,7 @@ def test_rejeita_lacuna_na_serie_e_nao_persiste_nada(tmp_path):
     with pytest.raises(ValueError, match="tem lacunas"):
         importar_fatores_mps(
             db, "2026-11",
-            url_fonte="https://www.gov.br/previdencia/fatores.xlsx",
+            url_fonte="https://www.gov.br/previdencia/fatores_de_atualizacao_11_2026_art_33.xlsx",
             arquivo_xlsx=data,
         )
     with db.connection() as conn:
@@ -171,8 +189,8 @@ def test_rejeita_lacuna_na_serie_e_nao_persiste_nada(tmp_path):
 def test_substituicao_remove_registros_antigos_que_nao_existam_na_nova_planilha(tmp_path):
     db = _Database(tmp_path / "mps-replace.sqlite3")
     url = "https://www.gov.br/previdencia/fatores_de_atualizacao_11_2026_art_33.xlsx"
-    first = _xlsx([("07/1994", 1.234567), ("08/1994", 1.220001), ("09/1994", 1.210001)])
-    second = _xlsx([("07/1994", 1.300000), ("08/1994", 1.200000)])
+    first = _xlsx(_full_mps_rows("2026-11"))
+    second = _xlsx(_full_mps_rows("2026-11", first_factor=1.300000))
     importar_fatores_mps(db, "2026-11", url_fonte=url, arquivo_xlsx=first)
     result = importar_fatores_mps(db, "2026-11", url_fonte=url, arquivo_xlsx=second, substituir=True)
     with db.connection() as conn:
@@ -183,5 +201,31 @@ def test_substituicao_remove_registros_antigos_que_nao_existam_na_nova_planilha(
             "SELECT fator_correcao FROM fatores_correcao_salarios "
             "WHERE data_referencia='2026-11' AND competencia='1994-07'"
         ).fetchone()[0]
-    assert count == 2
+    assert count == 388
     assert factor == "1.3"
+
+def test_rejeita_arquivo_continuo_mas_com_fim_anterior_ao_mes_exigido(tmp_path):
+    db = _Database(tmp_path / "mps-tail.sqlite3")
+    data = _xlsx(_full_mps_rows("2026-11")[:-1])
+    with pytest.raises(ValueError, match="mês imediatamente anterior"):
+        importar_fatores_mps(
+            db, "2026-11",
+            url_fonte="https://www.gov.br/previdencia/fatores_de_atualizacao_11_2026_art_33.xlsx",
+            arquivo_xlsx=data,
+        )
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM fatores_correcao_salarios").fetchone()[0] == 0
+
+
+def test_rejeita_planilha_de_mes_diferente_da_referencia_solicitada(tmp_path):
+    db = _Database(tmp_path / "mps-wrong-reference.sqlite3")
+    data = _xlsx(_full_mps_rows("2026-11"))
+    with pytest.raises(ValueError, match="URL é da referência 2026-10"):
+        importar_fatores_mps(
+            db, "2026-11",
+            url_fonte="https://www.gov.br/previdencia/fatores_de_atualizacao_10_2026_art_33.xlsx",
+            arquivo_xlsx=data,
+        )
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM fatores_correcao_salarios").fetchone()[0] == 0
+
