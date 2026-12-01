@@ -1090,6 +1090,16 @@ class Database:
             records.append(item)
         return records
 
+    def delete_calculation(self, client_id: int, calculation_id: int) -> None:
+        """Exclui somente uma fotografia do histórico pertencente ao cliente informado."""
+        with self.connection() as conn:
+            cursor = conn.execute(
+                "DELETE FROM calculos WHERE id = ? AND cliente_id = ?",
+                (int(calculation_id), int(client_id)),
+            )
+            if cursor.rowcount == 0:
+                raise LookupError("Planejamento não encontrado para este cliente.")
+
     # ------------------------------------------------------------------
     # Consultas às tabelas oficiais/amostrais
     # ------------------------------------------------------------------
