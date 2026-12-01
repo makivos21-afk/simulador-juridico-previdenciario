@@ -337,10 +337,31 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         if s.valido and not s.descartar and "1994-07" <= s.competencia <= der[:7]
         and int(s.valor_centavos) > 0
     ]
+    salary_totals_by_month: dict[str, int] = {}
+    for salary in valid_salaries:
+        salary_totals_by_month[salary.competencia] = (
+            salary_totals_by_month.get(salary.competencia, 0)
+            + int(salary.valor_centavos)
+        )
+    minimum_data_complete = all(
+        competence < "2019-11" or competence in minimo
+        for competence in salary_totals_by_month
+    )
+    minimum_adjustments_pending = sorted(
+        competence
+        for competence, total in salary_totals_by_month.items()
+        if competence >= "2019-11"
+        and (
+            competence not in minimo
+            or total < int(minimo[competence])
+        )
+    )
     correction_complete = (
         bool(valid_salaries)
         and all(s.indice_correcao is not None for s in valid_salaries)
         and all(s.competencia in tetos for s in valid_salaries)
+        and minimum_data_complete
+        and not minimum_adjustments_pending
     )
     if correction_complete:
         media100 = media_beneficio(
@@ -381,6 +402,14 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
             observations.append(
                 "Carência conservadora: falta tabela de salário mínimo para competências posteriores a 10/2019, "
                 "incluindo " + ", ".join(missing_minimum[:6]) + ("…" if len(missing_minimum) > 6 else ".")
+            )
+        if minimum_adjustments_pending:
+            observations.append(
+                "Média/RMI bloqueadas: há competências posteriores a 10/2019 sem salário mínimo de referência "
+                "ou com soma de salários concomitantes abaixo do mínimo. Analise complementação, agrupamento "
+                "ou utilização, sem presumir ajuste automático: "
+                + ", ".join(minimum_adjustments_pending[:8])
+                + ("…" if len(minimum_adjustments_pending) > 8 else ".")
             )
         out.append(ResultadoRegra(
             nome, bool(ok), der if ok else None, dias, idade, points,
