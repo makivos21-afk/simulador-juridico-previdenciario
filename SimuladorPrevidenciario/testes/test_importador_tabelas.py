@@ -123,3 +123,73 @@ def test_rejeita_tabua_com_lacuna_de_idade(tmp_path):
     )
     with pytest.raises(ValueError, match="idades contínuas"):
         importar_tabela_csv(db, path, **meta)
+
+
+
+def test_importa_fatores_de_correcao_por_competencia_e_referencia(tmp_path):
+    db, path = _db(tmp_path), tmp_path / "fatores.csv"
+    _write_csv(path, [
+        {"competencia": "1994-07", "fator_correcao": "1,234567"},
+        {"competencia": "1994-08", "fator_correcao": "1,220000"},
+    ], ["competencia", "fator_correcao"])
+    meta = _meta(
+        tipo="FATOR_CORRECAO_SALARIOS",
+        codigo_conjunto="TESTE_FATORES_2026_12",
+        periodo_inicio="1994-07",
+        periodo_fim="1994-08",
+        data_referencia="2026-12",
+    )
+    result = importar_tabela_csv(db, path, **meta)
+    assert result["registros_importados"] == 2
+    assert result["data_referencia"] == "2026-12"
+    with db.connection() as conn:
+        factor = conn.execute(
+            "SELECT fator_correcao FROM fatores_correcao_salarios "
+            "WHERE competencia='1994-07' AND data_referencia='2026-12'"
+        ).fetchone()[0]
+    assert factor == "1.234567"
+
+
+def test_rejeita_fatores_de_correcao_com_lacuna_no_periodo(tmp_path):
+    db, path = _db(tmp_path), tmp_path / "fatores_incompletos.csv"
+    _write_csv(path, [
+        {"competencia": "1994-07", "fator_correcao": "1.23"},
+        {"competencia": "1994-09", "fator_correcao": "1.20"},
+    ], ["competencia", "fator_correcao"])
+    meta = _meta(
+        tipo="FATOR_CORRECAO_SALARIOS",
+        codigo_conjunto="TESTE_FATORES_LACUNA",
+        periodo_inicio="1994-07",
+        periodo_fim="1994-09",
+        data_referencia="2026-12",
+    )
+    with pytest.raises(ValueError, match="cobertura mensal dos fatores"):
+        importar_tabela_csv(db, path, **meta)
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM fatores_correcao_salarios").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM conjuntos_referencia").fetchone()[0] == 0
+
+
+def test_nao_substitui_fatores_existentes_sem_confirmacao(tmp_path):
+    db, path = _db(tmp_path), tmp_path / "fatores.csv"
+    _write_csv(path, [
+        {"competencia": "1994-07", "fator_correcao": "1.23"},
+        {"competencia": "1994-08", "fator_correcao": "1.20"},
+    ], ["competencia", "fator_correcao"])
+    meta = _meta(
+        tipo="FATOR_CORRECAO_SALARIOS",
+        codigo_conjunto="TESTE_FATORES_REVISAO",
+        periodo_inicio="1994-07",
+        periodo_fim="1994-08",
+        data_referencia="2026-12",
+    )
+    importar_tabela_csv(db, path, **meta)
+    with pytest.raises(ValueError, match="fator(es) já existem"):
+        importar_tabela_csv(db, path, **_meta(
+            tipo="FATOR_CORRECAO_SALARIOS",
+            codigo_conjunto="TESTE_FATORES_REVISAO_V2",
+            versao="2026-v2",
+            periodo_inicio="1994-07",
+            periodo_fim="1994-08",
+            data_referencia="2026-12",
+        ))
