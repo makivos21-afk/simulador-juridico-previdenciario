@@ -799,6 +799,8 @@ def save_to_database(
                     "documento_cnis_id": document_id,
                     "sequencia_cnis": link.sequencia,
                     "natureza_registro": link.natureza_registro,
+                    "especie_beneficio": link.especie_beneficio,
+                    "situacao_beneficio": link.situacao_beneficio,
                     "indicadores": link.indicadores,
                     "texto_original": link.texto_original,
                     "confianca_extracao": link.confianca,
