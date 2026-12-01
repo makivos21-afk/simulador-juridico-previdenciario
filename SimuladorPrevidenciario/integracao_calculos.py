@@ -269,6 +269,9 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
             (referencia[:7],),
         ).fetchall()
 
+    correction_factors = {
+        r["competencia"]: Decimal(str(r["fator_correcao"])) for r in correction_rows
+    }
     first_dates: list[str] = []
     confirmed_first_dates: list[str] = []
     selected_link_ids: set[int] = set()
@@ -398,9 +401,6 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
 
     minimums = {r["competencia"]: int(r["valor_centavos"]) for r in minimum_rows}
     ceilings = {r["competencia"]: int(r["valor_centavos"]) for r in ceiling_rows}
-    correction_factors = {
-        r["competencia"]: Decimal(str(r["fator_correcao"])) for r in correction_rows
-    }
     segurado = Segurado(client["data_nascimento"], client["sexo"], confirmed_first_affiliation)
     age = idade_em(client["data_nascimento"], referencia)
     days = dias_contribuicao(periods, referencia)
