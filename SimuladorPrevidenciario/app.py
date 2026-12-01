@@ -31,6 +31,7 @@ from importador_tabelas import importar_tabela_csv
 from pacote_bases import importar_pacote_bases, validar_pacote_bases, PackageValidationError
 from fatores_mps import (
     baixar_ultima_planilha_mps,
+    baixar_planilha_mps_referencia,
     importar_planilha_mps,
     parse_mps_factor_xlsx,
     MPSFactorError,
@@ -1239,7 +1240,9 @@ class PrevidenciarioApp:
         """Baixa e importa a tabela mais recente publicada no catálogo oficial do MPS."""
         approved_download = messagebox.askyesno(
             "Fatores oficiais MPS",
-            "Deseja consultar o catálogo oficial do Ministério da Previdência e baixar a planilha mais recente?\n\n"
+            "Deseja consultar o catálogo oficial do Ministério da Previdência e baixar a tabela correspondente ao mês de início do benefício?\n\n"
+            "Quando há cliente selecionado, será priorizada a DIB cadastrada; na ausência dela, será usada a DER. "
+            "Sem cliente selecionado, será baixada a tabela mais recente.\n\n"
             "A atualização exige conexão com a internet. Nenhum dado de cliente será enviado.",
             parent=self.root,
         )
@@ -1247,9 +1250,16 @@ class PrevidenciarioApp:
             return
 
         try:
-            reference, source_url, payload = baixar_ultima_planilha_mps(
-                not_after=date.today().strftime("%Y-%m")
-            )
+            target_date = None
+            if self.selected_client:
+                target_date = self.selected_client.get("dib") or self.selected_client.get("der")
+            if target_date:
+                reference = str(target_date)[:7]
+                source_url, payload = baixar_planilha_mps_referencia(reference)
+            else:
+                reference, source_url, payload = baixar_ultima_planilha_mps(
+                    not_after=date.today().strftime("%Y-%m")
+                )
             filename = Path(source_url.split("?", 1)[0]).name
             factors = parse_mps_factor_xlsx(payload, reference_month=reference)
         except (MPSFactorError, OSError, ValueError) as exc:
