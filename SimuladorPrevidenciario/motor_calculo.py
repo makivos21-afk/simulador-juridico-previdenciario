@@ -389,7 +389,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
 
     missing_minimum = sorted({
         s.competencia for s in salarios
-        if s.valido and not s.descartar and "2019-11" <= s.competencia <= der[:7]
+        if s.valido and not s.descartar and "2019-11" <= s.competencia <= pbc_end[:7]
         and s.competencia not in minimo
     })
     out: list[ResultadoRegra] = []
