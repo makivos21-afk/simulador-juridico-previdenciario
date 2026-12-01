@@ -351,6 +351,50 @@ def test_historico_de_planejamentos_salva_e_lista_versoes_por_cliente(tmp_path: 
     assert db.list_calculations(second) == []
 
 
+def test_excluir_uma_versao_preserva_cliente_documentos_e_demais_planejamentos(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente com histórico", cpf="12345678901",
+        data_nascimento="1965-04-23", sexo="M",
+    )
+    other_client_id = db.add_client(
+        nome="Outro cliente", cpf="98765432100",
+        data_nascimento="1970-05-10", sexo="F",
+    )
+
+    cnis = _make_cnis_file(tmp_path, "cnis-preservado.pdf")
+    save_to_database(cnis, client_id, database=db)
+
+    snapshot = {"formato_snapshot": 1, "tempo_dias": 8000, "avisos": []}
+    delete_id = db.save_calculation(
+        client_id, "Versão a excluir", "2026-12-01", "2026-12-01", "0.5.0-dev", snapshot,
+    )
+    keep_id = db.save_calculation(
+        client_id, "Versão a manter", "2026-12-01", "2026-12-02", "0.5.0-dev", snapshot,
+    )
+    other_plan_id = db.save_calculation(
+        other_client_id, "Plano de outro cliente", None, "2026-12-01", "0.5.0-dev", snapshot,
+    )
+
+    with pytest.raises(LookupError, match="não encontrado para este cliente"):
+        db.delete_calculation(other_client_id, delete_id)
+
+    assert [item["id"] for item in db.list_calculations(client_id)] == [keep_id, delete_id]
+    db.delete_calculation(client_id, delete_id)
+
+    assert [item["id"] for item in db.list_calculations(client_id)] == [keep_id]
+    assert [item["id"] for item in db.list_calculations(other_client_id)] == [other_plan_id]
+    assert db.get_client(client_id) is not None
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM documentos_cnis WHERE cliente_id=?", (client_id,)).fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM vinculos WHERE cliente_id=?", (client_id,)).fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM remuneracoes WHERE cliente_id=?", (client_id,)).fetchone()[0] == 1
+
+    with pytest.raises(LookupError, match="não encontrado para este cliente"):
+        db.delete_calculation(client_id, delete_id)
+
+
 def test_salvar_planejamento_rejeita_resultado_nao_json(tmp_path: Path) -> None:
     db = Database(tmp_path / "simulador.sqlite3")
     db.initialize(seed=False)
