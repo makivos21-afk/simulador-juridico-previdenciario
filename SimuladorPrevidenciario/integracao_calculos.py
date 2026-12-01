@@ -42,29 +42,35 @@ def _observation_payload(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def triagem_beneficios_incapacidade(vinculos: list[dict[str, Any]], data_referencia: str) -> list[dict[str, Any]]:
-    """Aponta hipóteses de intercalamento sem reconhecer tempo ou carência automaticamente.
+    """Aponta hipóteses de intercalamento e concomitância sem reconhecer períodos.
 
-    Para a triagem, atividade laborativa exige vínculo/recolhimento revisado e
-    não facultativo isolado. A conclusão jurídica permanece a cargo do revisor.
+    Vínculos facultativos são separados de atividade laborativa: a coincidência
+    de recolhimento facultativo com o benefício é destacada para análise, mas
+    não é transformada em atividade ou intercalamento automaticamente.
     """
     reference = date.fromisoformat(data_referencia)
     activities: list[tuple[date, date, dict[str, Any]]] = []
-    benefits = [row for row in vinculos if (row.get("categoria") or "").upper() == "BENEFICIO"]
+    facultative: list[tuple[date, date, dict[str, Any]]] = []
+    benefits = [
+        row for row in vinculos
+        if (row.get("categoria") or "").upper() == "BENEFICIO"
+    ]
 
     for row in vinculos:
         category = (row.get("categoria") or "").upper()
         if category == "BENEFICIO" or not row.get("incluir_calculo") or row.get("status_revisao") != "REVISADO":
             continue
         type_affiliate = str(row.get("tipo_filiado") or "").upper()
-        if "FACULTAT" in type_affiliate:
-            continue
+        is_facultative = "FACULTAT" in type_affiliate
         try:
             start = date.fromisoformat(str(row.get("data_inicio") or ""))
             end = date.fromisoformat(str(row.get("data_fim") or data_referencia))
-            if end < start:
+            if end < start or start > reference:
                 continue
             end = min(end, reference)
-            if start <= reference and end >= start:
+            if is_facultative:
+                facultative.append((start, end, row))
+            elif start <= reference:
                 activities.append((start, end, row))
         except (TypeError, ValueError):
             continue
@@ -75,39 +81,106 @@ def triagem_beneficios_incapacidade(vinculos: list[dict[str, Any]], data_referen
         species_value = benefit.get("especie_beneficio") or payload.get("especie_beneficio")
         species = _parse_species(species_value)
         situation = benefit.get("situacao_beneficio") or payload.get("situacao_beneficio")
-        if not benefit.get("incluir_calculo"):
-            status = "EXCLUIDO_DA_SIMULACAO"
-            before = after = overlap = False
-        elif benefit.get("status_revisao") != "REVISADO":
-            status = "PENDENTE_REVISAO"
-            before = after = overlap = False
-        else:
+
+        start = end = None
+        if benefit.get("status_revisao") == "REVISADO" and benefit.get("incluir_calculo"):
             try:
                 start = date.fromisoformat(str(benefit.get("data_inicio") or ""))
                 end = date.fromisoformat(str(benefit.get("data_fim") or data_referencia))
-                if end < start:
-                    raise ValueError("período invertido")
+                if end < start or start > reference:
+                    raise ValueError("período inválido")
                 end = min(end, reference)
-                if start > reference:
-                    raise ValueError("período futuro")
             except (TypeError, ValueError):
-                status = "DADOS_INCOMPLETOS"
-                before = after = overlap = False
+                start = end = None
+
+        facultative_overlap: list[dict[str, Any]] = []
+        if start is not None and end is not None:
+            for fac_start, fac_end, fac_row in facultative:
+                if fac_start <= end and fac_end >= start:
+                    facultative_overlap.append({
+                        "vinculo_id": fac_row.get("id"),
+                        "data_inicio": fac_start.isoformat(),
+                        "data_fim": fac_end.isoformat(),
+                        "indicador_cnis": fac_row.get("indicador_cnis"),
+                        "tipo_filiado": fac_row.get("tipo_filiado"),
+                    })
+
+        before = after = overlap = False
+        if not benefit.get("incluir_calculo"):
+            status = "EXCLUIDO_DA_SIMULACAO"
+        elif benefit.get("status_revisao") != "REVISADO":
+            status = "PENDENTE_REVISAO"
+        elif start is None or end is None:
+            status = "DADOS_INCOMPLETOS"
+        else:
+            before = any(activity_end < start for _, activity_end, _ in activities)
+            after = any(activity_start > end for activity_start, _, _ in activities)
+            overlap = any(
+                activity_start <= end and activity_end >= start
+                for activity_start, activity_end, _ in activities
+            )
+            if overlap:
+                status = "CONCOMITANCIA_REQUER_ANALISE"
+            elif before and after:
+                status = "CANDIDATO_A_INTERCALAMENTO"
+            elif before or after:
+                status = "INTERCALAMENTO_NAO_DEMONSTRADO"
+            elif facultative_overlap:
+                status = "CONTRIBUICAO_FACULTATIVA_CONCOMITANTE_REQUER_ANALISE"
             else:
-                before = any(activity_end < start for _, activity_end, _ in activities)
-                after = any(activity_start > end for activity_start, _, _ in activities)
-                overlap = any(activity_start <= end and activity_end >= start for activity_start, activity_end, _ in activities)
-                if overlap:
-                    status = "CONCOMITANCIA_REQUER_ANALISE"
-                elif before and after:
-                    status = "CANDIDATO_A_INTERCALAMENTO"
-                elif before or after:
-                    status = "INTERCALAMENTO_NAO_DEMONSTRADO"
-                else:
-                    status = "SEM_ATIVIDADE_LABORATIVA_IDENTIFICADA"
+                status = "SEM_ATIVIDADE_LABORATIVA_IDENTIFICADA"
 
         eligible_species = species in {"31", "32", "91", "92"}
         candidate = status == "CANDIDATO_A_INTERCALAMENTO" and eligible_species
+        # O Tema 1.125 trata especificamente de auxílio-doença; a carência
+        # permanece como hipótese de triagem, com conferência da espécie,
+        # intercalamento, data do requerimento e regras administrativas aplicáveis.
+        carencia_candidate = candidate and species in {"31", "91"}
+        status_visible = status in {
+            "EXCLUIDO_DA_SIMULACAO",
+            "PENDENTE_REVISAO",
+            "DADOS_INCOMPLETOS",
+            "CONCOMITANCIA_REQUER_ANALISE",
+            "CONTRIBUICAO_FACULTATIVA_CONCOMITANTE_REQUER_ANALISE",
+        }
+        if status_visible:
+            display_status = status
+        elif eligible_species:
+            display_status = status
+        elif not species:
+            display_status = "ESPECIE_NAO_IDENTIFICADA"
+        else:
+            display_status = "ESPECIE_FORA_DA_TRIAGEM"
+
+        notes = []
+        if candidate:
+            notes.append(
+                "Possível intercalamento com atividade laborativa antes e depois do benefício. "
+                "O período não foi somado automaticamente."
+            )
+        else:
+            notes.append(
+                "Confira espécie, datas, retorno à atividade e documentos. "
+                "Nenhum dia ou mês foi reconhecido automaticamente."
+            )
+        if facultative_overlap:
+            notes.append(
+                "Há recolhimento facultativo concomitante ao benefício. O registro foi destacado "
+                "para análise individual e não foi tratado como atividade laborativa nem como "
+                "intercalamento automático."
+            )
+        if carencia_candidate:
+            notes.append(
+                "Para carência, conferir a aplicação do Tema 1.125 do STF, a espécie de auxílio-doença, "
+                "o intercalamento efetivo, a data do requerimento e eventual orientação administrativa "
+                "ou decisão judicial aplicável ao caso."
+            )
+        notes.append(
+            "Fundamentos para conferência: Lei 8.213/1991, art. 55, II; STF, Tema 1.125 "
+            "(RE 1.298.832); STJ, AgInt no REsp 2.113.564/RS (28/08/2024) e REsp 2.189.707/RJ "
+            "(28/10/2025). O precedente do STJ é persuasivo e depende da identidade fática."
+        )
+
         findings.append({
             "vinculo_id": benefit.get("id"),
             "especie": species,
@@ -115,26 +188,25 @@ def triagem_beneficios_incapacidade(vinculos: list[dict[str, Any]], data_referen
             "situacao": situation,
             "data_inicio": benefit.get("data_inicio"),
             "data_fim": benefit.get("data_fim"),
-            "status_triagem": (
-                status if status in {"EXCLUIDO_DA_SIMULACAO", "PENDENTE_REVISAO", "DADOS_INCOMPLETOS", "CONCOMITANCIA_REQUER_ANALISE"}
-                else status if eligible_species
-                else "ESPECIE_NAO_IDENTIFICADA" if not species
-                else "ESPECIE_FORA_DA_TRIAGEM"
-            ),
+            "status_triagem": display_status,
             "atividade_antes": before,
             "atividade_depois": after,
             "periodo_concomitante": overlap,
+            "facultativo_concomitante": bool(facultative_overlap),
+            "vinculos_facultativos_concomitantes": facultative_overlap,
             "candidato_tempo_contribuicao": candidate,
-            "candidato_carencia_tema_1125": candidate and species in {"31", "91"},
+            "candidato_carencia_tema_1125": carencia_candidate,
+            "carencia_requer_conferencia_data_requerimento": carencia_candidate,
             "reconhecimento_automatico": False,
-            "observacao": (
-                "Hipótese para conferência de intercalamento. O período não foi somado ao tempo ou à carência."
-                if candidate else
-                "Confira espécie, datas, retorno à atividade e documentos. Recolhimento facultativo isolado não foi tratado como atividade laborativa."
-            ),
+            "fundamentos": [
+                "Lei 8.213/1991, art. 55, II",
+                "STF, Tema 1.125 (RE 1.298.832)",
+                "STJ, AgInt no REsp 2.113.564/RS (28/08/2024)",
+                "STJ, REsp 2.189.707/RJ (28/10/2025)",
+            ],
+            "observacao": " ".join(notes),
         })
     return findings
-
 
 def resumir_periodos_nao_urbanos(vinculos: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Relaciona períodos que precisam de módulo próprio, sem somá-los à prévia urbana."""
