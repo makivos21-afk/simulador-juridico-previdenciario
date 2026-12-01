@@ -21,7 +21,7 @@ def test_inicializa_catalogo_normativo_idempotente_e_pendente(tmp_path):
     initialize_base_juridica(db)
     initialize_base_juridica(db)
     rows = listar_regras_juridicas(db)
-    assert len(rows) == 5
+    assert len(rows) == 10
     assert all(row["status_validacao"] == "PENDENTE_HOMOLOGACAO" for row in rows)
     assert all(row["usar_no_motor"] == 0 for row in rows)
     assert all(row["url_oficial"].startswith("https://www.planalto.gov.br") for row in rows)
