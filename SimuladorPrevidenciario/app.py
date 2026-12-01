@@ -1218,12 +1218,13 @@ class PrevidenciarioApp:
         tree.bind("<Double-1>", lambda _event: self._open_reference_source(tree))
         warning = tk.Frame(page, bg="#FFF7E6", highlightbackground="#F0D69B", highlightthickness=1, padx=16, pady=14)
         warning.pack(fill="x", pady=(14, 0))
-        tk.Label(warning, text="ATENÇÃO — BASES PARCIAIS", bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        tk.Label(warning, text="ATENÇÃO — COBERTURA E HOMOLOGAÇÃO", bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9, "bold")).pack(anchor="w")
         tk.Label(
             warning,
-            text=("O banco inicial contém amostras de INPC 2024–2025, salário mínimo 2023–2026, teto RGPS 2025–2026 e poucos pontos da tábua de mortalidade. "
-                  "Ainda não existe série histórica completa para corrigir salários desde julho de 1994 nem tabela integral de expectativa de sobrevida. "
-                  "Por isso, a interface não libera RMI definitiva nem fator previdenciário como resultado válido."),
+            text=("O banco contém teto RGPS mensal de 07/1994 a 12/2026 e salário mínimo mensal de 11/2019 a 12/2026, com vigências intranuais preservadas. "
+                  "O pacote oficial ZIP permite atualizar INPC, salário mínimo e teto, mantendo a cobertura declarada de cada conjunto. Ainda faltam fatores oficiais "
+                  "mensais de atualização dos salários por DER, tábua integral de mortalidade e homologação dos módulos de cálculo. Por isso, RMI e fator previdenciário "
+                  "continuam bloqueados como resultado definitivo."),
             bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9), wraplength=980, justify="left",
         ).pack(anchor="w", pady=(6, 0))
 
