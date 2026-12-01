@@ -30,8 +30,11 @@ def _safe_member(name: str) -> bool:
             and all(part not in ("", ".", "..") for part in path.parts))
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def _sha256_stream(stream: Any) -> str:
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
 
 
 def validar_backup(arquivo: str | Path) -> dict[str, Any]:
@@ -87,9 +90,10 @@ def validar_backup(arquivo: str | Path) -> dict[str, Any]:
                         f"Documento {document.get('documento_id', '?')} está listado, mas não existe no ZIP."
                     )
                     continue
-                payload = archive.read(member)
                 expected = (document.get("sha256_copiado") or "").lower()
-                if not expected or _sha256(payload) != expected:
+                with archive.open(member, "r") as payload:
+                    actual_hash = _sha256_stream(payload)
+                if not expected or actual_hash != expected:
                     hash_errors += 1
                     warnings.append(
                         f"Hash divergente no documento {document.get('documento_id', '?')}."
@@ -97,10 +101,11 @@ def validar_backup(arquivo: str | Path) -> dict[str, Any]:
                 else:
                     checked_docs += 1
 
-            db_bytes = archive.read(db_member)
             with tempfile.TemporaryDirectory(prefix="simprev_backup_check_") as temp:
                 db_path = Path(temp) / "backup.sqlite3"
-                db_path.write_bytes(db_bytes)
+                with archive.open(db_member, "r") as source, db_path.open("wb") as destination:
+                    import shutil
+                    shutil.copyfileobj(source, destination, length=1024 * 1024)
                 connection = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
                 try:
                     check = connection.execute("PRAGMA integrity_check").fetchone()
