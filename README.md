@@ -6,16 +6,19 @@ Aplicativo desktop local para organizar CNIS e apoiar a análise previdenciária
 
 ## Repositório
 
-O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está configurado para compilar e executar os testes Python em alterações do projeto.
+O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está configurado para compilar e executar os testes Python em alterações do projeto e gerar pacote offline de bases oficiais.
 
 ## Funcionalidades existentes
 
 - Cadastro local de clientes.
 - Importação de CNIS PDF pesquisável, preservação do original e hash SHA-256.
-- Revisão manual de vínculos, competências, salários, alíquota, categoria/plano contributivo e indicadores.\n- Simulação exclusivamente aritmética de diferença nominal de 5%/11% para 20%, sem juros/multa e sem validação automática da elegibilidade.
+- Revisão manual de vínculos, competências, salários, alíquota, categoria/plano contributivo e indicadores.
+- Simulação exclusivamente aritmética de diferença nominal de 5%/11% para 20%, sem juros/multa e sem validação automática da elegibilidade.
 - Soma de remunerações concomitantes por competência para carência e média, com bloqueio conservador quando faltam dados mínimos.
 - Prévia conservadora de idade, tempo, carência e regras urbanas gerais.
-- Catálogo normativo/jurisprudencial versionado, incluindo ADI 6.309 do STF com embargos pendentes, e importador CSV controlado de bases oficiais.\n- Fatores oficiais de correção por competência e mês da DER: estrutura de banco, importador e leitura integrados, mas nenhuma série completa foi importada.
+- Atualização em pacote ZIP das séries públicas IBGE/SIDRA, BCB/SGS e teto RGPS (AEPS/Portaria), com validação de fontes, cobertura e SHA-256.
+- Catálogo normativo/jurisprudencial versionado, incluindo ADI 6.309 do STF com embargos pendentes, e importador CSV controlado de bases oficiais.
+- Fatores oficiais de correção por competência e mês da DER: estrutura de banco, importador e leitura integrados, mas nenhuma série completa foi importada.
 - Relatório PDF preliminar.
 - Backup completo, validação e restauração assistida com cópia de segurança e tentativa de rollback.
 - Triagem de benefícios por incapacidade, inclusive destaque de recolhimentos facultativos concomitantes.
@@ -32,7 +35,7 @@ A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o 
 
 ## Limitações que bloqueiam uso como cálculo definitivo
 
-- Séries históricas de INPC, salário mínimo, teto RGPS e tábua de mortalidade incompletas.
+- A atualização ZIP cobre INPC, salário mínimo e teto RGPS desde 07/1994 dentro dos períodos declarados. Ainda faltam tábua integral de mortalidade e fatores oficiais de atualização dos salários por DER.
 - RMI, fator previdenciário, descarte, DIB e atrasados ainda não homologados.
 - Regras de professor, especial, PcD, rural/híbrida e benefícios por incapacidade ainda não integradas como módulos completos; intercalamento por incapacidade é apenas uma triagem.
 - CNIS em layouts variados e PDFs somente imagem ainda precisam de validação adicional; OCR não está implementado.
@@ -40,4 +43,6 @@ A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o 
 ## Documentação
 
 Consulte STATUS_DO_PROJETO.md para o quadro de implementação, validação e pendências. Consulte SimuladorPrevidenciario/README.md para instruções de desenvolvimento.
-\n\nConsulte [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para os formatos de importação e fontes públicas.\n
+
+
+Consulte [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para os formatos de importação e fontes públicas.
