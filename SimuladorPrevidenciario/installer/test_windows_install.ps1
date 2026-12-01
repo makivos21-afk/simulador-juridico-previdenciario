@@ -2,10 +2,8 @@ $ErrorActionPreference = "Stop"
 
 # Executado somente no runner descartável do GitHub Actions após a compilação.
 # Não deve ser apontado para uma instalação ou pasta de dados de usuário real.
-$Installer = Get-ChildItem -Path (Join-Path $PSScriptRoot "..\release-assets") -Filter "SimuladorJuridicoPrevidenciarioSetup.exe" -File |
-    Select-Object -First 1 -ExpandProperty FullName
-
-if (-not $Installer -or -not (Test-Path $Installer)) {
+$Installer = Join-Path (Join-Path $PSScriptRoot "..\release-assets") "SimuladorJuridicoPrevidenciarioSetup.exe"
+if (-not (Test-Path $Installer)) {
     throw "Instalador Windows não encontrado para o teste de instalação."
 }
 
@@ -20,7 +18,10 @@ $AppExe = Join-Path $InstallRoot "SimuladorJuridicoPrevidenciario.exe"
 $Uninstaller = Join-Path $InstallRoot "unins000.exe"
 $Marker = Join-Path $DataRoot "ci-preserve-data-smoke-test.txt"
 $DataDb = Join-Path $DataRoot "simulador_previdenciario.sqlite3"
+$CurrentInstallerBackup = Join-Path $env:RUNNER_TEMP "SJP-current-setup.exe"
+$BaselineInstaller = Join-Path $env:RUNNER_TEMP "SJP-baseline-0.4.9-setup.exe"
 $Uninstalled = $false
+$CurrentInstallerStaged = $false
 
 function Assert-TestDatabase {
     $value = & python -c "import sqlite3; c=sqlite3.connect(r'$DataDb'); print(c.execute('SELECT valor FROM ci_preservacao WHERE id=1').fetchone()[0]); c.close()"
@@ -30,7 +31,6 @@ function Assert-TestDatabase {
 }
 
 try {
-    Write-Host "Instalando silenciosamente em pasta temporária: $InstallRoot"
     $installArgs = @(
         "/VERYSILENT",
         "/SUPPRESSMSGBOXES",
@@ -38,9 +38,35 @@ try {
         "/SP-",
         ('/DIR="' + $InstallRoot + '"')
     )
-    $process = Start-Process -FilePath $Installer -ArgumentList $installArgs -Wait -PassThru
+
+    # Gera um instalador-base 0.4.9 usando os mesmos arquivos do aplicativo,
+    # mas com metadados de versão anteriores, para exercitar a atualização.
+    $ProgramFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
+    $Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+    if (-not $Iscc) {
+        $Candidate = Join-Path $ProgramFilesX86 "Inno Setup 6\ISCC.exe"
+        if (Test-Path $Candidate) { $Iscc = $Candidate }
+    }
+    if (-not $Iscc) {
+        throw "Inno Setup 6 não foi encontrado para gerar o pacote-base de atualização."
+    }
+
+    $InstallerScript = Join-Path $PSScriptRoot "windows.iss"
+    Copy-Item -LiteralPath $Installer -Destination $CurrentInstallerBackup -Force
+    $CurrentInstallerStaged = $true
+    Remove-Item -LiteralPath $Installer -Force
+    $VersionArgument = '/DAppVersion="0.4.9"'
+    & $Iscc $VersionArgument $InstallerScript
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $Installer)) {
+        throw "Não foi possível gerar o instalador-base 0.4.9 para o teste de atualização."
+    }
+    Move-Item -LiteralPath $Installer -Destination $BaselineInstaller -Force
+    Copy-Item -LiteralPath $CurrentInstallerBackup -Destination $Installer -Force
+
+    Write-Host "Instalando a versão-base 0.4.9 em pasta temporária: $InstallRoot"
+    $process = Start-Process -FilePath $BaselineInstaller -ArgumentList $installArgs -Wait -PassThru
     if ($process.ExitCode -ne 0) {
-        throw "Instalador terminou com código $($process.ExitCode)."
+        throw "Instalador-base 0.4.9 terminou com código $($process.ExitCode)."
     }
 
     if (-not (Test-Path $AppExe)) {
@@ -53,8 +79,8 @@ try {
     $uninstallEntry = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
         Where-Object { $_.DisplayName -like "$AppName*" } |
         Select-Object -First 1
-    if (-not $uninstallEntry) {
-        throw "O aplicativo não foi registrado em Aplicativos Instalados do usuário."
+    if (-not $uninstallEntry -or $uninstallEntry.DisplayVersion -ne "0.4.9") {
+        throw "O pacote-base 0.4.9 não foi registrado corretamente em Aplicativos Instalados."
     }
 
     $programsRoot = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
@@ -71,7 +97,7 @@ try {
         throw "Atalho da Área de Trabalho, habilitado por padrão, não foi criado."
     }
 
-    Write-Host "Instalação, registro de desinstalação e atalhos verificados."
+    Write-Host "Instalação-base 0.4.9, registro de desinstalação e atalhos verificados."
 
     # Cria um arquivo-sentinela fictício para comprovar que a desinstalação
     # silenciosa usa a opção padrão de preservar a pasta de dados.
@@ -84,23 +110,29 @@ try {
     Assert-TestDatabase
     $dbHashBeforeReinstall = (Get-FileHash -LiteralPath $DataDb -Algorithm SHA256).Hash
 
-    Write-Host "Reinstalando a mesma versão sobre a instalação existente para simular atualização in-place."
+    Write-Host "Atualizando de 0.4.9 para 0.5.0-dev sobre a instalação existente."
     $process = Start-Process -FilePath $Installer -ArgumentList $installArgs -Wait -PassThru
     if ($process.ExitCode -ne 0) {
-        throw "A reinstalação terminou com código $($process.ExitCode)."
+        throw "A atualização 0.4.9 para 0.5.0-dev terminou com código $($process.ExitCode)."
     }
     if (-not (Test-Path $AppExe) -or -not (Test-Path $Uninstaller)) {
-        throw "A reinstalação removeu ou deixou de criar os arquivos principais do programa."
+        throw "A atualização removeu ou deixou de criar os arquivos principais do programa."
     }
     if (-not (Test-Path $Marker)) {
-        throw "A reinstalação apagou o arquivo-sentinela dos dados."
+        throw "A atualização apagou o arquivo-sentinela dos dados."
+    }
+    $updatedEntry = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -like "$AppName*" } |
+        Select-Object -First 1
+    if (-not $updatedEntry -or $updatedEntry.DisplayVersion -ne "0.5.0-dev") {
+        throw "O registro do Windows não foi atualizado para a versão 0.5.0-dev."
     }
     Assert-TestDatabase
     $dbHashAfterReinstall = (Get-FileHash -LiteralPath $DataDb -Algorithm SHA256).Hash
     if ($dbHashAfterReinstall -ne $dbHashBeforeReinstall) {
-        throw "A reinstalação alterou o arquivo do banco SQLite de teste."
+        throw "A atualização alterou o arquivo do banco SQLite de teste."
     }
-    Write-Host "SUCESSO: reinstalação in-place manteve o banco SQLite e o arquivo-sentinela."
+    Write-Host "SUCESSO: atualização 0.4.9 para 0.5.0-dev manteve o banco SQLite e o arquivo-sentinela."
 
     Write-Host "Desinstalando silenciosamente; as caixas suprimidas usam a resposta padrão NÃO."
     $process = Start-Process -FilePath $Uninstaller -ArgumentList @(
@@ -142,7 +174,7 @@ try {
         throw "O atalho do Menu Iniciar permaneceu após a desinstalação."
     }
 
-    Write-Host "SUCESSO: instalação, reinstalação in-place e desinstalação preservaram o banco SQLite fictício e os dados por padrão."
+    Write-Host "SUCESSO: atualização 0.4.9 para 0.5.0-dev e desinstalação preservaram o banco SQLite fictício e os dados por padrão."
 }
 finally {
     # O runner é descartável. Remove apenas os artefatos criados por este teste;
@@ -167,6 +199,15 @@ finally {
         catch {
             Write-Warning "Não foi possível concluir a limpeza do programa temporário: $_"
         }
+    }
+    if ($CurrentInstallerStaged -and (Test-Path $CurrentInstallerBackup) -and -not (Test-Path $Installer)) {
+        Copy-Item -LiteralPath $CurrentInstallerBackup -Destination $Installer -Force
+    }
+    if (Test-Path $CurrentInstallerBackup) {
+        Remove-Item -LiteralPath $CurrentInstallerBackup -Force
+    }
+    if (Test-Path $BaselineInstaller) {
+        Remove-Item -LiteralPath $BaselineInstaller -Force
     }
     if (Test-Path $InstallRoot) {
         Remove-Item -LiteralPath $InstallRoot -Recurse -Force -ErrorAction SilentlyContinue
