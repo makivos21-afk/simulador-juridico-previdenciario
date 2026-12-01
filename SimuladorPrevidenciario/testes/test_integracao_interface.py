@@ -507,6 +507,7 @@ def test_importacao_ocr_registra_origem_e_auditoria_no_banco(tmp_path: Path) -> 
     )
     result = _make_cnis_file(tmp_path, "cnis-ocr.pdf")
     result.paginas_ocr = [2]
+    result.paginas_ocr_solicitadas = [2, 3]
     result.linhas_ocr_rejeitadas = [
         {"pagina": 2, "texto": "1.500,00", "confianca": 0.71}
     ]
@@ -514,6 +515,7 @@ def test_importacao_ocr_registra_origem_e_auditoria_no_banco(tmp_path: Path) -> 
     saved = save_to_database(result, client_id, database=db)
 
     assert saved["paginas_ocr"] == [2]
+    assert saved["paginas_ocr_solicitadas"] == [2, 3]
     assert saved["linhas_ocr_rejeitadas"] == 1
     with db.connection() as conn:
         remuneration = conn.execute(
@@ -534,9 +536,11 @@ def test_importacao_ocr_registra_origem_e_auditoria_no_banco(tmp_path: Path) -> 
     assert "linhas_ocr_rejeitadas" not in remuneration_audit
     document_audit = json.loads(document["dados_extraidos_json"])
     assert document_audit["paginas_ocr"] == [2]
+    assert document_audit["paginas_ocr_solicitadas"] == [2, 3]
     assert document_audit["linhas_ocr_rejeitadas"][0]["confianca"] == 0.71
     history_audit = json.loads(history["depois_json"])
     assert history_audit["paginas_ocr"] == [2]
+    assert history_audit["paginas_ocr_solicitadas"] == [2, 3]
     assert history_audit["linhas_ocr_rejeitadas_quantidade"] == 1
 
 def test_status_ocr_distingue_sucesso_falha_e_nao_necessario() -> None:
@@ -554,3 +558,16 @@ def test_status_ocr_distingue_sucesso_falha_e_nao_necessario() -> None:
         [],
         ["Falha no OCR da página 2: erro no modelo."],
     ) == "OCR local solicitado, mas não concluído; confira os avisos da leitura."
+    assert cnis_ocr_status_label(
+        [],
+        ["Falha no OCR da página 2: erro no modelo."],
+        [2, 3],
+    ) == (
+        "OCR local solicitado nas páginas 2, 3, mas não concluído; "
+        "confira os avisos da leitura."
+    )
+    assert cnis_ocr_status_label(
+        [2],
+        ["Falha no OCR da página 3: erro no modelo."],
+        [2, 3],
+    ) == "OCR concluído nas páginas 2; não concluído nas páginas 3. Confira os avisos."
