@@ -21,7 +21,7 @@ def test_inicializa_catalogo_normativo_idempotente_e_pendente(tmp_path):
     initialize_base_juridica(db)
     initialize_base_juridica(db)
     rows = listar_regras_juridicas(db)
-    assert len(rows) == 10
+    assert len(rows) == 11
     assert all(row["status_validacao"] == "PENDENTE_HOMOLOGACAO" for row in rows)
     assert all(row["usar_no_motor"] == 0 for row in rows)
     assert all(row["url_oficial"].startswith("https://www.planalto.gov.br") for row in rows)
@@ -45,3 +45,15 @@ def test_homologacao_e_ativacao_sao_acoes_separadas(tmp_path):
     active = next(item for item in listar_regras_juridicas(db) if item["id"] == row["id"])
     assert active["usar_no_motor"] == 1
     assert active["status_validacao"] == "HOMOLOGADA"
+
+
+
+def test_lei_15371_fica_com_vigencia_futura_e_regra_nao_ativa(tmp_path):
+    db = _db(tmp_path)
+    initialize_base_juridica(db)
+    rule = next(row for row in listar_regras_juridicas(db) if row["codigo"] == "RGPS_SALARIO_PATERNIDADE_LEI15371")
+    assert rule["vigencia_inicio"] == "2027-01-01"
+    assert rule["status_validacao"] == "PENDENTE_HOMOLOGACAO"
+    assert rule["usar_no_motor"] == 0
+    params = json.loads(rule["parametros_json"])
+    assert params["duracao_dias"]["2027"] == 10
