@@ -22,6 +22,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Workflows de empacotamento Windows e macOS, ainda pendentes de execução/homologação em máquinas limpas.
 - Importador XLSX para fatores oficiais do MPS, art. 33 do Decreto 3.048/1999, com leitura da página oficial, validação de competência/fator, continuidade desde 07/1994, checksum, versionamento por mês de referência e bloqueio de lacunas.
 - Tela Bases e regras com ação para buscar a planilha mensal mais recente do MPS; exige confirmação e backup local anterior à substituição.
+- A tela Bases e regras também ganhou atualização online do pacote geral: o aplicativo consulta IBGE/SIDRA e BCB/SGS, monta o ZIP de INPC, salário mínimo e tetos, valida manifesto/hash e importa em banco temporário com backup completo antes da substituição. Não exige baixar/selecionar ZIP manualmente.
 - Workflow agendado/manual para validar a estrutura real da planilha MPS mais recente. Em 01/12/2026, a execução ao vivo validou a planilha de referência 11/2026 com 388 competências, de 07/1994 a 10/2026, sem lacunas.
 
 ## Validação conhecida
