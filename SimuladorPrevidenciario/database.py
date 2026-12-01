@@ -1039,7 +1039,7 @@ class Database:
         versao_motor: str,
         resultado: dict[str, Any],
     ) -> int:
-        """Guarda uma fotografia imutável da prévia, sem incluir dados pessoais do cliente."""
+        """Guarda uma fotografia JSON imutável da prévia do cliente informado."""
         name = str(nome_calculo or "").strip()
         version = str(versao_motor or "").strip()
         if not name:
