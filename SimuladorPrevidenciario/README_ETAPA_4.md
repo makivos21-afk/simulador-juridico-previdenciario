@@ -64,3 +64,25 @@ Ainda não houve teste de instalação no Windows/macOS nem empacotamento final.
 - O pacote registra documentos que estavam ausentes ou divergentes no momento do backup em vez de afirmar que foram preservados.
 - O backup completo ainda não inclui um assistente de restauração automática; a rotina de restauração/revinculação de documentos será tratada antes da versão final.
 - A prévia somente conta vínculos marcados C quando também estiverem com status REVISADO. Vínculos C pendentes continuam aparecendo como alerta e não entram no tempo contado.
+
+## Complemento posterior — restauração assistida de backup
+
+- Implementada a função de restauração chamada pela interface desktop.
+- Antes da troca, a rotina valida o ZIP, o manifesto, os hashes dos PDFs, a integridade do SQLite e a correspondência entre os IDs de documentos do banco e do manifesto.
+- A rotina cria backup de segurança dos dados atuais, quando há banco local e a opção está habilitada.
+- Arquivos são preparados em pasta temporária dentro do diretório de dados; não é usado o método de extração direta do ZIP.
+- O caminho de cada PDF é atualizado no banco para o novo diretório local.
+- Se a instalação do banco restaurado ou a reaplicação das migrações falhar, a rotina tenta devolver o banco e a pasta documental anteriores.
+- O usuário precisa confirmar a substituição pela interface. A validação isolada não altera dados.
+
+### Testes adicionados
+
+- Backup válido com conferência de hash e SQLite.
+- Rejeição de caminho inseguro, arquivo inválido e hash divergente.
+- Rejeição de manifesto que omite documento registrado no banco.
+- Restauração com atualização do caminho documental.
+- Criação do backup de segurança anterior.
+- Rollback de banco e documentos quando a inicialização da base restaurada falha.
+- Preservação dos dados atuais quando a validação reprova.
+
+A restauração ainda precisa passar pela execução automatizada no GitHub e por teste manual controlado no Windows antes da distribuição final.
