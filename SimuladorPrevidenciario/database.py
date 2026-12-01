@@ -34,7 +34,7 @@ from typing import Any, Iterator, Optional, Sequence
 
 APP_FOLDER = "SimuladorPrevidenciario"
 DB_FILENAME = "simulador_previdenciario.sqlite3"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DATA_ACESSO = "2026-12-01"
 
 
@@ -257,6 +257,10 @@ CREATE TABLE IF NOT EXISTS vinculos (
     data_inicio         TEXT NOT NULL,
     data_fim            TEXT,
     tipo_filiado        TEXT,
+    especie_beneficio   TEXT,
+    situacao_beneficio  TEXT,
+    sequencia_cnis      INTEGER,
+    confianca_extracao  TEXT,
     indicador_cnis      TEXT,
     descricao_indicador TEXT,
     especial_grau       INTEGER CHECK (especial_grau IN (15, 20, 25) OR especial_grau IS NULL),
@@ -420,6 +424,12 @@ class Database:
                 "valor_contribuicao_centavos": "INTEGER",
                 "tipo_lancamento": "TEXT NOT NULL DEFAULT 'REMUNERACAO'",
                 "salario_contribuicao_ausente": "INTEGER NOT NULL DEFAULT 0 CHECK (salario_contribuicao_ausente IN (0, 1))",
+            },
+            "vinculos": {
+                "especie_beneficio": "TEXT",
+                "situacao_beneficio": "TEXT",
+                "sequencia_cnis": "INTEGER",
+                "confianca_extracao": "TEXT",
             }
         }
         for table, columns in additions.items():
