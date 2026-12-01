@@ -280,7 +280,8 @@ def _progressive_age(sexo: str, ano: int) -> Decimal:
 def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[Salario], der: str,
                    salario_minimo_por_competencia: Optional[dict[str,int]]=None,
                    expectativa_sobrevida: Optional[Decimal]=None,
-                   regra_anual: Optional[dict]=None) -> list[ResultadoRegra]:
+                   regra_anual: Optional[dict]=None,
+                   teto_por_competencia: Optional[dict[str,int]]=None) -> list[ResultadoRegra]:
     """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
 
     A elegibilidade é uma triagem baseada nos dados fornecidos. RMI só é exibida
@@ -330,14 +331,26 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         "Não foi confirmada filiação ao RGPS até 12/11/2019. As regras de transição e o direito adquirido não podem ser marcados como preenchidos sem essa comprovação."
     ]
 
+    tetos = teto_por_competencia or {}
     valid_salaries = [
         s for s in salarios
-        if s.valido and not s.descartar and s.competencia <= der[:7]
+        if s.valido and not s.descartar and "1994-07" <= s.competencia <= der[:7]
+        and int(s.valor_centavos) > 0
     ]
-    correction_complete = bool(valid_salaries) and all(s.indice_correcao is not None for s in valid_salaries)
+    correction_complete = (
+        bool(valid_salaries)
+        and all(s.indice_correcao is not None for s in valid_salaries)
+        and all(s.competencia in tetos for s in valid_salaries)
+    )
     if correction_complete:
-        media100 = media_beneficio(salarios, der, "100")
-        media80 = media_beneficio(salarios, der, "80")
+        media100 = media_beneficio(
+            salarios, der, "100", teto_por_competencia=tetos
+        )
+        # Direito adquirido anterior à EC 103: PBC encerrado no mês anterior
+        # à reforma, sem incluir remunerações posteriores na média histórica.
+        media80 = media_beneficio(
+            salarios, "2019-10-31", "80", teto_por_competencia=tetos
+        )
     else:
         media100 = None
         media80 = None
@@ -361,8 +374,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         observations = list(obs or [])
         if not correction_complete:
             observations.append(
-                "Média corrigida e RMI não calculadas: faltam fatores de correção monetária por competência; "
-                "a série inicial de índices é incompleta."
+                "Média corrigida e RMI não calculadas: faltam fatores INPC e/ou tetos RGPS por competência "
+                "para todo o período básico de cálculo."
             )
         if missing_minimum:
             observations.append(
