@@ -15,15 +15,15 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Triagem de possíveis intercalamentos de benefícios por incapacidade.
 - Relatório PDF preliminar.
 - Backup completo, validador e restauração assistida com cópia de segurança e rollback.
-- Workflow Python no GitHub Actions.
+- Workflow Python no GitHub Actions (53 testes aprovados na execução identificada acima).
 - Script de build Windows com PyInstaller e Inno Setup; configuração do instalador com registro de desinstalação, atalhos e preservação de dados por padrão.
-- Workflow de empacotamento Windows e macOS por tag ou execução manual.
+- Workflows de empacotamento Windows e macOS, executados em alterações relevantes da branch principal ou manualmente.
 
 ## Validação conhecida
 
-O status anterior do projeto registrou 51 testes automatizados aprovados em uma execução. Depois dessa referência, houve mudanças no importador, restauração, interface e testes; a nova contagem ainda precisa ser confirmada em execução atual do GitHub Actions.
+Na execução GitHub Actions do commit 89f60bbd554afdaa36f8cdf3416aa5ae20dc85b0, o pipeline Python 3.12 concluiu com **53 testes aprovados e 2 avisos**. Depois desse commit foram alterados apenas scripts/workflows e documentação de build; os próximos builds de Windows/macOS estão sendo executados separadamente.
 
-A ferramenta de consulta disponível nesta revisão não retornou um status de execução atual para os últimos commits. Portanto, não declaro os testes novos como aprovados nem afirmo que os instaladores foram compilados.
+O build Windows já ultrapassou instalação de dependências e testes em uma execução anterior e entrou no empacotamento PyInstaller. O workflow atualizado passou a usar um script de build repetível que também verifica o EXE final. Ainda não há confirmação final de compilação/instalador nesta revisão.
 
 ## Ainda não homologado ou incompleto
 
