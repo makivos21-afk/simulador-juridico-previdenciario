@@ -1340,6 +1340,9 @@ class PrevidenciarioApp:
         tk.Label(
             window,
             text=("O Tema 1.125 do STF está identificado como repercussão geral transitada em julgado. "
+                  "A ADI 6.309 declarou inconstitucionais as alíneas de idade mínima da regra especial permanente do art. 19, § 1º, I, da EC 103/2019; "
+                  "há embargos de declaração pendentes no último andamento cadastrado. "
+                  "A transição especial por pontos do art. 21 está separada. "
                   "O acórdão do STJ é referência persuasiva de caso concreto, não tema repetitivo."),
             bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1050, justify="left",
         ).pack(anchor="w", padx=18, pady=(0, 12))
