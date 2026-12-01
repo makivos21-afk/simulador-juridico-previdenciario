@@ -1260,7 +1260,7 @@ class PrevidenciarioApp:
                 reference, source_url, payload = baixar_ultima_planilha_mps(
                     not_after=date.today().strftime("%Y-%m")
                 )
-            filename = Path(source_url.split("?", 1)[0]).name
+            filename = f"fatores_de_atualizacao_{reference[5:7]}_{reference[:4]}_art_33.xlsx"
             factors = parse_mps_factor_xlsx(payload, reference_month=reference)
         except (MPSFactorError, OSError, ValueError) as exc:
             messagebox.showerror(
