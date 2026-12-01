@@ -39,8 +39,18 @@ def _is_symlink(info: zipfile.ZipInfo) -> bool:
     return ((info.external_attr >> 16) & 0o170000) == 0o120000
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def _sha256_member(archive: zipfile.ZipFile, member: str) -> str:
+    digest = hashlib.sha256()
+    with archive.open(member, "r") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _copy_member(archive: zipfile.ZipFile, member: str, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with archive.open(member, "r") as source, destination.open("wb") as target:
+        shutil.copyfileobj(source, target, length=1024 * 1024)
 
 
 def _check_sqlite(path: Path) -> None:
@@ -127,7 +137,7 @@ def _read_and_check(archive: zipfile.ZipFile) -> tuple[dict[str, Any], str, list
         ):
             bad_hash += 1
             continue
-        if _sha256(archive.read(member)).lower() != digest.lower():
+        if _sha256_member(archive, member).lower() != digest.lower():
             bad_hash += 1
 
     if missing or bad_hash:
@@ -171,7 +181,7 @@ def validar_backup(arquivo: str | Path) -> dict[str, Any]:
             manifest, db_member, _ = _read_and_check(archive)
             with tempfile.TemporaryDirectory(prefix="simprev_backup_check_") as temp:
                 db_path = Path(temp) / "backup.sqlite3"
-                db_path.write_bytes(archive.read(db_member))
+                _copy_member(archive, db_member, db_path)
                 _check_sqlite(db_path)
                 _check_manifest_database_links(db_path, manifest)
 
@@ -229,7 +239,7 @@ def restaurar_backup(
             staged_db = stage / "restored.sqlite3"
             staged_docs = stage / "documentos"
             staged_docs.mkdir()
-            staged_db.write_bytes(archive.read(db_member))
+            _copy_member(archive, db_member, staged_db)
 
             # Extrai somente membros da pasta documental, sem usar ZipFile.extract().
             for info in infos:
