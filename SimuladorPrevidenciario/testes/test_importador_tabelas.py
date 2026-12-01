@@ -87,3 +87,39 @@ def test_importa_salario_minimo_em_centavos(tmp_path):
         value = conn.execute("SELECT valor_centavos FROM salario_minimo WHERE competencia='2024-01'").fetchone()[0]
     assert result["registros_importados"] == 2
     assert value == 141200
+
+
+
+def test_importa_tabua_continua_para_ambos_os_sexos(tmp_path):
+    db, path = _db(tmp_path), tmp_path / "tabua.csv"
+    rows = [
+        {"ano_tabu": "2024", "sexo": "M", "idade": "0", "expectativa_vida": "73.2"},
+        {"ano_tabu": "2024", "sexo": "M", "idade": "1", "expectativa_vida": "72.5"},
+        {"ano_tabu": "2024", "sexo": "F", "idade": "0", "expectativa_vida": "79.1"},
+        {"ano_tabu": "2024", "sexo": "F", "idade": "1", "expectativa_vida": "78.3"},
+    ]
+    _write_csv(path, rows, ["ano_tabu", "sexo", "idade", "expectativa_vida"])
+    meta = _meta(
+        tipo="TABUA_MORTALIDADE", codigo_conjunto="TESTE_TABUA",
+        periodo_inicio="2024", periodo_fim="2024",
+    )
+    result = importar_tabela_csv(db, path, **meta)
+    assert result["registros_importados"] == 4
+    assert result["completo_no_periodo_declarado"] is True
+
+
+def test_rejeita_tabua_com_lacuna_de_idade(tmp_path):
+    db, path = _db(tmp_path), tmp_path / "tabua_incompleta.csv"
+    rows = [
+        {"ano_tabu": "2024", "sexo": "M", "idade": "0", "expectativa_vida": "73.2"},
+        {"ano_tabu": "2024", "sexo": "M", "idade": "2", "expectativa_vida": "71.5"},
+        {"ano_tabu": "2024", "sexo": "F", "idade": "0", "expectativa_vida": "79.1"},
+        {"ano_tabu": "2024", "sexo": "F", "idade": "2", "expectativa_vida": "77.3"},
+    ]
+    _write_csv(path, rows, ["ano_tabu", "sexo", "idade", "expectativa_vida"])
+    meta = _meta(
+        tipo="TABUA_MORTALIDADE", codigo_conjunto="TESTE_TABUA_LACUNA",
+        periodo_inicio="2024", periodo_fim="2024",
+    )
+    with pytest.raises(ValueError, match="idades contínuas"):
+        importar_tabela_csv(db, path, **meta)
