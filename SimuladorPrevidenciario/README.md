@@ -6,6 +6,7 @@ Aplicativo desktop local para organizar CNIS e apoiar a análise previdenciária
 
 - Banco SQLite local, cadastro de clientes, vínculos, remunerações, documentos e histórico de alterações.
 - Leitor de PDF CNIS pesquisável, com texto bruto, indicadores, avisos, hash do arquivo e preservação do PDF original.
+- Preservação de competências em tabelas de remunerações/contribuições mesmo quando o salário não está legível; o valor fica ausente, com confiança baixa e revisão pendente, sem participar automaticamente dos cálculos.
 - Importação de vínculos e competências pendentes de revisão; os registros não entram automaticamente nos cálculos.
 - Interface desktop com telas de clientes, vínculos, competências, documentos, bases jurídicas e planejamento.
 - Edição e auditoria de dados, inclusive classificação C/E, datas, categorias, indicadores e salários.
