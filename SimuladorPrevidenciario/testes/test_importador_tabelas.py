@@ -193,3 +193,21 @@ def test_nao_substitui_fatores_existentes_sem_confirmacao(tmp_path):
             periodo_fim="1994-08",
             data_referencia="2026-12",
         ))
+
+
+
+def test_aceita_fonte_oficial_do_banco_central(tmp_path):
+    db, path = _db(tmp_path), tmp_path / "teto.csv"
+    _write_csv(path, [
+        {"competencia": "2024-01", "valor_reais": "7.507,49", "fundamento_legal": "Portaria teste"},
+        {"competencia": "2024-02", "valor_reais": "7.507,49", "fundamento_legal": "Portaria teste"},
+    ], ["competencia", "valor_reais", "fundamento_legal"])
+    meta = _meta(
+        tipo="TETO_RGPS",
+        codigo_conjunto="TESTE_TETO_BCB",
+        url_fonte="https://api.bcb.gov.br/dados/serie/bcdata.sgs.1619/dados",
+        orgao="Banco Central do Brasil",
+        titulo_fonte="Série oficial de teste",
+    )
+    result = importar_tabela_csv(db, path, **meta)
+    assert result["registros_importados"] == 2
