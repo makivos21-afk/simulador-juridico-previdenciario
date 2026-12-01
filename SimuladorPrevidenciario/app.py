@@ -93,10 +93,32 @@ def remuneration_validation_label(status: str, salary_missing: bool) -> str:
     return f"{label} — SALÁRIO AUSENTE" if salary_missing else label
 
 
-def cnis_ocr_status_label(pages: list[int], warnings: list[str]) -> str:
-    """Não confunde OCR desnecessário com uma tentativa de OCR que falhou."""
-    if pages:
-        return "OCR local executado nas páginas: " + ", ".join(str(number) for number in pages)
+def cnis_ocr_status_label(
+    pages: list[int],
+    warnings: list[str],
+    requested_pages: Optional[list[int]] = None,
+) -> str:
+    """Distingue OCR concluído, parcial, falho ou desnecessário."""
+    successful = list(pages or [])
+    requested = list(requested_pages or [])
+    if requested:
+        requested_label = ", ".join(str(number) for number in requested)
+        if successful:
+            success_label = ", ".join(str(number) for number in successful)
+            failed = sorted(set(requested) - set(successful))
+            if failed:
+                failed_label = ", ".join(str(number) for number in failed)
+                return (
+                    f"OCR concluído nas páginas {success_label}; "
+                    f"não concluído nas páginas {failed_label}. Confira os avisos."
+                )
+            return f"OCR local concluído nas páginas: {success_label}"
+        return (
+            f"OCR local solicitado nas páginas {requested_label}, mas não concluído; "
+            "confira os avisos da leitura."
+        )
+    if successful:
+        return "OCR local executado nas páginas: " + ", ".join(str(number) for number in successful)
     warning_text = " ".join(str(item) for item in (warnings or [])).casefold()
     failure_markers = (
         "ocr local não está instalado",
@@ -1310,7 +1332,10 @@ class PrevidenciarioApp:
         insured = data.get("segurado", {})
         ocr_pages = data.get("paginas_ocr", []) or []
         ocr_rejected = data.get("linhas_ocr_rejeitadas", []) or []
-        ocr_summary = cnis_ocr_status_label(ocr_pages, data.get("avisos", []))
+        ocr_requested_pages = data.get("paginas_ocr_solicitadas", []) or []
+        ocr_summary = cnis_ocr_status_label(
+            ocr_pages, data.get("avisos", []), ocr_requested_pages
+        )
         if ocr_pages:
             ocr_summary += f"\nLinhas abaixo de 90% de confiança técnica: {len(ocr_rejected)}"
             if ocr_rejected:
