@@ -68,3 +68,51 @@ def test_teto_gera_serie_continua_e_conserva_mudancas_intranuais():
 def test_teto_rejeita_fim_sem_cobertura():
     with pytest.raises(ValueError, match="não está documentado"):
         build_ceiling_series("2027-01")
+
+
+def test_fetch_json_rejeita_api_fora_do_ibge_e_bcb(monkeypatch):
+    import bases_oficiais
+    with pytest.raises(ValueError, match="domínio oficial"):
+        bases_oficiais._fetch_json("https://example.com/dados.json")
+    with pytest.raises(ValueError, match="HTTPS"):
+        bases_oficiais._fetch_json("http://apisidra.ibge.gov.br/values")
+
+
+def test_build_official_package_uses_sidra_bcb_and_validates_sources(tmp_path):
+    from bases_oficiais import build_official_update_package
+    from pacote_bases import validar_pacote_bases
+
+    def fake_fetch(url):
+        if "/v/2289/" in url:
+            return [
+                {"D1N": "Brasil", "D2N": "INPC índice", "D3N": "Mês", "V": "Valor"},
+                {"D1C": "1", "D2C": "2289", "D3C": "199407", "V": "100.12"},
+            ]
+        if "/v/44/" in url:
+            return [
+                {"D1N": "Brasil", "D2N": "INPC variação", "D3N": "Mês", "V": "Valor"},
+                {"D1C": "1", "D2C": "44", "D3C": "199407", "V": "0.12"},
+            ]
+        if "bcdata.sgs.1619" in url:
+            return [{"data": "01/07/1994", "valor": "64,79"}]
+        raise AssertionError(f"Endpoint inesperado: {url}")
+
+    destination = tmp_path / "bases-oficiais.zip"
+    result = build_official_update_package(
+        destination,
+        end_date=date(1994, 7, 1),
+        fetch_json=fake_fetch,
+    )
+
+    validation = validar_pacote_bases(destination)
+    assert validation["valido"] is True
+    assert result["registros_inpc"] == 1
+    assert result["registros_salario_minimo"] == 1
+    assert result["registros_teto"] == 1
+    assert result["periodo_fim_inpc"] == "1994-07"
+    assert result["periodo_fim_teto"] == "1994-07"
+    with zipfile.ZipFile(destination) as archive:
+        manifest = json.loads(archive.read("manifesto.json"))
+    assert {item["tipo"] for item in manifest["conjuntos"]} == {
+        "INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS"
+    }

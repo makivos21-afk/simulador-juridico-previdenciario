@@ -205,7 +205,21 @@ def build_ceiling_series(end_month: str) -> dict[str, int]:
     return dict(sorted(output.items()))
 
 
+def _official_api_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    return (
+        parsed.scheme.lower() == "https"
+        and (
+            host == "ibge.gov.br" or host.endswith(".ibge.gov.br")
+            or host == "bcb.gov.br" or host.endswith(".bcb.gov.br")
+        )
+    )
+
+
 def _fetch_json(url: str, timeout: int = 45) -> Any:
+    if not _official_api_url(url):
+        raise ValueError("Consulta bloqueada: a API não pertence a domínio oficial IBGE ou BCB com HTTPS.")
     request = urllib.request.Request(
         url,
         headers={
@@ -214,6 +228,8 @@ def _fetch_json(url: str, timeout: int = 45) -> Any:
         },
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
+        if not _official_api_url(response.geturl()):
+            raise ValueError("A API oficial redirecionou a consulta para domínio não autorizado.")
         return json.loads(response.read().decode("utf-8"))
 
 

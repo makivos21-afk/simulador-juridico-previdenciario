@@ -21,6 +21,7 @@ O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está c
 - Geração de pacote oficial ZIP para INPC, salário mínimo e teto, com validação de fontes, cobertura e SHA-256, e importação transacional com backup de segurança.
 - Importador de planilhas XLSX dos fatores oficiais MPS, por mês da DIB, com validação de continuidade, checksum e backup antes da substituição. A planilha real de referência 11/2026 foi validada no GitHub Actions: 388 competências de 07/1994 a 10/2026, sem lacunas.
 - Prévia passa a separar DER, DIB e fim provisório do PBC (mês anterior à DER). DAT, DII, acidente ou aquisição de direito, que podem alterar o marco, ainda precisam de análise específica (IN 128/2022, art. 222).
+- A tela Bases e regras permite baixar e aplicar automaticamente as séries gerais do IBGE/SIDRA e Banco Central (INPC, salário mínimo e teto RGPS), com validação e backup local. O INPC continua separado dos fatores MPS específicos da DIB.
 - Relatório PDF preliminar.
 - Backup completo, validação e restauração assistida com cópia de segurança e tentativa de rollback.
 - Triagem de benefícios por incapacidade, inclusive destaque de recolhimentos facultativos concomitantes.

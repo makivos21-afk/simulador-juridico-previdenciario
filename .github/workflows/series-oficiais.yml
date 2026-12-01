@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - "SimuladorPrevidenciario/bases_oficiais.py"
+      - "SimuladorPrevidenciario/app.py"
+      - "SimuladorPrevidenciario/pacote_bases.py"
       - "SimuladorPrevidenciario/scripts/gerar_pacote_bases.py"
       - "SimuladorPrevidenciario/testes/test_bases_oficiais.py"
       - ".github/workflows/series-oficiais.yml"

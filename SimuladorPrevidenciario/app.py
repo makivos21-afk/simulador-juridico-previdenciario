@@ -13,6 +13,8 @@ import os
 import re
 import sqlite3
 import subprocess
+import tempfile
+import threading
 import sys
 import tkinter as tk
 import webbrowser
@@ -29,6 +31,7 @@ from gerador_pdf import gerar_relatorio_previdenciario
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
 from atualizador_fatores_mps import consultar_links_mps, importar_fatores_mps
+from bases_oficiais import build_official_update_package
 from pacote_bases import importar_pacote_bases, validar_pacote_bases, PackageValidationError
 from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
 
@@ -1215,6 +1218,7 @@ class PrevidenciarioApp:
         ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
         ttk.Button(source_bar, text="Importar tabela oficial CSV", command=self._import_reference_table_csv).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Atualizar séries oficiais (ZIP)", command=self._import_official_package).pack(side="left", padx=(8, 0))
+        ttk.Button(source_bar, text="Baixar e atualizar bases oficiais", command=self._download_and_apply_official_bases).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Atualizar fatores oficiais MPS", command=self._update_mps_factors).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Catálogo jurídico", command=self._show_legal_catalog).pack(side="left", padx=(8, 0))
         tree.bind("<Double-1>", lambda _event: self._open_reference_source(tree))
@@ -1225,10 +1229,129 @@ class PrevidenciarioApp:
             warning,
             text=("O banco contém teto RGPS mensal de 07/1994 a 12/2026 e salário mínimo mensal de 11/2019 a 12/2026, com vigências intranuais preservadas. "
                   "O pacote oficial ZIP permite atualizar INPC, salário mínimo e teto, mantendo a cobertura declarada de cada conjunto. Ainda faltam fatores oficiais "
-                  "mensais de atualização dos salários por DER, tábua integral de mortalidade e homologação dos módulos de cálculo. Por isso, RMI e fator previdenciário "
+                  "mensais de atualização dos salários por mês da DIB, tábua integral de mortalidade e homologação dos módulos de cálculo. Por isso, RMI e fator previdenciário "
                   "continuam bloqueados como resultado definitivo."),
             bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9), wraplength=980, justify="left",
         ).pack(anchor="w", pady=(6, 0))
+
+    def _download_and_apply_official_bases(self) -> None:
+        """Consulta as fontes oficiais, monta o ZIP e importa com backup sem expor dados de clientes."""
+        approved = messagebox.askyesno(
+            "Baixar bases oficiais",
+            "O aplicativo consultará o IBGE/SIDRA e o Banco Central para atualizar INPC e salário mínimo, "
+            "além de montar a série histórica do teto RGPS com as fontes oficiais cadastradas.\n\n"
+            "Somente dados públicos serão baixados. Nenhum CPF, CNIS, banco de clientes ou documento será enviado. "
+            "É necessária conexão com a internet. Antes de aplicar as novas tabelas, será criado um backup local.\n\n"
+            "Deseja continuar?",
+            parent=self.root,
+        )
+        if not approved:
+            return
+
+        progress = tk.Toplevel(self.root)
+        progress.title("Atualização das bases oficiais")
+        progress.geometry("520x170")
+        progress.resizable(False, False)
+        progress.transient(self.root)
+        progress.configure(bg=BG)
+        progress.protocol("WM_DELETE_WINDOW", lambda: None)
+        tk.Label(
+            progress,
+            text="Consultando fontes oficiais e preparando a atualização…",
+            bg=BG, fg=TEXT, font=("Segoe UI", 11, "bold"),
+            wraplength=470, justify="center",
+        ).pack(fill="x", padx=22, pady=(28, 12))
+        tk.Label(
+            progress,
+            text="IBGE/SIDRA • Banco Central/SGS • tabelas oficiais do teto RGPS\n"
+                 "Os dados dos clientes permanecem somente neste computador.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 9),
+            wraplength=470, justify="center",
+        ).pack(fill="x", padx=22)
+        progress.grab_set()
+
+        payload: dict[str, Any] | None = None
+        error: str | None = None
+
+        def finish() -> None:
+            try:
+                progress.grab_release()
+            except tk.TclError:
+                pass
+            try:
+                if progress.winfo_exists():
+                    progress.destroy()
+            except tk.TclError:
+                pass
+
+            if error:
+                messagebox.showerror(
+                    "Atualização não concluída",
+                    "Não foi possível baixar e aplicar as bases oficiais. "
+                    "A base atual foi preservada.\n\n"
+                    f"{error}",
+                    parent=self.root,
+                )
+                return
+
+            assert payload is not None
+            result = payload["importacao"]
+            generated = payload["geracao"]
+            if not result.get("importacao_executada"):
+                messagebox.showinfo(
+                    "Bases já atualizadas",
+                    "O pacote foi gerado e validado, mas seus conjuntos já estão aplicados. "
+                    "Nenhuma alteração foi necessária.",
+                    parent=self.root,
+                )
+                return
+
+            self.show_regras()
+            period_text = "\n".join(result.get("periodos", []))
+            messagebox.showinfo(
+                "Bases oficiais atualizadas",
+                f"Conjuntos importados: {result['conjuntos_importados']}\n"
+                f"Registros importados: {result['registros_importados']}\n\n"
+                f"INPC: {generated['periodo_inicio']} a {generated['periodo_fim_inpc']} "
+                f"({generated['registros_inpc']} competências)\n"
+                f"Salário mínimo: {generated['periodo_inicio']} a {generated['periodo_fim_salario_minimo']} "
+                f"({generated['registros_salario_minimo']} competências)\n"
+                f"Teto RGPS: {generated['periodo_inicio']} a {generated['periodo_fim_teto']} "
+                f"({generated['registros_teto']} competências)\n\n"
+                f"Cobertura importada:\n{period_text}\n\n"
+                f"Backup de segurança:\n{result.get('backup_seguranca') or 'Não foi necessário.'}\n\n"
+                "A série INPC é estatística e não substitui os fatores mensais MPS. "
+                "A atualização não libera RMI automaticamente.",
+                parent=self.root,
+            )
+
+        def worker() -> None:
+            nonlocal payload, error
+            try:
+                with tempfile.TemporaryDirectory(prefix="simprev_bases_") as temp_dir:
+                    package_path = Path(temp_dir) / "BasesOficiais_SimuladorPrevidenciario.zip"
+                    generated = build_official_update_package(package_path)
+                    validation = validar_pacote_bases(package_path)
+                    imported = importar_pacote_bases(
+                        self.db, package_path, criar_backup_seguranca=True
+                    )
+                    payload = {
+                        "geracao": generated,
+                        "validacao": validation,
+                        "importacao": imported,
+                    }
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+            try:
+                self.root.after(0, finish)
+            except tk.TclError:
+                pass
+
+        threading.Thread(
+            target=worker,
+            name="simprev-update-official-datasets",
+            daemon=True,
+        ).start()
 
     def _import_official_package(self) -> None:
         """Valida e aplica, em lote, um pacote offline de séries oficiais."""
