@@ -34,7 +34,7 @@ from typing import Any, Iterator, Optional, Sequence
 
 APP_FOLDER = "SimuladorPrevidenciario"
 DB_FILENAME = "simulador_previdenciario.sqlite3"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 DATA_ACESSO = "2026-12-01"
 
 
@@ -424,6 +424,9 @@ class Database:
                 "valor_contribuicao_centavos": "INTEGER",
                 "tipo_lancamento": "TEXT NOT NULL DEFAULT 'REMUNERACAO'",
                 "salario_contribuicao_ausente": "INTEGER NOT NULL DEFAULT 0 CHECK (salario_contribuicao_ausente IN (0, 1))",
+                "aliquota_bps": "INTEGER",
+                "categoria_contribuicao": "TEXT",
+                "plano_contribuicao": "TEXT",
             },
             "vinculos": {
                 "especie_beneficio": "TEXT",
