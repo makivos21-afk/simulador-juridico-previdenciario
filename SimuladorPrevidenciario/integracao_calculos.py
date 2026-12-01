@@ -264,6 +264,10 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         ).fetchall()]
         minimum_rows = conn.execute("SELECT competencia, valor_centavos FROM salario_minimo").fetchall()
         ceiling_rows = conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
+        correction_rows = conn.execute(
+            "SELECT competencia, fator_correcao FROM fatores_correcao_salarios WHERE data_referencia=?",
+            (referencia[:7],),
+        ).fetchall()
 
     first_dates: list[str] = []
     confirmed_first_dates: list[str] = []
@@ -357,7 +361,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         salaries.append(Salario(
             competencia=row["competencia"],
             valor_centavos=int(row["valor_centavos"]),
-            indice_correcao=None,
+            indice_correcao=correction_factors.get(row["competencia"]),
             descartar=False,
             valido=True,
             observacao=row.get("observacoes") or "",
@@ -372,8 +376,31 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     if not salaries:
         warnings.append("Nenhuma remuneração revisada e com salário de contribuição identificado está disponível para a prévia de carência.")
 
+    pbc_competencies = sorted({
+        item.competencia for item in salaries
+        if "1994-07" <= item.competencia <= referencia[:7]
+    })
+    missing_correction_factors = [
+        comp for comp in pbc_competencies if comp not in correction_factors
+    ]
+    if missing_correction_factors:
+        warnings.append(
+            f"Faltam fatores oficiais de atualização para {len(missing_correction_factors)} competência(s) do PBC, "
+            f"na tabela de referência {referencia[:7]}. Exemplos: "
+            + ", ".join(missing_correction_factors[:8])
+            + ("…" if len(missing_correction_factors) > 8 else ".")
+        )
+    elif pbc_competencies:
+        warnings.append(
+            f"Há fatores de atualização cadastrados para todas as {len(pbc_competencies)} competências do PBC na referência {referencia[:7]}; "
+            "isso ainda não libera RMI, que depende de tetos, ajustes pós-2019 e homologação do cálculo."
+        )
+
     minimums = {r["competencia"]: int(r["valor_centavos"]) for r in minimum_rows}
     ceilings = {r["competencia"]: int(r["valor_centavos"]) for r in ceiling_rows}
+    correction_factors = {
+        r["competencia"]: Decimal(str(r["fator_correcao"])) for r in correction_rows
+    }
     segurado = Segurado(client["data_nascimento"], client["sexo"], confirmed_first_affiliation)
     age = idade_em(client["data_nascimento"], referencia)
     days = dias_contribuicao(periods, referencia)
@@ -416,6 +443,9 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "vinculos_selecionados": len(periods),
         "vinculos_pendentes": pending_links,
         "remuneracoes_revisadas": len(salaries),
+        "fatores_correcao_disponiveis": len(correction_factors),
+        "fatores_correcao_ausentes": missing_correction_factors,
+        "mes_referencia_fatores": referencia[:7],
         "regras": rules,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
