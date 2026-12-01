@@ -558,8 +558,8 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         amounts = _money_matches(chunk)
 
         if not amounts:
-            line_start = text.rfind("\\n", 0, start) + 1
-            line_end = text.find("\\n", start)
+            line_start = text.rfind("\n", 0, start) + 1
+            line_end = text.find("\n", start)
             if line_end < 0:
                 line_end = len(text)
             row_line = text[line_start:line_end]
@@ -569,7 +569,7 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
                 row_match
                 and (
                     not prefix
-                    or re.fullmatch(r"\\d{1,3}", prefix)
+                    or re.fullmatch(r"\d{1,3}", prefix)
                 )
             )
             if not looks_like_competence_row or not (is_contribution_table or is_remuneration_table):
