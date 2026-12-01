@@ -45,6 +45,16 @@ NORMS = [
         "obs": "Regulamenta aposentadoria da pessoa com deficiência no RGPS; avaliação médica e funcional depende de procedimento próprio.",
     },
     {
+        "codigo": "PLANALTO_LEI_15371_2026", "tipo": "LEI", "numero": "15371", "ano": 2026,
+        "titulo": "Lei nº 15.371, de 31 de março de 2026 — licença-paternidade e salário-paternidade",
+        "orgao": "Presidência da República",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2026/lei/l15371.htm",
+        "publicacao": "2026-04-01", "vigencia": "2027-01-01",
+        "versao": "publicada_2026-04-01_vigencia_2027-01-01",
+        "status": "PUBLICADA_COM_VIGENCIA_FUTURA_EM_2027-01-01",
+        "obs": "Altera as Leis 8.212 e 8.213 e institui salário-paternidade; vigência geral a partir de 01/01/2027, nos termos do art. 14.",
+    },
+    {
         "codigo": "PLANALTO_DEC3048_1999", "tipo": "DECRETO", "numero": "3048", "ano": 1999,
         "titulo": "Decreto nº 3.048, de 6 de maio de 1999 — texto compilado",
         "orgao": "Presidência da República",
@@ -138,6 +148,24 @@ RULES = [
         "params": {"tempo_especial_anos": [15, 20, 25], "pontos_minimos": {"15": 66, "20": 76, "25": 86},
                    "exposicao_efetiva_comprovada": True, "carencia_meses": 180,
                    "conversao_especial_pos_reforma": False},
+    },
+    {
+        "codigo": "RGPS_SALARIO_PATERNIDADE_LEI15371", "norma": "PLANALTO_LEI_15371_2026",
+        "nome": "Salário-paternidade — regra legal com vigência em 2027", "modalidade": "BENEFICIO_MATERNIDADE_PATERNIDADE",
+        "dispositivo": "Lei 15.371/2026, arts. 8º, 11 e 14",
+        "descricao": "Institui o salário-paternidade no RGPS, disciplina pagamento por categoria de segurado e estabelece duração escalonada a partir de 2027. A aplicação depende da vigência e dos regulamentos pertinentes.",
+        "params": {"vigencia_inicio": "2027-01-01",
+                   "duracao_dias": {"2027": 10, "2028": 15, "2029": 20},
+                   "duracao_2029_condicionada_meta_fiscal": True,
+                   "calculo_por_categoria": {
+                       "empregado_avulso": "remuneracao_integral",
+                       "domestico": "ultimo_salario_de_contribuicao",
+                       "individual_facultativo": "1/12_soma_dos_12_ultimos_salarios_em_periodo_nao_superior_a_15_meses",
+                       "especial_sem_contribuicao_facultativa": "salario_minimo"
+                   },
+                   "exige_afastamento_da_atividade": True,
+                   "permite_concorrencia_com_salario_maternidade": True,
+                   "requerimento_apos_obito": "responsavel_legal_qualificado_seguro"},
     },
     {
         "codigo": "RGPS_ESPECIAL_PERMANENTE_ART19_PAR1", "norma": "PLANALTO_EC103_2019",
