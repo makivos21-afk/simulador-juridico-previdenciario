@@ -2167,8 +2167,10 @@ class PrevidenciarioApp:
         if not self.selected_client_id or not self.selected_client:
             messagebox.showinfo("Selecione um cliente", "Selecione um cliente para consultar o histórico.", parent=self.root)
             return
+        history_client_id = int(self.selected_client_id)
+        history_client_name = str(self.selected_client["nome"])
         try:
-            records = self.db.list_calculations(self.selected_client_id)
+            records = self.db.list_calculations(history_client_id)
         except (ValueError, sqlite3.Error, json.JSONDecodeError) as exc:
             messagebox.showerror("Não foi possível abrir o histórico", str(exc), parent=self.root)
             return
@@ -2182,7 +2184,7 @@ class PrevidenciarioApp:
         window.minsize(780, 480)
         window.configure(bg=BG)
         tk.Label(
-            window, text=f"Versões salvas — {self.selected_client['nome']}",
+            window, text=f"Versões salvas — {history_client_name}",
             bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
         ).pack(anchor="w", padx=18, pady=(16, 8))
         tk.Label(
@@ -2190,6 +2192,14 @@ class PrevidenciarioApp:
             text="Cada registro preserva a fotografia da prévia e a versão do motor usada naquele momento. Os dados cadastrais e documentos não são copiados para o histórico.",
             bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=930, justify="left",
         ).pack(anchor="w", padx=18, pady=(0, 10))
+
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill="x", padx=18, pady=(0, 8))
+        ttk.Button(
+            actions,
+            text="Excluir versão selecionada",
+            command=lambda: delete_selected_version(),
+        ).pack(side="right")
 
         table_frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         table_frame.pack(fill="both", expand=True, padx=18, pady=(0, 10))
@@ -2256,6 +2266,66 @@ class PrevidenciarioApp:
 
         tree.bind("<<TreeviewSelect>>", show_saved_version)
         tree.bind("<Double-1>", show_saved_version)
+
+        def delete_selected_version() -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showwarning(
+                    "Selecione uma versão",
+                    "Selecione o planejamento que deseja excluir.",
+                    parent=window,
+                )
+                return
+
+            record_id = selection[0]
+            item = by_id.get(record_id)
+            if item is None:
+                messagebox.showwarning(
+                    "Versão não encontrada",
+                    "Atualize o histórico e selecione uma versão válida.",
+                    parent=window,
+                )
+                return
+
+            name = str(item.get("nome_calculo") or "planejamento selecionado")
+            confirmed = messagebox.askyesno(
+                "Excluir versão do planejamento",
+                f"Excluir somente a versão \"{name}\"?\n\n"
+                "Serão preservados o cadastro do cliente, vínculos, remunerações, "
+                "PDFs do CNIS, documentos e as demais versões do histórico. "
+                "Esta exclusão não pode ser desfeita.",
+                parent=window,
+            )
+            if not confirmed:
+                return
+
+            try:
+                self.db.delete_calculation(history_client_id, int(record_id))
+            except (LookupError, sqlite3.Error, ValueError) as exc:
+                messagebox.showerror(
+                    "Não foi possível excluir a versão",
+                    str(exc),
+                    parent=window,
+                )
+                return
+
+            tree.delete(record_id)
+            by_id.pop(record_id, None)
+            if tree.get_children():
+                next_id = tree.get_children()[0]
+                tree.selection_set(next_id)
+                show_saved_version()
+            else:
+                detail.configure(state="normal")
+                detail.delete("1.0", "end")
+                detail.insert("1.0", "Não há mais versões salvas para este cliente.")
+                detail.configure(state="disabled")
+
+            messagebox.showinfo(
+                "Versão excluída",
+                "Somente a fotografia selecionada foi removida. Os dados e documentos do cliente foram preservados.",
+                parent=window,
+            )
 
     def _show_benefit_intercalation(self) -> None:
         result = getattr(self, "last_calculation_result", None)
