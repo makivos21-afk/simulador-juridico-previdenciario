@@ -1,6 +1,9 @@
 #ifndef AppVersion
   #define AppVersion "0.5.0-dev"
 #endif
+#ifndef AppVersionFile
+  #define AppVersionFile "0_5_0_dev"
+#endif
 
 #define AppName "Simulador Jurídico Previdenciário"
 #define AppExe "SimuladorJuridicoPrevidenciario.exe"
@@ -16,7 +19,7 @@ DefaultGroupName={#AppName}
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 OutputDir=..\release-assets
-OutputBaseFilename=Instalador_Simulador_Juridico_Previdenciario_{#AppVersion}
+OutputBaseFilename=Instalador_Simulador_Juridico_Previdenciario_{#AppVersionFile}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
