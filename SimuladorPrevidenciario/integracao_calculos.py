@@ -256,10 +256,17 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
             f"DER não cadastrada. A prévia foi calculada até {referencia}, data atual do computador; isso não equivale a uma DER protocolada."
         )
     # O fator de atualização é referenciado pelo mês do início do benefício
-    # (DIB), enquanto o PBC geral se encerra no mês anterior à DER.
+    # (DIB), enquanto o PBC geral usa provisoriamente o mês anterior à DER.
+    # A IN 128/2022, art. 222, admite outros marcos (DAT, DII, acidente ou
+    # aquisição de direito), que ainda exigem análise individual nesta versão.
     data_inicio_beneficio = client.get("dib") or referencia
     mes_referencia_fatores = date.fromisoformat(data_inicio_beneficio).strftime("%Y-%m")
     pbc_fim = fim_mes_anterior(referencia)
+    warnings.append(
+        "Marco do PBC usado nesta prévia: mês anterior à DER/data de referência. "
+        "Confirme se o caso exige marco diverso (DAT, DII, acidente ou aquisição do direito), "
+        "conforme art. 222 da IN 128/2022."
+    )
     if not client.get("dib"):
         warnings.append(
             "DIB não cadastrada: para localizar os fatores MPS, foi usado provisoriamente o mês da DER/data de referência. "
