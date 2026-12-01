@@ -28,6 +28,7 @@ $PyInstallerArgs = @(
     "--collect-all", "fitz",
     "--collect-all", "pdfplumber",
     "--collect-all", "reportlab",
+    "--collect-all", "PIL",
     "--hidden-import", "base_juridica",
     "--hidden-import", "importador_tabelas",
     "--hidden-import", "restauracao_backup",
