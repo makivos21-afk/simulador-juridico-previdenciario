@@ -914,8 +914,8 @@ class PrevidenciarioApp:
             tree.insert("", "end", iid=str(row["id"]), values=(
                 row["id"], row["competencia"], row["data_pagamento"] or "—",
                 money(row["valor_contribuicao_centavos"]),
-                (f"{int(row['aliquota_bps']) / 100:.2f}%".replace(".", ",") if row.get("aliquota_bps") is not None else "—"),
-                row.get("categoria_contribuicao") or "—",
+                (f"{int(row['aliquota_bps']) / 100:.2f}%".replace(".", ",") if row["aliquota_bps"] is not None else "—"),
+                row["categoria_contribuicao"] or "—",
                 "—" if row["salario_contribuicao_ausente"] else money(row["valor_centavos"]),
                 row["indicador_cnis"] or "—", row["tipo_lancamento"], "C" if keep else "E", row["status_validacao"],
             ), tags=("included" if keep else "pending",))
@@ -936,7 +936,7 @@ class PrevidenciarioApp:
             {"key": "data_pagamento", "label": "Data de pagamento", "hint": "Formato AAAA-MM-DD, se disponível."},
             {"key": "valor_contribuicao", "label": "Valor da contribuição", "hint": "Ex.: 165,00"},
             {"key": "aliquota_percentual", "label": "Alíquota (%)", "hint": "Ex.: 5, 11 ou 20. A alíquota válida depende da categoria e da competência."},
-            {"key": "categoria_contribuicao", "label": "Categoria do recolhimento", "type": "combo", "values": ["", "CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "EMPREGADO", "DOMESTICO", "AVULSO", "SEGURADO_ESPECIAL", "NAO_IDENTIFICADA"]},
+            {"key": "categoria_contribuicao", "label": "Categoria do recolhimento", "type": "combo", "values": ["", "CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "MEI", "EMPREGADO", "DOMESTICO", "AVULSO", "SEGURADO_ESPECIAL", "NAO_IDENTIFICADA"]},
             {"key": "plano_contribuicao", "label": "Plano de contribuição", "type": "combo", "values": ["", "NORMAL_20", "SIMPLIFICADO_11", "BAIXA_RENDA_5", "OUTRO_OU_NAO_IDENTIFICADO"]},
             {"key": "salario_contribuicao", "label": "Salário de contribuição", "hint": "Ex.: 1.500,00"},
             {"key": "indicador_cnis", "label": "Indicadores CNIS"},
@@ -1047,6 +1047,65 @@ class PrevidenciarioApp:
             return
         self._update_audited("remuneracoes", int(row["id"]), {"status_validacao": "REVISADO", "atualizado_em": Database._now()})
         self._refresh_remuneracoes()
+
+    def _simulate_contribution_completion(self) -> None:
+        row = self._selected_remuneracao()
+        if not row:
+            messagebox.showinfo("Selecione uma competência", "Escolha uma competência para simular o complemento.", parent=self.root)
+            return
+        if row.get("descartar"):
+            messagebox.showwarning("Competência excluída", "Esta competência está marcada E. Reative-a ou selecione outra antes de simular.", parent=self.root)
+            return
+        rate = row.get("aliquota_bps")
+        category = (row.get("categoria_contribuicao") or "").upper()
+        plan = (row.get("plano_contribuicao") or "").upper()
+        if rate is None:
+            messagebox.showwarning("Alíquota ausente", "Informe e confira a alíquota original antes de simular.", parent=self.root)
+            return
+        if category not in {"CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "MEI", "SEGURADO_ESPECIAL"}:
+            messagebox.showwarning(
+                "Categoria exige análise",
+                "A simulação de complemento para 20% está restrita nesta tela a categorias individuais/facultativas. "
+                "Para empregado, doméstico ou avulso, a contribuição e as alíquotas seguem outra sistemática.",
+                parent=self.root,
+            )
+            return
+        if plan not in {"SIMPLIFICADO_11", "BAIXA_RENDA_5"}:
+            messagebox.showwarning(
+                "Plano não identificado",
+                "Selecione o plano simplificado de 11% ou baixa renda/MEI de 5% após conferir os documentos e a competência.",
+                parent=self.root,
+            )
+            return
+        expected_rate = 1100 if plan == "SIMPLIFICADO_11" else 500
+        if int(rate) != expected_rate:
+            messagebox.showwarning(
+                "Alíquota e plano divergentes",
+                "A alíquota informada não corresponde ao plano selecionado. Corrija os dados antes de simular.",
+                parent=self.root,
+            )
+            return
+        if row.get("salario_contribuicao_ausente") or int(row.get("valor_centavos") or 0) <= 0:
+            messagebox.showwarning("Base ausente", "Informe o salário de contribuição da competência antes de simular.", parent=self.root)
+            return
+        try:
+            amount = estimate_completion_to_20(int(row["valor_centavos"]), int(rate))
+        except ValueError as exc:
+            messagebox.showerror("Simulação indisponível", str(exc), parent=self.root)
+            return
+
+        messagebox.showinfo(
+            "Complemento nominal estimado para 20%",
+            f"Competência: {row['competencia']}\n"
+            f"Salário de contribuição informado: {money(int(row['valor_centavos']))}\n"
+            f"Alíquota original cadastrada: {int(rate) / 100:.2f}%\n"
+            f"Complemento aritmético estimado: {money(amount)}\n\n"
+            "ATENÇÃO: este valor é apenas a diferença nominal entre a alíquota cadastrada e 20% sobre a base informada. "
+            "Não inclui juros, multa, atualização, vencimento ou eventuais regras específicas da competência. "
+            "Também não confirma que o segurado tinha direito ao plano ou à complementação. "
+            "Confira categoria, código de pagamento, legislação da época e cálculo oficial antes de orientar recolhimento.",
+            parent=self.root,
+        )
 
     def show_documentos(self) -> None:
         page = self._begin_view("documentos", "Documentos importados")
