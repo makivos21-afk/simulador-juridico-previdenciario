@@ -360,6 +360,19 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     # aposentadorias programáveis e de benefícios por incapacidade/acidente.
     # Até haver cálculo separado por hipótese, só a prévia DER geral habilita a média.
     pbc_media_habilitada = pbc_marco_confirmado and pbc_marco == "DER"
+    if (
+        pbc_media_habilitada
+        and client.get("der")
+        and client.get("dib")
+        and date.fromisoformat(client["der"]).strftime("%Y-%m")
+        != date.fromisoformat(client["dib"]).strftime("%Y-%m")
+    ):
+        pbc_media_habilitada = False
+        warnings.append(
+            "A DER e a DIB estão em meses diferentes, mas o marco selecionado para o PBC é a DER. "
+            "Como os fatores MPS são mensais, a média corrigida fica bloqueada até conferir as datas "
+            "e confirmar se o benefício exige outro marco legal, como DII, DAT ou acidente."
+        )
     if pbc_marco_confirmado and pbc_marco != "DER":
         warnings.append(
             "O marco alternativo do PBC foi registrado, mas a média corrigida fica bloqueada: "
