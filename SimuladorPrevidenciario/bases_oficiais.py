@@ -264,17 +264,11 @@ def build_official_update_package(
     variation_end = ensure_contiguous(variation, START_MONTH, "INPC variação SIDRA")
     if set(index) != set(variation):
         raise ValueError("As séries de número-índice e variação do INPC têm coberturas diferentes.")
+    inpc_end = min(index_end, variation_end)
     minimum_end = ensure_contiguous(minimum_wage, START_MONTH, "Salário mínimo SGS 1619")
-    common_end = min(index_end, variation_end, minimum_end)
-    if common_end < START_MONTH:
-        raise ValueError("Não há período comum suficiente entre as séries oficiais.")
-
-    index = {key: value for key, value in index.items() if key <= common_end}
-    variation = {key: value for key, value in variation.items() if key <= common_end}
-    minimum_wage = {key: value for key, value in minimum_wage.items() if key <= common_end}
-    ceilings = build_ceiling_series(common_end)
-
-    snapshot = reference_date.strftime("%Y%m%d")
+    # Não reduzir salário mínimo e teto ao último mês publicado do INPC.
+    ceilings = build_ceiling_series(minimum_end)
+    snapshot = datetime.now().strftime("%Y%m%d_%H%M%S")
     datasets: list[dict[str, Any]] = []
 
     def add_dataset(
@@ -325,7 +319,7 @@ def build_official_update_package(
         "IBGE",
         "SIDRA/IBGE — Tabela 1736, INPC",
         SOURCE_SIDRA_TABLE,
-        START_MONTH, common_end,
+        START_MONTH, inpc_end,
         _csv_bytes(["competencia", "numero_indice", "variacao_mensal"], inpc_rows),
         "Série estatística oficial do IBGE; variável 2289 e variável 44 da tabela 1736.",
     )
@@ -341,7 +335,7 @@ def build_official_update_package(
         "Banco Central do Brasil",
         "BCB — SGS 1619, Salário mínimo",
         SOURCE_BCB_SERIES,
-        START_MONTH, common_end,
+        START_MONTH, minimum_end,
         _csv_bytes(["competencia", "valor_centavos"], minimum_rows),
         "Série oficial BCB/SGS 1619; valores nominais mensais.",
     )
@@ -357,7 +351,7 @@ def build_official_update_package(
     for code, description, range_start, range_end, source_url, basis in ceiling_groups:
         segment = {
             month: value for month, value in ceilings.items()
-            if range_start <= month <= min(range_end, common_end)
+            if range_start <= month <= min(range_end, minimum_end)
         }
         if not segment:
             continue
@@ -382,7 +376,7 @@ def build_official_update_package(
         "gerado_em": datetime.now().astimezone().isoformat(timespec="seconds"),
         "data_referencia_consulta": reference_date.isoformat(),
         "periodo_inicio_comum": START_MONTH,
-        "periodo_fim_comum": common_end,
+        "cobertura": {"inpc_fim": inpc_end, "salario_minimo_fim": minimum_end, "teto_rgps_fim": minimum_end},
         "observacoes": [
             "Os CSVs foram obtidos de fontes oficiais identificadas no próprio manifesto.",
             "A cobertura declarada é limitada ao período de cada arquivo; não certifica por si só todos os dados necessários ao cálculo de RMI.",
@@ -413,7 +407,7 @@ def build_official_update_package(
     return {
         "arquivo": str(target),
         "periodo_inicio": START_MONTH,
-        "periodo_fim": common_end,
+        "periodo_fim_inpc": inpc_end, "periodo_fim_salario_minimo": minimum_end, "periodo_fim_teto": minimum_end,
         "conjuntos": len(datasets),
         "registros_inpc": len(index),
         "registros_salario_minimo": len(minimum_wage),
