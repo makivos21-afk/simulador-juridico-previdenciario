@@ -8,7 +8,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Leitura de PDF CNIS pesquisável, preservação do original e SHA-256.
 - Extração de vínculos e competências com situação pendente de revisão.
 - Interface desktop para clientes, vínculos, competências, documentos, fontes e prévia de planejamento.
-- Seleção conservadora de vínculos C e remunerações revisadas.
+- Seleção conservadora de vínculos C e remunerações revisadas.\n- Registro de alíquotas, categorias e planos de contribuição; simulação nominal de diferença de 5%/11% para 20%, sem encargos nem validação de elegibilidade.
 - Regras urbanas gerais preliminares e parâmetros anuais de transição com fontes cadastradas.
 - Catálogo normativo e jurisprudencial versionado, com situação de homologação; atualização da regra especial permanente conforme ADI 6.309 (idade mínima declarada inconstitucional, embargos pendentes).
 - Importador CSV controlado de INPC, salário mínimo, teto RGPS e tábua de mortalidade.
@@ -33,7 +33,7 @@ Nenhum instalador Windows/macOS foi confirmado como gerado e testado nesta revis
 - Fator previdenciário ligado à tábua oficial integral e aos parâmetros legais por DER.
 - Direito adquirido completo, 85/95 histórico e transições com todos os requisitos e exceções.
 - Professor, aposentadoria especial, PcD, rural/híbrida e incapacidade como módulos completos de cálculo; a ADI 6.309 e os embargos pendentes exigem acompanhamento específico para o regime especial.
-- Complementação/agrupamento abaixo do mínimo, descarte com revalidação, DIB e atrasados. A soma mensal de remunerações concomitantes para carência/média está implementada de forma preliminar, ainda sem homologação do cálculo integral.
+- Complementação/agrupamento abaixo do mínimo com atualização, juros/multa e validação legal; descarte com revalidação; DIB e atrasados. A soma mensal de remunerações concomitantes para carência/média está implementada de forma preliminar, ainda sem homologação do cálculo integral.
 - Importação integral e conferência das séries históricas oficiais.
 - Validação do leitor em vários leiautes reais de CNIS e eventual OCR.
 - Teste da restauração com volumes grandes, arquivos reais anonimizados e interrupções controladas.
