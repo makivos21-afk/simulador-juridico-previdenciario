@@ -2,6 +2,11 @@ name: Pacotes de instalação
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - "SimuladorPrevidenciario/**"
+      - ".github/workflows/package-release.yml"
     tags:
       - "v*"
   workflow_dispatch:
