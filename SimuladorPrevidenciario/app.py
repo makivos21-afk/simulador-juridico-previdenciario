@@ -1229,7 +1229,7 @@ class PrevidenciarioApp:
             warning,
             text=("O banco contém teto RGPS mensal de 07/1994 a 12/2026 e salário mínimo mensal de 11/2019 a 12/2026, com vigências intranuais preservadas. "
                   "O pacote oficial ZIP permite atualizar INPC, salário mínimo e teto, mantendo a cobertura declarada de cada conjunto. Ainda faltam fatores oficiais "
-                  "mensais de atualização dos salários por DER, tábua integral de mortalidade e homologação dos módulos de cálculo. Por isso, RMI e fator previdenciário "
+                  "mensais de atualização dos salários por mês da DIB, tábua integral de mortalidade e homologação dos módulos de cálculo. Por isso, RMI e fator previdenciário "
                   "continuam bloqueados como resultado definitivo."),
             bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9), wraplength=980, justify="left",
         ).pack(anchor="w", pady=(6, 0))
