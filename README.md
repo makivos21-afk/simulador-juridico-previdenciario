@@ -37,7 +37,7 @@ A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o 
 
 ## Limitações que bloqueiam uso como cálculo definitivo
 
-- Séries históricas de INPC, salário mínimo, teto RGPS e tábua de mortalidade incompletas.
+- A série do INPC e a tábua de mortalidade ainda estão pendentes de importação/homologação. O teto RGPS está cadastrado mensalmente de 07/1994 a 12/2026; o salário mínimo, de 11/2019 a 12/2026.
 - RMI, fator previdenciário, descarte, DIB e atrasados ainda não homologados.
 - Regras de professor, especial, PcD, rural/híbrida e benefícios por incapacidade ainda não integradas como módulos completos; intercalamento por incapacidade é apenas uma triagem.
 - CNIS em layouts variados e PDFs somente imagem ainda precisam de validação adicional; OCR não está implementado.
