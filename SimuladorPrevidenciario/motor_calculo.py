@@ -289,7 +289,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                    regra_anual: Optional[dict]=None,
                    teto_por_competencia: Optional[dict[str,int]]=None,
                    fim_pbc: Optional[str]=None,
-                   pbc_marco_confirmado: bool=True) -> list[ResultadoRegra]:
+                   pbc_media_habilitada: bool=True) -> list[ResultadoRegra]:
     """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
 
     A elegibilidade é uma triagem baseada nos dados fornecidos. RMI só é exibida
@@ -369,7 +369,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         )
     )
     correction_complete = (
-        pbc_marco_confirmado
+        pbc_media_habilitada
         and bool(valid_salaries)
         and all(s.indice_correcao is not None for s in valid_salaries)
         and all(s.competencia in tetos for s in valid_salaries)
@@ -406,10 +406,11 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                 valor *= fator
             rmi = int(valor.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         observations = list(obs or [])
-        if not pbc_marco_confirmado:
+        if not pbc_media_habilitada:
             observations.append(
-                "Média corrigida e RMI bloqueadas: o marco legal de término do PBC não está confirmado "
-                "ou a data correspondente está ausente/incompatível com a data de referência."
+                "Média corrigida e RMI bloqueadas: o marco selecionado não possui cálculo de média "
+                "segregado para esta hipótese, ou a data do evento está ausente/incompatível. "
+                "Apenas a prévia de tempo e carência permanece disponível."
             )
         if not correction_complete:
             observations.append(
