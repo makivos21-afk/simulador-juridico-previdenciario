@@ -34,7 +34,7 @@ MPS_INDEX_URL = (
 MPS_ARCHIVE_BASE = (
     "https://www.gov.br/previdencia/pt-br/assuntos/previdencia-social/arquivos/"
 )
-FILENAME_RE = re.compile(r"fatores_de_atualizacao_(\d{2})_(\d{4})_art_33\.xlsx$", re.I)
+FILENAME_RE = re.compile(r"fatores_de_atualizacao_(\d{2})_(\d{4})_art_33\.xlsx", re.I)
 MONTHS = {
     "jan": 1, "janeiro": 1,
     "fev": 2, "fevereiro": 2,
@@ -131,9 +131,10 @@ def latest_mps_factor_url(
         host = (parsed.hostname or "").lower()
         if parsed.scheme != "https" or not (host == "gov.br" or host.endswith(".gov.br")):
             continue
-        month = reference_month_from_filename(Path(parsed.path).name) if FILENAME_RE.search(Path(parsed.path).name) else None
-        if not month:
+        match = FILENAME_RE.search(parsed.path)
+        if not match:
             continue
+        month = f"{int(match.group(2)):04d}-{int(match.group(1)):02d}"
         if not_after and month > not_after:
             continue
         candidates.append((month, url))
