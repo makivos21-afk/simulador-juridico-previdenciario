@@ -138,3 +138,40 @@ def test_rapidocr_local_carrega_modelos_e_executa_inferencia() -> None:
     assert result is not None
     assert hasattr(result, "txts")
     assert hasattr(result, "scores")
+
+def test_pdf_misto_com_texto_parcial_e_imagem_de_fundo_tambem_usa_ocr(tmp_path: Path, monkeypatch) -> None:
+    from io import BytesIO
+    from PIL import Image
+
+    pdf_path = tmp_path / "cnis-misto.pdf"
+    buffer = BytesIO()
+    Image.new("RGB", (600, 800), "white").save(buffer, format="PNG")
+
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_image(page.rect, stream=buffer.getvalue())
+    page.insert_text(
+        (35, 50),
+        "EXTRATO PREVIDENCIARIO CNIS " + ("TEXTO PARCIAL EXTRAIDO " * 8),
+    )
+    document.save(pdf_path)
+    document.close()
+
+    calls = []
+    monkeypatch.setattr(leitor_cnis, "_create_ocr_engine", lambda: object())
+
+    def fake_ocr(page, engine, page_number):
+        calls.append(page_number)
+        return "RELACOES PREVIDENCIARIAS 01/2020", []
+
+    monkeypatch.setattr(leitor_cnis, "_run_page_ocr", fake_ocr)
+
+    text, pages, warnings, ocr_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
+
+    assert pages == 1
+    assert len(text.replace(" ", "")) >= 80
+    assert calls == [1]
+    assert ocr_pages == [1]
+    assert "01/2020" in text
+    assert rejected == []
+    assert any("área relevante" in warning for warning in warnings)
