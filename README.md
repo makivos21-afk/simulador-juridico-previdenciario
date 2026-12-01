@@ -51,3 +51,5 @@ python app.py
 
 O uso normal da versão final deverá ocorrer pelo instalador nativo, sem exigir que o usuário final instale Python ou rode comandos.
 \n\nConsulte [STATUS_DO_PROJETO.md](STATUS_DO_PROJETO.md) para ver o que está implementado e o que ainda depende de homologação.\n
+
+Consulte também [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para localizar as fontes públicas do INPC, salário mínimo, teto e fatores de atualização. A série oficial do INPC ainda não foi carregada no banco do aplicativo.
