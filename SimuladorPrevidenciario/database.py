@@ -34,7 +34,7 @@ from typing import Any, Iterator, Optional, Sequence
 
 APP_FOLDER = "SimuladorPrevidenciario"
 DB_FILENAME = "simulador_previdenciario.sqlite3"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 DATA_ACESSO = "2026-12-01"
 
 
@@ -233,6 +233,21 @@ CREATE TABLE IF NOT EXISTS tabua_mortalidade (
     FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
     FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
 );
+
+CREATE TABLE IF NOT EXISTS fatores_correcao_salarios (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    competencia         TEXT NOT NULL,
+    data_referencia     TEXT NOT NULL,
+    fator_correcao      TEXT NOT NULL,
+    conjunto_id         INTEGER NOT NULL,
+    fonte_id            INTEGER NOT NULL,
+    observacoes         TEXT,
+    UNIQUE (competencia, data_referencia),
+    FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
+);
+CREATE INDEX IF NOT EXISTS idx_fatores_correcao_referencia
+    ON fatores_correcao_salarios(data_referencia, competencia);
 
 CREATE TABLE IF NOT EXISTS clientes (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
