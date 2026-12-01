@@ -124,14 +124,14 @@ def test_importacao_grava_fatores_por_mes_de_referencia_e_e_idempotente(tmp_path
     assert second["ja_estava_importado"] is True
 
 
-def test_localiza_exatamente_a_referencia_solicitada():
+def test_localiza_exatamente_a_referencia_solicitada_inclusive_download_endpoint():
     html = '''
-      <a href="/files/fatores_de_atualizacao_10_2026_art_33.xlsx">Outubro</a>
+      <a href="/files/fatores_de_atualizacao_10_2026_art_33.xlsx/@@download/file">Outubro</a>
       <a href="/files/fatores_de_atualizacao_11_2026_art_33.xlsx">Novembro</a>
     '''
-    assert mps_factor_url_for_reference(html, "2026-10").endswith(
-        "fatores_de_atualizacao_10_2026_art_33.xlsx"
-    )
+    url = mps_factor_url_for_reference(html, "2026-10")
+    assert "fatores_de_atualizacao_10_2026_art_33.xlsx" in url
+    assert url.endswith("@@download/file")
     with pytest.raises(MPSFactorError, match="não apresenta"):
         mps_factor_url_for_reference(html, "2026-09")
 
