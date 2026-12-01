@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import stat
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -25,7 +26,8 @@ def _safe_member(name: str) -> bool:
     if not name or "\\" in name:
         return False
     path = PurePosixPath(name)
-    return not path.is_absolute() and all(part not in ("", ".", "..") for part in path.parts)
+    return (not path.is_absolute() and not path.parts[0].endswith(":")
+            and all(part not in ("", ".", "..") for part in path.parts))
 
 
 def _sha256(data: bytes) -> str:
@@ -54,6 +56,8 @@ def validar_backup(arquivo: str | Path) -> dict[str, Any]:
                 raise BackupValidationError("O ZIP contém nomes de arquivos duplicados.")
             if any(not _safe_member(name) for name in names):
                 raise BackupValidationError("O ZIP contém caminho absoluto ou tentativa de saída da pasta.")
+            if any(stat.S_ISLNK(info.external_attr >> 16) for info in infos):
+                raise BackupValidationError("O ZIP contém link simbólico, que não é permitido em backups.")
 
             required = {"manifesto.json", "LEIA-ME.txt"}
             if not required.issubset(set(names)):
