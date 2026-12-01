@@ -1639,7 +1639,7 @@ class PrevidenciarioApp:
             "Esta tela é uma prévia de requisitos; não é parecer jurídico nem cálculo oficial do INSS.",
             f"Vínculos C usados na contagem urbana geral: {result['vinculos_selecionados']}.",
             f"Remunerações revisadas usadas na prévia de carência: {result['remuneracoes_revisadas']}.",
-            "RMI indisponível: fatores de correção monetária e séries oficiais completas ainda não foram integrados.",
+            "RMI indisponível nesta versão: mesmo com fatores importados, tetos, ajustes posteriores a 2019 e regras de cálculo ainda exigem homologação integral.",
         ] + result["avisos"]
         self.calc_warnings.configure(state="normal")
         self.calc_warnings.delete("1.0", "end")
