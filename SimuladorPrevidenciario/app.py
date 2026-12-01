@@ -1236,13 +1236,14 @@ class PrevidenciarioApp:
 
         fields = [
             {"key": "tipo", "label": "Tipo de tabela", "type": "combo",
-             "values": ["INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS", "TABUA_MORTALIDADE"],
+             "values": ["INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS", "TABUA_MORTALIDADE", "FATOR_CORRECAO_SALARIOS"],
              "default": "INPC_MENSAL"},
             {"key": "codigo_conjunto", "label": "Código do conjunto"},
             {"key": "versao", "label": "Versão (ex.: 2026-v1)"},
             {"key": "descricao", "label": "Descrição"},
             {"key": "periodo_inicio", "label": "Período inicial (AAAA-MM ou ano)"},
             {"key": "periodo_fim", "label": "Período final (AAAA-MM ou ano)"},
+            {"key": "data_referencia", "label": "Mês de referência do fator (AAAA-MM; só para fatores)"},
             {"key": "orgao", "label": "Órgão oficial"},
             {"key": "titulo_fonte", "label": "Título da publicação"},
             {"key": "url_fonte", "label": "URL oficial HTTPS"},
