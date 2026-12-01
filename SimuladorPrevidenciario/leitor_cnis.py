@@ -293,7 +293,7 @@ def _create_ocr_engine() -> Any:
     try:
         return RapidOCR(
             params={
-                "Det.lang_type": "multi",
+                "Det.lang_type": "pt",
                 "Det.model_type": ModelType.SMALL,
                 "Det.ocr_version": OCRVersion.PPOCRV6,
                 "Rec.lang_type": "pt",
