@@ -145,6 +145,9 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "vinculos_selecionados": int(result.get("vinculos_selecionados") or 0),
         "vinculos_pendentes": int(result.get("vinculos_pendentes") or 0),
         "remuneracoes_revisadas": int(result.get("remuneracoes_revisadas") or 0),
+        "competencias_pendentes_revisao": int(result.get("competencias_pendentes_revisao") or 0),
+        "competencias_sem_salario_identificado": int(result.get("competencias_sem_salario_identificado") or 0),
+        "competencias_excluidas": int(result.get("competencias_excluidas") or 0),
         "mes_referencia_fatores": result.get("mes_referencia_fatores"),
         "fim_pbc": result.get("fim_pbc"),
         "pbc_marco": result.get("pbc_marco"),
@@ -2032,6 +2035,8 @@ class PrevidenciarioApp:
             "Esta tela é uma prévia de requisitos; não é parecer jurídico nem cálculo oficial do INSS.",
             f"Vínculos C usados na contagem urbana geral: {result['vinculos_selecionados']}.",
             f"Remunerações revisadas usadas na prévia de carência: {result['remuneracoes_revisadas']}.",
+            f"Competências pendentes de revisão: {result.get('competencias_pendentes_revisao', 0)}.",
+            f"Competências sem salário de contribuição identificado: {result.get('competencias_sem_salario_identificado', 0)}; não entram na carência nem na média.",
             "RMI indisponível nesta versão: mesmo com fatores importados, tetos, ajustes posteriores a 2019 e regras de cálculo ainda exigem homologação integral.",
         ] + result["avisos"]
         self.calc_warnings.configure(state="normal")
@@ -2162,6 +2167,7 @@ class PrevidenciarioApp:
                 f"Tempo: {snapshot.get('tempo_dias', 0)} dias ({snapshot.get('tempo_anos_decimal', '0')} anos)",
                 f"Idade: {age[0]}a {age[1]}m {age[2]}d | Carência: {snapshot.get('carencia_meses', 0)} meses",
                 f"Vínculos selecionados: {snapshot.get('vinculos_selecionados', 0)} | Pendentes: {snapshot.get('vinculos_pendentes', 0)}",
+                f"Competências revisadas: {snapshot.get('remuneracoes_revisadas', 0)} | Pendentes: {snapshot.get('competencias_pendentes_revisao', 0)} | Sem salário identificado: {snapshot.get('competencias_sem_salario_identificado', 0)} | Excluídas: {snapshot.get('competencias_excluidas', 0)}",
                 "",
                 "REGRAS:",
             ]
