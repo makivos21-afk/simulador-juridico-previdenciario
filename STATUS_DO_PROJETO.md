@@ -16,6 +16,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Gerador/importador de pacote ZIP para INPC, salário mínimo e teto, com validação de SHA-256, fonte HTTPS, importação em cópia temporária e backup antes da substituição.
 - Triagem de benefícios por incapacidade (31, 32, 91 e 92), com separação de recolhimentos facultativos concomitantes e precedentes STF/STJ cadastrados.
 - Relatório PDF preliminar.
+- O relatório PDF preliminar informa as faixas e contagens efetivamente cadastradas para INPC, salário mínimo, teto RGPS e fatores MPS por referência, sem inferir completude apenas por datas inicial/final. Distingue o INPC estatístico dos fatores MPS e mantém a RMI bloqueada no PDF até homologação jurídica e matemática.
 - Backup completo, validador e restauração assistida com cópia de segurança e rollback.
 - Workflow Python no GitHub Actions; a execução anterior de referência registrou 53 testes aprovados, mas os testes acrescentados depois dessa referência ainda não têm resultado atual confirmado.
 - Script de build Windows com PyInstaller e Inno Setup; configuração do instalador com registro de desinstalação, atalhos e preservação de dados por padrão.
