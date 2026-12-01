@@ -61,7 +61,7 @@ def _import_factor(database, tmp_path, factor="1,234567", data_referencia="2026-
     )
 
 
-def test_analise_cliente_carrega_fator_por_competencia_e_der(tmp_path):
+def test_analise_cliente_carrega_fator_por_competencia_e_mes_da_dib_provisorio(tmp_path):
     database, client_id = _client_with_one_salary(tmp_path)
     _import_factor(database, tmp_path)
 
@@ -70,6 +70,8 @@ def test_analise_cliente_carrega_fator_por_competencia_e_der(tmp_path):
     assert result["mes_referencia_fatores"] == "2026-12"
     assert result["fatores_correcao_disponiveis"] == 1
     assert result["fatores_correcao_ausentes"] == []
+    assert result["fim_pbc"] == "2026-11-30"
+    assert any("Marco do PBC usado nesta prévia" in warning for warning in result["avisos"])
 
 
 def test_analise_cliente_avisa_quando_fator_historico_nao_existe(tmp_path):
