@@ -808,9 +808,12 @@ def save_to_database(
             cursor = conn.execute(
                 """INSERT INTO vinculos
                    (cliente_id, categoria, empregador, cnpj, nit_pis_pasep,
-                    data_inicio, data_fim, tipo_filiado, indicador_cnis,
-                    incluir_calculo, status_revisao, observacoes, criado_em, atualizado_em)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'PENDENTE_CONFERENCIA', ?, ?, ?)""",
+                    data_inicio, data_fim, tipo_filiado, especie_beneficio,
+                    situacao_beneficio, sequencia_cnis, confianca_extracao,
+                    indicador_cnis, incluir_calculo, status_revisao,
+                    observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0,
+                           'PENDENTE_CONFERENCIA', ?, ?, ?)""",
                 (
                     int(cliente_id),
                     "COMUM" if link.natureza_registro == "VINCULO" else link.natureza_registro,
@@ -820,6 +823,10 @@ def save_to_database(
                     link.data_inicio,
                     link.data_fim,
                     link.tipo_filiado,
+                    link.especie_beneficio,
+                    link.situacao_beneficio,
+                    link.sequencia,
+                    link.confianca,
                     ", ".join(link.indicadores) if link.indicadores else None,
                     observations,
                     now,
