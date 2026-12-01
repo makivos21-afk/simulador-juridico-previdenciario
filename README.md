@@ -19,7 +19,7 @@ O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está c
 - Catálogo normativo/jurisprudencial versionado, incluindo ADI 6.309 do STF com embargos pendentes, e importador CSV controlado de bases oficiais.
 - Séries mensais locais de teto RGPS de 07/1994 a 12/2026 e salário mínimo de 11/2019 a 12/2026, com fontes e vigências intranuais.
 - Geração de pacote oficial ZIP para INPC, salário mínimo e teto, com validação de fontes, cobertura e SHA-256, e importação transacional com backup de segurança.
-- Fatores oficiais de correção por competência e mês da DER: estrutura de banco, importador e leitura integrados, mas nenhuma série completa foi importada.
+- Importador de planilhas XLSX dos fatores oficiais MPS, por mês de referência da DER, com validação de continuidade, checksum e backup antes da substituição. A planilha real do MPS para referência 11/2026 foi validada no GitHub Actions em 01/12/2026: 388 competências de 07/1994 a 10/2026, sem lacunas.
 - Relatório PDF preliminar.
 - Backup completo, validação e restauração assistida com cópia de segurança e tentativa de rollback.
 - Triagem de benefícios por incapacidade, inclusive destaque de recolhimentos facultativos concomitantes.
@@ -53,4 +53,4 @@ Consulte [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para os formatos
 
 - Pacote offline de séries oficiais gerado por GitHub Actions: INPC, salário mínimo e teto RGPS, com manifesto e SHA-256.
 
-Cobertura do pacote gerado em 01/12/2026: INPC de 1994-07 a 2026-10; salário mínimo e teto RGPS de 1994-07 a 2026-12. O pacote é separado do instalador e precisa ser importado no aplicativo pela opção **Bases e regras → Atualizar séries oficiais (ZIP)**. A importação cria backup do banco e documentos antes de substituir a base local. Fatores mensais MPS não estão incluídos neste pacote.
+Cobertura do pacote gerado em 01/12/2026: INPC de 1994-07 a 2026-10; salário mínimo e teto RGPS de 1994-07 a 2026-12. O pacote é separado do instalador e precisa ser importado no aplicativo pela opção **Bases e regras → Atualizar séries oficiais (ZIP)**. A importação cria backup do banco e documentos antes de substituir a base local. Fatores mensais MPS não estão incluídos no pacote ZIP geral. O aplicativo possui ação separada para buscar a planilha mais recente no portal do MPS; cada mês de referência deve ser importado separadamente e a validação real da planilha ainda está pendente.

@@ -28,6 +28,7 @@ from integracao_calculos import analisar_cliente
 from gerador_pdf import gerar_relatorio_previdenciario
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
+from atualizador_fatores_mps import consultar_links_mps, importar_fatores_mps
 from pacote_bases import importar_pacote_bases, validar_pacote_bases, PackageValidationError
 from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
 
@@ -1214,6 +1215,7 @@ class PrevidenciarioApp:
         ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
         ttk.Button(source_bar, text="Importar tabela oficial CSV", command=self._import_reference_table_csv).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Atualizar séries oficiais (ZIP)", command=self._import_official_package).pack(side="left", padx=(8, 0))
+        ttk.Button(source_bar, text="Atualizar fatores oficiais MPS", command=self._update_mps_factors).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Catálogo jurídico", command=self._show_legal_catalog).pack(side="left", padx=(8, 0))
         tree.bind("<Double-1>", lambda _event: self._open_reference_source(tree))
         warning = tk.Frame(page, bg="#FFF7E6", highlightbackground="#F0D69B", highlightthickness=1, padx=16, pady=14)
@@ -1302,6 +1304,93 @@ class PrevidenciarioApp:
             f"Backup de segurança:\n{backup}\n\n"
             "A atualização não libera RMI automaticamente. Fatores MPS, tetos de cada período e "
             "homologação das fórmulas ainda precisam ser conferidos.",
+            parent=self.root,
+        )
+
+    def _update_mps_factors(self) -> None:
+        """Baixa a planilha mais recente do MPS e importa snapshot por mês da DER."""
+        approved = messagebox.askyesno(
+            "Atualizar fatores oficiais do MPS",
+            "O aplicativo consultará somente o portal oficial do Ministério da Previdência "
+            "e permitirá escolher o mês de referência da planilha de fatores do salário-de-benefício. "
+            "Nenhum dado de cliente, CNIS ou documento será enviado.\n\n"
+            "A atualização depende de conexão com a internet. Deseja continuar?",
+            parent=self.root,
+        )
+        if not approved:
+            return
+
+        try:
+            links = consultar_links_mps()
+            if not links:
+                raise ValueError("O portal oficial não disponibilizou planilhas mensais reconhecíveis.")
+            available_months = sorted(links, reverse=True)
+            dialog = FormDialog(
+                self.root,
+                "Escolher mês de referência dos fatores",
+                [{
+                    "key": "referencia",
+                    "label": "Mês da DER a atualizar",
+                    "type": "combo",
+                    "values": available_months,
+                    "default": available_months[0],
+                }],
+            )
+            self.root.wait_window(dialog)
+            if not dialog.result:
+                return
+            reference = dialog.result["referencia"]
+            url = links[reference]
+            with self.db.connection() as conn:
+                existing = int(conn.execute(
+                    "SELECT COUNT(*) FROM fatores_correcao_salarios WHERE data_referencia=?",
+                    (reference,),
+                ).fetchone()[0])
+
+            replace = False
+            if existing:
+                replace = messagebox.askyesno(
+                    "Revisar fatores já cadastrados",
+                    f"Já existem {existing} fatores para a referência {reference}. "
+                    "Deseja substituir integralmente essa referência pela planilha oficial mais recente?",
+                    icon="warning",
+                    parent=self.root,
+                )
+                if not replace:
+                    return
+
+            backup_dir = self.db.db_path.parent / "backups"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup_path = backup_dir / f"pre_fatores_mps_{reference}_{stamp}.sqlite3"
+            self.db.backup_database(backup_path)
+
+            result = importar_fatores_mps(
+                self.db,
+                reference,
+                url_fonte=url,
+                substituir=replace,
+            )
+        except Exception as exc:
+            messagebox.showerror(
+                "Atualização dos fatores não concluída",
+                f"Nenhuma atualização foi confirmada. Confira a conexão e a estrutura da planilha oficial.\n\n"
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        self.show_regras()
+        messagebox.showinfo(
+            "Fatores oficiais MPS importados",
+            f"Referência da tabela: {result['data_referencia']}\n"
+            f"Competências: {result['registros_importados']}\n"
+            f"Período coberto: {result['periodo_inicio']} a {result['periodo_fim']}\n"
+            f"SHA-256: {result['sha256']}\n\n"
+            f"Backup anterior: {backup_path}\n\n"
+            "A tabela importada vale para o mês de referência indicado. "
+            "Outras DERs exigem a planilha do respectivo mês, e a RMI continua sujeita "
+            "à conferência dos demais requisitos e fórmulas.",
             parent=self.root,
         )
 
