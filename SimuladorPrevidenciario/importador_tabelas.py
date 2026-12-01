@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 from database import Database
 
-TIPOS = {"INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS", "TABUA_MORTALIDADE"}
+TIPOS = {"INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS", "TABUA_MORTALIDADE", "FATOR_CORRECAO_SALARIOS"}
 
 
 def _decimal(value: Any, label: str) -> Decimal:
@@ -118,6 +118,7 @@ def importar_tabela_csv(
     titulo_fonte: str,
     url_fonte: str,
     data_publicacao: str | None = None,
+    data_referencia: str | None = None,
     fundamento_legal: str | None = None,
     base_indice: str = "1993-12=100",
     oficial: bool = False,
@@ -149,7 +150,31 @@ def importar_tabela_csv(
     rows, checksum = _read_csv(source_path)
     prepared: list[dict[str, Any]] = []
 
-    if tipo in {"INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS"}:
+    if tipo == "FATOR_CORRECAO_SALARIOS":
+        reference_month = _competence(data_referencia or "")
+        expected = _months_between(periodo_inicio, periodo_fim)
+        seen: set[str] = set()
+        for row in rows:
+            comp = _competence(row.get("competencia", ""))
+            if comp in seen:
+                raise ValueError(f"Competência duplicada no CSV: {comp}.")
+            seen.add(comp)
+            factor = _decimal(row.get("fator_correcao"), "fator_correcao")
+            if factor <= 0 or factor > Decimal("1000000"):
+                raise ValueError(f"Fator de correção fora do intervalo permitido na linha {row['_linha']}.")
+            prepared.append({"competencia": comp, "fator_correcao": factor})
+        prepared.sort(key=lambda item: item["competencia"])
+        actual = [item["competencia"] for item in prepared]
+        if actual != expected:
+            missing = sorted(set(expected) - set(actual))
+            extra = sorted(set(actual) - set(expected))
+            raise ValueError(
+                "A cobertura mensal dos fatores não corresponde ao período declarado. "
+                f"Competências ausentes: {missing[:8] or 'nenhuma'}. "
+                f"Fora do período: {extra[:8] or 'nenhuma'}."
+            )
+        period_start, period_end = expected[0], expected[-1]
+    elif tipo in {"INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS"}:
         expected = _months_between(periodo_inicio, periodo_fim)
         seen: set[str] = set()
         for row in rows:
@@ -246,7 +271,37 @@ def importar_tabela_csv(
             (codigo_conjunto, versao),
         ).fetchone()["id"])
 
-        if tipo in {"INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS"}:
+        if tipo == "FATOR_CORRECAO_SALARIOS":
+            if not data_referencia:
+                raise ValueError("Informe o mês de referência da tabela de atualização (AAAA-MM).")
+            reference_month = _competence(data_referencia)
+            competencies = [item["competencia"] for item in prepared]
+            placeholders = ",".join("?" for _ in competencies)
+            existing = int(conn.execute(
+                f"SELECT COUNT(*) FROM fatores_correcao_salarios WHERE data_referencia=? "
+                f"AND competencia IN ({placeholders})",
+                [reference_month, *competencies],
+            ).fetchone()[0]) if competencies else 0
+            if existing and not substituir_competencias:
+                raise ValueError(
+                    f"{existing} fator(es) já existem para a referência {reference_month}. "
+                    "Confirme explicitamente a substituição para importar uma revisão."
+                )
+            for item in prepared:
+                conn.execute(
+                    """INSERT INTO fatores_correcao_salarios
+                       (competencia, data_referencia, fator_correcao, conjunto_id, fonte_id, observacoes)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(competencia, data_referencia) DO UPDATE SET
+                         fator_correcao=excluded.fator_correcao,
+                         conjunto_id=excluded.conjunto_id,
+                         fonte_id=excluded.fonte_id,
+                         observacoes=excluded.observacoes""",
+                    (item["competencia"], reference_month, str(item["fator_correcao"]),
+                     dataset_id, source_id,
+                     f"Conjunto {codigo_conjunto}/{versao}; SHA-256 {checksum}."),
+                )
+        elif tipo in {"INPC_MENSAL", "SALARIO_MINIMO", "TETO_RGPS"}:
             table = {"INPC_MENSAL": "inpc_mensal", "SALARIO_MINIMO": "salario_minimo", "TETO_RGPS": "teto_rgps"}[tipo]
             competencies = [item["competencia"] for item in prepared]
             placeholders = ",".join("?" for _ in competencies)
@@ -300,5 +355,6 @@ def importar_tabela_csv(
     return {
         "tipo": tipo, "conjunto_id": dataset_id, "codigo": codigo_conjunto, "versao": versao,
         "registros_importados": len(prepared), "periodo_inicio": period_start, "periodo_fim": period_end,
+        "data_referencia": data_referencia if tipo == "FATOR_CORRECAO_SALARIOS" else None,
         "completo_no_periodo_declarado": True, "sha256": checksum, "status": dataset_status,
     }
