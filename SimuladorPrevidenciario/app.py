@@ -576,7 +576,26 @@ class PrevidenciarioApp:
             {"key": "data_nascimento", "label": "Data de nascimento", "hint": "Formato AAAA-MM-DD. Ex.: 1965-04-23."},
             {"key": "sexo", "label": "Sexo para regras previdenciárias", "type": "combo", "values": ["M", "F", "NAO_INFORMADO"], "default": "NAO_INFORMADO"},
             {"key": "der", "label": "DER (opcional)", "hint": "Data de entrada do requerimento: AAAA-MM-DD."},
-            {"key": "dib", "label": "DIB (opcional)"},
+            {"key": "dib", "label": "DIB (opcional)", "hint": "Data de início do benefício: AAAA-MM-DD."},
+            {
+                "key": "pbc_marco",
+                "label": "Marco legal do PBC — IN 128/2022, art. 222",
+                "type": "combo",
+                "values": [
+                    "DER", "DAT", "DII", "ACIDENTE",
+                    "DIREITO_ADQUIRIDO_EC20",
+                    "DIREITO_ADQUIRIDO_LEI9876",
+                    "DIREITO_ADQUIRIDO_EC103",
+                    "DIREITO_ADQUIRIDO_DICB",
+                ],
+                "default": "DER",
+                "hint": "Para benefício por incapacidade, avalie DII ou DAT (se empregado e DII anterior à DAT). Para direito adquirido, selecione a data legal correspondente.",
+            },
+            {
+                "key": "pbc_data",
+                "label": "Data do marco do PBC (quando exigida)",
+                "hint": "Informe AAAA-MM-DD para DAT, DII, acidente ou DICB. As datas da EC 20, Lei 9.876 e EC 103 são preenchidas automaticamente.",
+            },
             {"key": "observacoes", "label": "Observações", "type": "text"},
         ]
         initial = dict(client or {})
@@ -595,7 +614,10 @@ class PrevidenciarioApp:
                 nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
-                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"), observacoes=str(data.get("observacoes", "")),
+                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
+                pbc_marco=str(data.get("pbc_marco", "DER")),
+                pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
+                observacoes=str(data.get("observacoes", "")),
             )
             self._set_client(client_id)
             messagebox.showinfo("Cadastro concluído", "Cliente cadastrado com sucesso.", parent=self.root)
@@ -628,7 +650,10 @@ class PrevidenciarioApp:
                 client_id, nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
-                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"), observacoes=str(data.get("observacoes", "")),
+                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
+                pbc_marco=str(data.get("pbc_marco", "DER")),
+                pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
+                observacoes=str(data.get("observacoes", "")),
             )
             if self.selected_client_id == client_id:
                 self._set_client(client_id)
