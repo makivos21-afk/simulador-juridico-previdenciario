@@ -102,7 +102,7 @@ RULES = [
                    "regra_idade_exige_deficiencia_no_mesmo_periodo": True,
                    "avaliacao": "MEDICA_E_FUNCIONAL",
                    "calculo": {"tempo": "100% do salario de beneficio", "idade": "70% + 1% por grupo de 12 contribuicoes", "fator": "aplicavel somente se mais vantajoso"}}
-    },,
+    },
 
     {
         "codigo": "RGPS_PROFESSOR_TRANSICAO_PONTOS_ART15_PAR3", "norma": "PLANALTO_EC103_2019",
