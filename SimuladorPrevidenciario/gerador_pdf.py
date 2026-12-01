@@ -125,6 +125,26 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
                FROM remuneracoes WHERE cliente_id=?""", (client_id,)
         ).fetchone()
 
+        base_stats = {}
+        for key, table in (
+            ("INPC", "inpc_mensal"),
+            ("salário mínimo", "salario_minimo"),
+            ("teto RGPS", "teto_rgps"),
+        ):
+            row = conn.execute(
+                f"SELECT COUNT(*) AS total, MIN(competencia) AS inicio, MAX(competencia) AS fim FROM {table}"
+            ).fetchone()
+            base_stats[key] = dict(row)
+        factor_row = conn.execute(
+            """SELECT COUNT(*) AS total, MIN(competencia) AS inicio, MAX(competencia) AS fim
+               FROM fatores_correcao_salarios WHERE data_referencia=?""",
+            (result.get("mes_referencia_fatores") or "",),
+        ).fetchone()
+        base_stats["fatores_mps"] = dict(factor_row)
+        mortality_count = int(conn.execute(
+            "SELECT COUNT(*) FROM tabua_mortalidade"
+        ).fetchone()[0])
+
     age_y, age_m, age_d = result["idade"]
     first_affiliation = _fmt_date(result.get("primeira_filiacao"))
     first_confirmed = _fmt_date(result.get("primeira_filiacao_confirmada"))
@@ -316,9 +336,50 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
 
     story.append(_p("Pendências, limitações e alertas", styles["section"]))
     warnings = list(result["avisos"])
+
+    reference_month = result.get("mes_referencia_fatores") or "não identificada"
+    factor_count = int(base_stats["fatores_mps"]["total"] or 0)
+    missing_factors = len(result.get("fatores_correcao_ausentes") or [])
+    if factor_count == 0:
+        mps_status = (
+            f"Não há fatores oficiais MPS importados para a referência {reference_month}. "
+            "A importação da tabela correspondente à DIB é uma etapa necessária, mas não libera a RMI."
+        )
+    elif missing_factors:
+        mps_status = (
+            f"Há {factor_count} fator(es) oficiais MPS cadastrados para a referência {reference_month}, "
+            f"mas {missing_factors} competência(s) do PBC continuam sem fator nesta prévia."
+        )
+    else:
+        factor_start = _fmt_date(f"{base_stats['fatores_mps']['inicio']}-01") if base_stats["fatores_mps"]["inicio"] else "—"
+        factor_end = _fmt_date(f"{base_stats['fatores_mps']['fim']}-01") if base_stats["fatores_mps"]["fim"] else "—"
+        mps_status = (
+            f"Há {factor_count} fator(es) oficiais MPS cadastrados para a referência {reference_month}, "
+            f"entre {factor_start} e {factor_end}. A presença dos fatores não equivale à homologação do cálculo."
+        )
+
+    def _registered_range(info: dict[str, Any]) -> str:
+        total = int(info.get("total") or 0)
+        if not total:
+            return "sem registros"
+        return f"{total} registros, de {info.get('inicio') or '—'} a {info.get('fim') or '—'}"
+
+    coverage = (
+        "Faixas cadastradas nas bases locais (a quantidade e as datas inicial/final não certificam, "
+        "isoladamente, a completude de cada série): "
+        f"INPC: {_registered_range(base_stats['INPC'])}; "
+        f"salário mínimo: {_registered_range(base_stats['salário mínimo'])}; "
+        f"teto RGPS: {_registered_range(base_stats['teto RGPS'])}; "
+        f"tábua de mortalidade: {mortality_count} registros; "
+        f"fatores MPS na referência {reference_month}: {factor_count} registros."
+    )
     warnings.extend([
-        "A RMI não foi calculada neste relatório porque a base não dispõe de fatores de correção monetária completos por competência.",
-        "As bases históricas de INPC, salário mínimo, teto do RGPS e tábua de mortalidade ainda são parciais. Não use esta prévia como cálculo final de benefício.",
+        "A RMI não foi calculada neste relatório e permanece bloqueada nesta versão. Mesmo com fatores oficiais importados, "
+        "o marco do PBC/DIB, coeficientes, ajustes posteriores a 2019 e fórmulas de cada regra precisam de homologação "
+        "jurídica e matemática antes de exibir um valor.",
+        mps_status,
+        coverage,
+        "O INPC é uma série estatística mensal e não substitui os fatores de atualização das contribuições publicados pelo MPS.",
         "As regras especiais, professor, atividade rural/híbrida, PcD, benefícios por incapacidade, complementações e agrupamentos exigem módulos próprios e não são resolvidos por esta prévia urbana geral.",
         "Vínculos e remunerações importados do CNIS devem ser comparados com documentos e corrigidos antes de qualquer conclusão.",
     ])
