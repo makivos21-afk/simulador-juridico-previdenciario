@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from database import Database
 
@@ -121,8 +122,15 @@ def importar_tabela_csv(
         raise ValueError(f"Tipo não suportado. Escolha: {', '.join(sorted(TIPOS))}.")
     if not oficial:
         raise ValueError("A fonte precisa ser explicitamente identificada como oficial.")
-    if not re.match(r"^https://", url_fonte.strip(), re.IGNORECASE):
-        raise ValueError("Informe o endereço HTTPS da fonte oficial.")
+    parsed_url = urlparse(url_fonte.strip())
+    host = (parsed_url.hostname or "").lower()
+    if parsed_url.scheme.lower() != "https" or not (host == "gov.br" or host.endswith(".gov.br")):
+        raise ValueError("A fonte deve usar HTTPS e domínio oficial terminado em gov.br.")
+    if data_publicacao:
+        try:
+            datetime.fromisoformat(data_publicacao)
+        except ValueError as exc:
+            raise ValueError("Data de publicação inválida. Use AAAA-MM-DD.") from exc
     if any(not str(item).strip() for item in (codigo_conjunto, versao, descricao, orgao, titulo_fonte)):
         raise ValueError("Código, versão, descrição, órgão e título da fonte são obrigatórios.")
 
