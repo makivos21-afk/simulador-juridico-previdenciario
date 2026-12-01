@@ -33,8 +33,6 @@ from fatores_mps import (
     baixar_ultima_planilha_mps,
     importar_planilha_mps,
     parse_mps_factor_xlsx,
-    reference_month_from_filename,
-    MPS_ARCHIVE_BASE,
     MPSFactorError,
 )
 from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
@@ -1238,60 +1236,46 @@ class PrevidenciarioApp:
         ).pack(anchor="w", pady=(6, 0))
 
     def _import_mps_factors(self) -> None:
-        """Baixa a tabela mais recente do MPS ou importa XLSX oficial salvo localmente."""
-        from urllib.parse import urlparse
-
-        use_download = messagebox.askyesno(
+        """Baixa e importa a tabela mais recente publicada no catálogo oficial do MPS."""
+        approved_download = messagebox.askyesno(
             "Fatores oficiais MPS",
             "Deseja consultar o catálogo oficial do Ministério da Previdência e baixar a planilha mais recente?\n\n"
-            "A atualização exige conexão com a internet. Nenhum dado de cliente será enviado.\n\n"
-            "Escolha NÃO para selecionar uma planilha XLSX do MPS que já esteja salva no computador.",
+            "A atualização exige conexão com a internet. Nenhum dado de cliente será enviado.",
             parent=self.root,
         )
-        try:
-            if use_download:
-                reference, source_url, payload = baixar_ultima_planilha_mps(
-                    not_after=date.today().strftime("%Y-%m")
-                )
-                filename = Path(urlparse(source_url).path).name
-            else:
-                path = filedialog.askopenfilename(
-                    parent=self.root,
-                    title="Selecionar planilha oficial de fatores do MPS",
-                    filetypes=[("Planilha MPS Excel", "*.xlsx"), ("Todos os arquivos", "*.*")],
-                )
-                if not path:
-                    return
-                filename = Path(path).name
-                reference = reference_month_from_filename(filename)
-                payload = Path(path).read_bytes()
-                source_url = MPS_ARCHIVE_BASE + filename
+        if not approved_download:
+            return
 
+        try:
+            reference, source_url, payload = baixar_ultima_planilha_mps(
+                not_after=date.today().strftime("%Y-%m")
+            )
+            filename = Path(source_url.split("?", 1)[0]).name
             factors = parse_mps_factor_xlsx(payload, reference_month=reference)
         except (MPSFactorError, OSError, ValueError) as exc:
             messagebox.showerror(
                 "Planilha MPS recusada",
-                "A planilha não passou pela conferência. Nenhum fator foi importado.\n\n"
+                "Não foi possível validar a tabela mais recente. Nenhum fator foi importado.\n\n"
                 f"{exc}",
                 parent=self.root,
             )
             return
 
         start, end = min(factors), max(factors)
-        approved = messagebox.askyesno(
+        confirmed = messagebox.askyesno(
             "Confirmar fatores oficiais",
             f"Fonte: Ministério da Previdência Social\n"
             f"Referência: {reference}\n"
             f"Competências: {start} a {end}\n"
             f"Fatores identificados: {len(factors)}\n"
             f"Arquivo: {filename}\n\n"
-            "A tabela será vinculada exclusivamente ao mês de referência informado. "
-            "Se já existir uma versão para essa referência, o aplicativo pedirá confirmação antes de substituí-la.\n\n"
+            "A planilha foi identificada no catálogo oficial e passou pela validação de "
+            "estrutura, continuidade mensal e valores positivos.\n\n"
             "Deseja importar?",
             icon="warning",
             parent=self.root,
         )
-        if not approved:
+        if not confirmed:
             return
 
         try:
@@ -1312,7 +1296,7 @@ class PrevidenciarioApp:
                 message
                 + "\n\nDeseja substituir explicitamente os fatores atualmente cadastrados para "
                 + reference
-                + "? A versão e o checksum da nova planilha ficarão registrados.",
+                + "? O novo XLSX terá uma versão e checksum próprios no histórico.",
                 icon="warning",
                 parent=self.root,
             )
@@ -1356,8 +1340,8 @@ class PrevidenciarioApp:
             f"SHA-256 da planilha: {result['sha256_xlsx']}\n"
             f"Fonte oficial: {result['url_fonte']}\n\n"
             "A tabela foi cadastrada para a referência mensal informada. "
-            "A importação, isoladamente, não libera RMI: ainda é necessária a validação dos cálculos, "
-            "do divisor, do PBC, dos tetos, dos ajustes ao mínimo e das regras da modalidade.",
+            "Isso não libera RMI automaticamente: ainda é necessária a validação do PBC, "
+            "divisor, tetos, salários abaixo do mínimo e regras da modalidade.",
             parent=self.root,
         )
 
