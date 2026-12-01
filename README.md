@@ -11,7 +11,8 @@ O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está c
 ## Funcionalidades existentes
 
 - Cadastro local de clientes.
-- Importação de CNIS PDF pesquisável, preservação do original e hash SHA-256.
+- Importação de CNIS PDF pesquisável e digitalizado, com OCR local em português por página, preservação do original e hash SHA-256.
+- Linhas de OCR abaixo de 90% não entram na extração estruturada; são registradas para auditoria. Resultados de OCR ficam com confiança máxima MÉDIA e exigem revisão.
 - Revisão manual de vínculos, competências, salários, alíquota, categoria/plano contributivo e indicadores.
 - Simulação exclusivamente aritmética de diferença nominal de 5%/11% para 20%, sem juros/multa e sem validação automática da elegibilidade.
 - Soma de remunerações concomitantes por competência para carência e média, com bloqueio conservador quando faltam dados mínimos.
@@ -33,7 +34,7 @@ Não publique CNIS reais, CPF, dados pessoais, banco SQLite, backups ou document
 
 ## Empacotamento
 
-A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o Inno Setup. O workflow `.github/workflows/package-release.yml` prepara artefatos Windows e macOS em runners próprios quando há alterações relevantes na branch principal, por execução manual ou tag de versão.
+A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o Inno Setup. O workflow `.github/workflows/package-release.yml` prepara artefatos Windows e macOS em runners próprios quando há alterações relevantes na branch principal, por execução manual ou tag de versão. Os builds incluem RapidOCR e ONNX Runtime para processar páginas digitalizadas localmente.
 
 **Instalador Windows 0.5.0-dev gerado com sucesso em 01/12/2026** pelo GitHub Actions (execução [46729082578](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46729082578)). O artefato está disponível na execução em Actions. A compilação passou, mas ainda falta homologar instalação, atualização e desinstalação em Windows limpo. O pacote macOS dessa execução ainda não foi concluído. As versões não são assinadas/notarizadas.
 
