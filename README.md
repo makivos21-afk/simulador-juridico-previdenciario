@@ -50,3 +50,4 @@ python app.py
 ```
 
 O uso normal da versão final deverá ocorrer pelo instalador nativo, sem exigir que o usuário final instale Python ou rode comandos.
+\n\nConsulte [STATUS_DO_PROJETO.md](STATUS_DO_PROJETO.md) para ver o que está implementado e o que ainda depende de homologação.\n
