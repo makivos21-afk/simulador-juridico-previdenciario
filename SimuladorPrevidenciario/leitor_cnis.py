@@ -379,6 +379,27 @@ def _run_page_ocr(page: Any, engine: Any, page_number: int) -> tuple[str, list[d
         raise CNISReaderError(f"Falha no OCR da página {page_number}: {exc}") from exc
 
 
+def _page_image_coverage(page: Any) -> float:
+    """Estima a fração da página ocupada por imagens incorporadas."""
+    try:
+        page_area = float(page.rect.width) * float(page.rect.height)
+        if page_area <= 0:
+            return 0.0
+        infos = page.get_image_info(xrefs=True)
+        image_area = 0.0
+        for info in infos:
+            bbox = info.get("bbox")
+            if not bbox or len(bbox) != 4:
+                continue
+            x0, y0, x1, y1 = (float(value) for value in bbox)
+            width = max(0.0, min(float(page.rect.x1), x1) - max(float(page.rect.x0), x0))
+            height = max(0.0, min(float(page.rect.y1), y1) - max(float(page.rect.y0), y0))
+            image_area += width * height
+        return min(1.0, image_area / page_area)
+    except Exception:
+        return 0.0
+
+
 def _extract_pdf_text_details(
     pdf_path: str | Path,
 ) -> tuple[str, int, list[str], list[int], list[dict[str, Any]]]:
@@ -390,6 +411,7 @@ def _extract_pdf_text_details(
 
     warnings: list[str] = []
     page_texts: list[str] = []
+    page_image_coverages: list[float] = []
     page_count = 0
     try:
         import fitz
@@ -403,6 +425,7 @@ def _extract_pdf_text_details(
                     blocks = page.get_text("blocks") or []
                     page_text = "\n".join(str(block[4]) for block in blocks if len(block) > 4)
                 page_texts.append(page_text)
+                page_image_coverages.append(_page_image_coverage(page))
     except CNISReaderError:
         raise
     except Exception as exc:
@@ -417,6 +440,8 @@ def _extract_pdf_text_details(
                     page_count = len(pdf.pages)
                 if not page_texts:
                     page_texts = [""] * len(pdf.pages)
+                while len(page_image_coverages) < len(pdf.pages):
+                    page_image_coverages.append(0.0)
                 for index, pdf_page in enumerate(pdf.pages):
                     if index >= len(page_texts):
                         page_texts.append("")
@@ -431,7 +456,14 @@ def _extract_pdf_text_details(
     rejected_lines: list[dict[str, Any]] = []
     needs_ocr = [
         index for index, value in enumerate(page_texts)
-        if len(re.sub(r"\s", "", value)) < 80
+        if (
+            len(re.sub(r"\s", "", value)) < 80
+            or (
+                index < len(page_image_coverages)
+                and page_image_coverages[index] >= 0.30
+                and len(re.sub(r"\s", "", value)) < 1200
+            )
+        )
     ]
     ocr_failure: Optional[str] = None
     if needs_ocr:
@@ -481,7 +513,8 @@ def _extract_pdf_text_details(
     if ocr_pages:
         warnings.append(
             "OCR local executado nas páginas: " + ", ".join(str(n) for n in ocr_pages)
-            + ". Registros reconhecidos por OCR têm confiança máxima MÉDIA e exigem conferência."
+            + ". A detecção considerou páginas sem camada textual suficiente ou com área relevante "
+            "ocupada por imagem. Registros reconhecidos por OCR têm confiança máxima MÉDIA e exigem conferência."
         )
     if rejected_lines:
         warnings.append(
