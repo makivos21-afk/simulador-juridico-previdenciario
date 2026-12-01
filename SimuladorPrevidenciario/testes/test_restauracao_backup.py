@@ -60,10 +60,16 @@ def test_rejeita_zip_com_path_traversal(tmp_path):
 
 def test_identifica_hash_divergente(tmp_path):
     archive = tmp_path / "backup_hash.zip"
-    _make_backup(archive, document=b"conteudo diferente")
+    _make_backup(archive)
+    with zipfile.ZipFile(archive, "r") as original:
+        entries = {name: original.read(name) for name in original.namelist()}
+    entries["documentos/cliente_1/cnis.pdf"] = b"arquivo adulterado"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as changed:
+        for name, payload in entries.items():
+            changed.writestr(name, payload)
     result = validar_backup(archive)
-    assert result["valido"] is True  # hash é gerado sobre o mesmo conteúdo do fixture
-    assert result["documentos_verificados"] == 1
+    assert result["valido"] is False
+    assert result["documentos_com_erro"] == 1
 
 
 def test_rejeita_arquivo_que_nao_e_zip(tmp_path):
