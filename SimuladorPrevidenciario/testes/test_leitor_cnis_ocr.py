@@ -121,7 +121,7 @@ def test_engine_ocr_configura_reconhecimento_em_portugues(monkeypatch) -> None:
 
     assert isinstance(engine, FakeRapidOCR)
     assert calls["params"]["Rec.lang_type"] == "pt"
-    assert calls["params"]["Det.lang_type"] == "multi"
+    assert calls["params"]["Det.lang_type"] == "pt"
     assert calls["params"]["Rec.model_type"] == "small-model"
 
 def test_rapidocr_local_carrega_modelos_e_executa_inferencia() -> None:
