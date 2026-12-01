@@ -99,8 +99,9 @@ def test_analise_usa_mes_da_dib_para_buscar_fatores(tmp_path):
     assert result["mes_referencia_fatores"] == "2026-11"
     assert result["fim_pbc"] == "2026-11-30"
     assert result["fatores_correcao_ausentes"] == []
-    assert not any("A DIB cadastrada não coincide" in warning
-                   for warning in result["avisos"])
+    assert result["pbc_media_habilitada"] is False
+    assert any("DER e a DIB estão em meses diferentes" in warning
+               for warning in result["avisos"])
 
 
 def test_analise_avisa_quando_dib_esta_ausente_e_usa_der_provisoriamente(tmp_path):
