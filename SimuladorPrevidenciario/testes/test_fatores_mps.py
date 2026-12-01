@@ -5,11 +5,13 @@ from io import BytesIO
 import pytest
 from openpyxl import Workbook
 
+from database import Database
 from fatores_mps import (
     MPSFactorError,
     latest_mps_factor_url,
     parse_mps_factor_xlsx,
     reference_month_from_filename,
+    importar_planilha_mps,
 )
 
 
@@ -77,3 +79,44 @@ def test_parser_rejects_factor_after_reference_month():
     workbook.close()
     with pytest.raises(MPSFactorError, match="posterior"):
         parse_mps_factor_xlsx(output.getvalue(), reference_month="2026-11")
+
+
+def test_parser_rejeita_lacuna_mensal_apos_inicio_correto():
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Mês", "Índice"])
+    sheet.append(["jul/94", 10.004575])
+    sheet.append(["set/94", 8.942873])
+    output = BytesIO()
+    workbook.save(output)
+    workbook.close()
+    with pytest.raises(MPSFactorError, match="lacunas mensais"):
+        parse_mps_factor_xlsx(output.getvalue(), reference_month="2026-11")
+
+
+def test_importacao_grava_fatores_por_mes_de_referencia_e_e_idempotente(tmp_path):
+    database = Database(tmp_path / "data" / "simulador.sqlite3")
+    database.initialize(seed=False)
+    payload = _make_workbook()
+    kwargs = {
+        "reference_month": "2026-11",
+        "source_url": "https://www.gov.br/previdencia/pt-br/assuntos/previdencia-social/arquivos/fatores_de_atualizacao_11_2026_art_33.xlsx",
+        "original_filename": "fatores_de_atualizacao_11_2026_art_33.xlsx",
+    }
+
+    first = importar_planilha_mps(database, payload, **kwargs)
+    assert first["ja_estava_importado"] is False
+    assert first["fatores_importados"] == 4
+
+    with database.connection() as conn:
+        rows = conn.execute(
+            "SELECT competencia, data_referencia, fator_correcao "
+            "FROM fatores_correcao_salarios ORDER BY competencia"
+        ).fetchall()
+    assert len(rows) == 4
+    assert rows[0]["competencia"] == "1994-07"
+    assert rows[0]["data_referencia"] == "2026-11"
+    assert rows[0]["fator_correcao"] == "10.004575"
+
+    second = importar_planilha_mps(database, payload, **kwargs)
+    assert second["ja_estava_importado"] is True
