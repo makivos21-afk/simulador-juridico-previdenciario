@@ -1,6 +1,10 @@
 name: Validar planilha oficial de fatores MPS
 
 on:
+  push:
+    paths:
+      - "SimuladorPrevidenciario/atualizador_fatores_mps.py"
+      - ".github/workflows/validar-fatores-mps.yml"
   schedule:
     - cron: "30 13 20 * *"
   workflow_dispatch:
