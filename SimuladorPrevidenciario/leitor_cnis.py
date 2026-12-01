@@ -284,16 +284,25 @@ OCR_MIN_CONFIDENCE = 0.90
 def _create_ocr_engine() -> Any:
     """Cria o mecanismo OCR local; os modelos acompanham o pacote instalado."""
     try:
-        from rapidocr import RapidOCR
+        from rapidocr import ModelType, OCRVersion, RapidOCR
     except ImportError as exc:
         raise CNISReaderError(
             "O mecanismo OCR local não está instalado. Reinstale o Simulador atualizado "
             "ou instale as dependências do projeto."
         ) from exc
     try:
-        return RapidOCR()
+        return RapidOCR(
+            params={
+                "Det.lang_type": "multi",
+                "Det.model_type": ModelType.SMALL,
+                "Det.ocr_version": OCRVersion.PPOCRV6,
+                "Rec.lang_type": "pt",
+                "Rec.model_type": ModelType.SMALL,
+                "Rec.ocr_version": OCRVersion.PPOCRV6,
+            }
+        )
     except Exception as exc:
-        raise CNISReaderError(f"Não foi possível inicializar o OCR local: {exc}") from exc
+        raise CNISReaderError(f"Não foi possível inicializar o OCR local em português: {exc}") from exc
 
 
 def _format_ocr_output(result: Any, page_number: int) -> tuple[str, list[dict[str, Any]]]:
