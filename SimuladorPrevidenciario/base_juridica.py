@@ -339,66 +339,67 @@ def initialize_base_juridica(database: Database) -> None:
 
 
 
-    precedents = [
-        {
-            "codigo_fonte": "STF_TEMA_1125_RE1298832",
-            "tribunal": "STF",
-            "tipo_precedente": "TEMA_REPERCUSSAO_GERAL",
-            "identificador": "1125",
-            "processo": "RE 1.298.832",
-            "tema": "Auxílio-doença intercalado e carência",
-            "tese": "É constitucional o cômputo, para fins de carência, do período no qual o segurado esteve em gozo do benefício de auxílio-doença, desde que intercalado com atividade laborativa.",
-            "data_julgamento": "2021-02-18",
-            "data_publicacao": "2021-02-25",
-            "data_transito": "2023-09-20",
-            "nivel_forca": "VINCULANTE_REPERCUSSAO_GERAL",
-            "situacao": "TRANSITO_EM_JULGADO",
-            "url": "https://portal.stf.jus.br/jurisprudenciaRepercussao/verAndamentoProcesso.asp?classeProcesso=RE&incidente=6049574&numeroProcesso=1298832&numeroTema=1125",
-            "obs": "A tese exige intercalamento com atividade laborativa. Não transformar recolhimento facultativo isolado concomitante em intercalamento automático.",
-        },
-        {
-            "codigo_fonte": "STJ_AGINT_RESP_2113564_RS_2024",
-            "tribunal": "STJ",
-            "tipo_precedente": "ACORDAO_TURMA",
-            "identificador": "AgInt no REsp 2.113.564/RS",
-            "processo": "REsp 2.113.564/RS (2023/0444219-9)",
-            "tema": "Benefício por incapacidade e recolhimento facultativo isolado",
-            "tese": "No caso julgado, a Turma manteve a exigência de intercalamento com atividade laborativa e afastou o cômputo diante de recolhimento facultativo isolado sem atividade laborativa no período.",
-            "data_julgamento": "2024-08-15",
-            "data_publicacao": "2024-08-28",
-            "data_transito": None,
-            "nivel_forca": "PERSUASIVO_CASO_CONCRETO",
-            "situacao": "ACORDAO_PUBLICADO",
-            "url": "https://scon.stj.jus.br/SCON/GetInteiroTeorDoAcordao?dt_publicacao=28%2F08%2F2024&num_registro=202304442199#page=1",
-            "obs": "Precedente de órgão fracionário; não equiparar a tema repetitivo ou repercussão geral. A aplicação depende da identidade fática.",
-        },
-    ]
-    for precedent in precedents:
-        source_code = precedent["codigo_fonte"]
-        conn.execute(
-            """INSERT OR IGNORE INTO fontes_dados
-               (codigo, orgao, titulo, url, data_publicacao, data_consulta, oficial, observacoes)
-               VALUES (?, ?, ?, ?, ?, ?, 1, ?)""",
-            (source_code, precedent["tribunal"], precedent["tema"], precedent["url"],
-             precedent["data_publicacao"], now[:10], precedent["obs"]),
-        )
-        source = conn.execute("SELECT id FROM fontes_dados WHERE codigo=?", (source_code,)).fetchone()
-        fields = [
-            precedent["tribunal"], precedent["tipo_precedente"], precedent["identificador"],
-            precedent["processo"], precedent["tema"], precedent["tese"],
-            precedent["data_julgamento"], precedent["data_publicacao"], precedent["data_transito"],
-            precedent["nivel_forca"], precedent["situacao"], precedent["url"],
-            int(source["id"]),
+    with database.connection() as conn:
+        precedents = [
+            {
+                "codigo_fonte": "STF_TEMA_1125_RE1298832",
+                "tribunal": "STF",
+                "tipo_precedente": "TEMA_REPERCUSSAO_GERAL",
+                "identificador": "1125",
+                "processo": "RE 1.298.832",
+                "tema": "Auxílio-doença intercalado e carência",
+                "tese": "É constitucional o cômputo, para fins de carência, do período no qual o segurado esteve em gozo do benefício de auxílio-doença, desde que intercalado com atividade laborativa.",
+                "data_julgamento": "2021-02-18",
+                "data_publicacao": "2021-02-25",
+                "data_transito": "2023-09-20",
+                "nivel_forca": "VINCULANTE_REPERCUSSAO_GERAL",
+                "situacao": "TRANSITO_EM_JULGADO",
+                "url": "https://portal.stf.jus.br/jurisprudenciaRepercussao/verAndamentoProcesso.asp?classeProcesso=RE&incidente=6049574&numeroProcesso=1298832&numeroTema=1125",
+                "obs": "A tese exige intercalamento com atividade laborativa. Não transformar recolhimento facultativo isolado concomitante em intercalamento automático.",
+            },
+            {
+                "codigo_fonte": "STJ_AGINT_RESP_2113564_RS_2024",
+                "tribunal": "STJ",
+                "tipo_precedente": "ACORDAO_TURMA",
+                "identificador": "AgInt no REsp 2.113.564/RS",
+                "processo": "REsp 2.113.564/RS (2023/0444219-9)",
+                "tema": "Benefício por incapacidade e recolhimento facultativo isolado",
+                "tese": "No caso julgado, a Turma manteve a exigência de intercalamento com atividade laborativa e afastou o cômputo diante de recolhimento facultativo isolado sem atividade laborativa no período.",
+                "data_julgamento": "2024-08-15",
+                "data_publicacao": "2024-08-28",
+                "data_transito": None,
+                "nivel_forca": "PERSUASIVO_CASO_CONCRETO",
+                "situacao": "ACORDAO_PUBLICADO",
+                "url": "https://scon.stj.jus.br/SCON/GetInteiroTeorDoAcordao?dt_publicacao=28%2F08%2F2024&num_registro=202304442199#page=1",
+                "obs": "Precedente de órgão fracionário; não equiparar a tema repetitivo ou repercussão geral. A aplicação depende da identidade fática.",
+            },
         ]
-        checksum = hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
-        conn.execute(
-            """INSERT OR IGNORE INTO jurisprudencia_previdenciaria
-               (tribunal, tipo_precedente, identificador, processo, tema, tese,
-                data_julgamento, data_publicacao, data_transito, nivel_forca, situacao,
-                url_oficial, fonte_id, checksum, observacoes)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (*fields, checksum, precedent["obs"]),
-        )
+        for precedent in precedents:
+            source_code = precedent["codigo_fonte"]
+            conn.execute(
+                """INSERT OR IGNORE INTO fontes_dados
+                   (codigo, orgao, titulo, url, data_publicacao, data_consulta, oficial, observacoes)
+                   VALUES (?, ?, ?, ?, ?, ?, 1, ?)""",
+                (source_code, precedent["tribunal"], precedent["tema"], precedent["url"],
+                 precedent["data_publicacao"], now[:10], precedent["obs"]),
+            )
+            source = conn.execute("SELECT id FROM fontes_dados WHERE codigo=?", (source_code,)).fetchone()
+            fields = [
+                precedent["tribunal"], precedent["tipo_precedente"], precedent["identificador"],
+                precedent["processo"], precedent["tema"], precedent["tese"],
+                precedent["data_julgamento"], precedent["data_publicacao"], precedent["data_transito"],
+                precedent["nivel_forca"], precedent["situacao"], precedent["url"],
+                int(source["id"]),
+            ]
+            checksum = hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+            conn.execute(
+                """INSERT OR IGNORE INTO jurisprudencia_previdenciaria
+                   (tribunal, tipo_precedente, identificador, processo, tema, tese,
+                    data_julgamento, data_publicacao, data_transito, nivel_forca, situacao,
+                    url_oficial, fonte_id, checksum, observacoes)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (*fields, checksum, precedent["obs"]),
+            )
 
 
 def listar_regras_juridicas(database: Database, modalidade: str | None = None) -> list[dict[str, Any]]:
