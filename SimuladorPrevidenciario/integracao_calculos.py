@@ -406,13 +406,13 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     if missing_correction_factors:
         warnings.append(
             f"Faltam fatores oficiais de atualização para {len(missing_correction_factors)} competência(s) do PBC, "
-            f"na tabela de referência {referencia[:7]}. Exemplos: "
+            f"na tabela de referência {correction_reference_month}. Exemplos: "
             + ", ".join(missing_correction_factors[:8])
             + ("…" if len(missing_correction_factors) > 8 else ".")
         )
     elif pbc_competencies:
         warnings.append(
-            f"Há fatores de atualização cadastrados para todas as {len(pbc_competencies)} competências do PBC na referência {referencia[:7]}; "
+            f"Há fatores de atualização cadastrados para todas as {len(pbc_competencies)} competências do PBC na referência {correction_reference_month}; "
             "isso ainda não libera RMI, que depende de tetos, ajustes pós-2019 e homologação do cálculo."
         )
 
