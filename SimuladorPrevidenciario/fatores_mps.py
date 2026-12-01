@@ -144,11 +144,38 @@ def latest_mps_factor_url(
     return max(candidates, key=lambda item: item[0])
 
 
-def _download(url: str, timeout: int = 45) -> bytes:
+def _validate_official_url(url: str) -> None:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not (host == "gov.br" or host.endswith(".gov.br")):
-        raise MPSFactorError("O download deve ocorrer exclusivamente em domínio oficial gov.br.")
+        raise MPSFactorError("A consulta deve ocorrer exclusivamente em domínio oficial gov.br.")
+
+
+def _download_page(url: str, timeout: int = 30) -> bytes:
+    _validate_official_url(url)
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "SimuladorJuridicoPrevidenciario/0.5.0",
+            "Accept": "text/html,application/xhtml+xml",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            final = urlparse(response.geturl())
+            _validate_official_url(response.geturl())
+            payload = response.read(5 * 1024 * 1024 + 1)
+    except Exception as exc:
+        if isinstance(exc, MPSFactorError):
+            raise
+        raise MPSFactorError(f"Não foi possível consultar o catálogo oficial MPS: {exc}") from exc
+    if len(payload) > 5 * 1024 * 1024:
+        raise MPSFactorError("A página oficial excede o limite permitido.")
+    return payload
+
+
+def _download(url: str, timeout: int = 45) -> bytes:
+    _validate_official_url(url)
     request = urllib.request.Request(
         url,
         headers={
@@ -182,7 +209,7 @@ def baixar_ultima_planilha_mps(
 ) -> tuple[str, str, bytes]:
     """Baixa a última planilha listada no catálogo oficial."""
     if page_fetch is None:
-        page_payload = _download(MPS_INDEX_URL)
+        page_payload = _download_page(MPS_INDEX_URL)
     else:
         page_payload = page_fetch(MPS_INDEX_URL)
     if isinstance(page_payload, bytes):
@@ -362,7 +389,34 @@ def importar_planilha_mps(
         temp_csv.write(csv_payload)
         csv_path = Path(temp_csv.name)
     code = f"MPS_FATORES_ART33_{reference_month.replace('-', '_')}"
-    version = f"mps_{reference_month.replace('-', '')}_v1"
+    version = f"mps_{reference_month.replace('-', '')}_{source_hash[:12]}"
+    csv_checksum = hashlib.sha256(csv_payload).hexdigest()
+    with database.connection() as conn:
+        existing_set = conn.execute(
+            "SELECT id, checksum FROM conjuntos_referencia WHERE codigo=? AND versao=?",
+            (code, version),
+        ).fetchone()
+        if existing_set:
+            existing_count = conn.execute(
+                "SELECT COUNT(*) FROM fatores_correcao_salarios "
+                "WHERE conjunto_id=? AND data_referencia=?",
+                (int(existing_set["id"]), reference_month),
+            ).fetchone()[0]
+            if str(existing_set["checksum"]).lower() == csv_checksum and int(existing_count) == len(factors):
+                return {
+                    "referencia": reference_month,
+                    "competencia_inicial": min(factors),
+                    "competencia_final": max(factors),
+                    "fatores_importados": len(factors),
+                    "sha256_xlsx": source_hash,
+                    "nome_arquivo": original_filename,
+                    "url_fonte": source_url,
+                    "ja_estava_importado": True,
+                    "resultado_importacao": None,
+                }
+            raise MPSFactorError(
+                "Existe um conjunto com a mesma versão, mas o conteúdo gravado não corresponde ao XLSX."
+            )
     try:
         result = importar_tabela_csv(
             database,
@@ -398,6 +452,7 @@ def importar_planilha_mps(
         "sha256_xlsx": source_hash,
         "nome_arquivo": original_filename,
         "url_fonte": source_url,
+        "ja_estava_importado": False,
         "resultado_importacao": result,
     }
 
@@ -411,7 +466,7 @@ def baixar_e_importar_ultima_tabela_mps(
 ) -> dict[str, Any]:
     """Baixa do catálogo oficial e importa a tabela mais recente disponível."""
     if page_fetch is None:
-        page_bytes = _download(MPS_INDEX_URL)
+        page_bytes = _download_page(MPS_INDEX_URL)
     else:
         page_bytes = page_fetch(MPS_INDEX_URL)
     page_html = page_bytes.decode("utf-8", errors="replace") if isinstance(page_bytes, bytes) else str(page_bytes)
