@@ -486,7 +486,9 @@ class PrevidenciarioApp:
 
         try:
             result = restaurar_backup(path, self.db, criar_backup_seguranca=True)
-            # A rotina de restauração já reaplicou as migrações e validou o SQLite.
+            # Recria migrações aditivas e o catálogo jurídico se o backup vier de versão antiga.
+            self.db.initialize(seed=True)
+            initialize_base_juridica(self.db)
             self._set_client(None)
             self._select_first_client()
             self.show_dashboard()
