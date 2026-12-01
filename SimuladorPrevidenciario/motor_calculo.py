@@ -1,0 +1,418 @@
+"""Motor previdenciário RGPS — núcleo de regras e cálculos.
+
+Versão 0.4.0. Datas em ISO (AAAA-MM-DD), valores monetários em centavos.
+Este módulo é ferramenta de simulação: não substitui análise documental,
+reconhecimento administrativo/judicial nem cálculo oficial do INSS.
+"""
+from __future__ import annotations
+from dataclasses import dataclass, asdict
+from datetime import date, timedelta
+import calendar
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Optional, Iterable
+import json
+
+VERSAO_MOTOR = "0.4.0"
+REFORMA = date(2019, 11, 13)
+
+@dataclass
+class Periodo:
+    inicio: str
+    fim: Optional[str] = None
+    categoria: str = "COMUM"  # COMUM, ESPECIAL, PROFESSOR, RURAL, PCD
+    especial_grau: Optional[int] = None
+    contar: bool = True
+    observacao: str = ""
+
+@dataclass
+class Salario:
+    competencia: str  # AAAA-MM
+    valor_centavos: int
+    indice_correcao: Optional[Decimal] = None  # fator acumulado até a DER
+    descartar: bool = False
+    valido: bool = True
+    observacao: str = ""
+
+@dataclass
+class Segurado:
+    nascimento: str
+    sexo: str  # M/F
+    primeira_filiacao: Optional[str] = None
+
+@dataclass
+class ResultadoRegra:
+    regra: str
+    elegivel: bool
+    data_implemento: Optional[str]
+    tempo_dias: int
+    idade_anos: int
+    pontos: Decimal
+    media_centavos: Optional[int]
+    coeficiente: Optional[Decimal]
+    fator_previdenciario: Optional[Decimal]
+    rmi_centavos: Optional[int]
+    observacoes: list[str]
+
+
+def _d(s: str) -> date:
+    return date.fromisoformat(s)
+
+def _add_calendar_months(origin: date, months: int) -> date:
+    total = origin.year * 12 + (origin.month - 1) + months
+    year, month_index = divmod(total, 12)
+    month = month_index + 1
+    day = min(origin.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def idade_em(nascimento: str, na_data: str) -> tuple[int, int, int]:
+    """Idade em anos, meses e dias completos, sem somar dias desde o último ano.
+
+    O mês e o dia residuais são calculados a partir do último aniversário mensal,
+    com ajuste para meses que não possuem o dia original (ex.: dia 31).
+    """
+    n, d = _d(nascimento), _d(na_data)
+    if d < n:
+        raise ValueError("A data de referência não pode ser anterior ao nascimento.")
+    total_months = (d.year - n.year) * 12 + (d.month - n.month)
+    anchor = _add_calendar_months(n, total_months)
+    if anchor > d:
+        total_months -= 1
+        anchor = _add_calendar_months(n, total_months)
+    years, months = divmod(total_months, 12)
+    days = (d - anchor).days
+    return years, months, days
+
+def _leap(y: int) -> bool:
+    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+
+def _union_days(periodos: Iterable[Periodo], ate: str, categoria: Optional[str]=None) -> list[tuple[date,date]]:
+    limite = _d(ate)
+    spans=[]
+    for p in periodos:
+        if not p.contar or (categoria and p.categoria != categoria): continue
+        a=_d(p.inicio); b=min(_d(p.fim) if p.fim else limite, limite)
+        if a <= b: spans.append((a,b))
+    spans.sort()
+    merged=[]
+    for a,b in spans:
+        if not merged or a > merged[-1][1] + timedelta(days=1): merged.append([a,b])
+        elif b > merged[-1][1]: merged[-1][1]=b
+    return [(a,b) for a,b in merged]
+
+def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial: bool=False, sexo: str="M") -> int:
+    """Dias corridos sem concomitância. Conversão especial só até 12/11/2019.
+
+    A conversão exige classificação documental do período; não classifica agentes.
+    """
+    ps=list(periodos); limite=_d(ate)
+    comuns=[]; convertido=0
+    for p in ps:
+        if not p.contar: continue
+        a=_d(p.inicio); b=min(_d(p.fim) if p.fim else limite,limite)
+        if a>b: continue
+        if converter_especial and p.categoria=="ESPECIAL" and p.especial_grau==25:
+            ate_reforma=min(b, REFORMA-timedelta(days=1))
+            if a<=ate_reforma:
+                mult=Decimal("1.4") if sexo=="M" else Decimal("1.2")
+                convertido += int(((ate_reforma-a).days+1)*mult)
+            if b>=REFORMA: comuns.append(Periodo(max(a,REFORMA).isoformat(),b.isoformat()))
+        else: comuns.append(Periodo(a.isoformat(),b.isoformat()))
+    uniao=_union_days(comuns,ate)
+    return convertido + sum((b-a).days+1 for a,b in uniao)
+
+def carencia_meses(salarios: Iterable[Salario], salario_minimo_por_competencia: dict[str,int], ate: str) -> int:
+    """Conta competências únicas válidas; após 11/2019 exige mínimo ou ajuste informado."""
+    total=set()
+    for s in salarios:
+        if not s.valido or s.descartar or s.competencia > ate[:7]: continue
+        if s.competencia >= "2019-11":
+            minimo=salario_minimo_por_competencia.get(s.competencia)
+            if minimo is None or s.valor_centavos < minimo: continue
+        total.add(s.competencia)
+    return len(total)
+
+def somar_salarios_concomitantes(lancamentos: Iterable[tuple[str,int]], teto_por_competencia: dict[str,int]) -> dict[str,int]:
+    soma={}
+    for comp,valor in lancamentos: soma[comp]=soma.get(comp,0)+max(0,int(valor))
+    return {c:min(v,teto_por_competencia[c]) if c in teto_por_competencia else v for c,v in soma.items()}
+
+def media_beneficio(salarios: Iterable[Salario], der: str, percentil: str="100", descartar_manual: bool=True) -> Optional[int]:
+    vals=[]
+    for s in salarios:
+        if not s.valido or (descartar_manual and s.descartar) or s.competencia > der[:7]: continue
+        fator=s.indice_correcao if s.indice_correcao is not None else Decimal(1)
+        vals.append(int((Decimal(s.valor_centavos)*fator).quantize(Decimal("1"),rounding=ROUND_HALF_UP)))
+    if not vals: return None
+    vals.sort(reverse=True)
+    if percentil=="80": vals=vals[:max(1,(len(vals)*80)//100)]
+    return int((Decimal(sum(vals))/len(vals)).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+
+def coeficiente_ec103(tempo_dias: int, sexo: str) -> Decimal:
+    anos=Decimal(tempo_dias)/Decimal("365.2425")
+    excedente=max(Decimal(0),anos-(Decimal(15) if sexo=="F" else Decimal(20)))
+    return min(Decimal(1),Decimal("0.60")+excedente*Decimal("0.02"))
+
+def fator_previdenciario(tempo_anos: Decimal, idade_anos: Decimal, expectativa_sobrevida: Decimal, aliquota: Decimal=Decimal("0.31")) -> Decimal:
+    if expectativa_sobrevida <= 0: raise ValueError("Expectativa de sobrevida deve ser positiva")
+    return (tempo_anos*aliquota/expectativa_sobrevida)*(1+(idade_anos+tempo_anos*aliquota)/100)
+
+def _years_days(dias:int)->Decimal: return Decimal(dias)/Decimal("365.2425")
+def idade_decimal(nascimento: str, na_data: str) -> Decimal:
+    """Idade cronológica em fração de anos, sem truncar anos completos."""
+    dias = (_d(na_data) - _d(nascimento)).days
+    if dias < 0:
+        raise ValueError("A data de referência não pode ser anterior ao nascimento.")
+    return Decimal(dias) / Decimal("365.2425")
+
+
+def _meets_minimum_age(nascimento: str, na_data: str, idade_minima: Decimal) -> bool:
+    """Compara idade mínima legal usando aniversário e meses de calendário.
+
+    Isso evita que a conversão aproximada de dias/365,2425 atrase ou antecipe
+    a aquisição de idades de 6 em 6 meses.
+    """
+    birth = _d(nascimento)
+    reference = _d(na_data)
+    months_decimal = idade_minima * Decimal(12)
+    if months_decimal != months_decimal.to_integral_value():
+        raise ValueError("A idade mínima legal deve ser expressa em meses inteiros.")
+    months = int(months_decimal)
+    year = birth.year + (birth.month - 1 + months) // 12
+    month = (birth.month - 1 + months) % 12 + 1
+    day = min(birth.day, calendar.monthrange(year, month)[1])
+    return reference >= date(year, month, day)
+
+
+def _points_requirement(sexo: str, ano: int) -> Decimal:
+    """Pontuação anual da transição do art. 15 da EC 103/2019 (RGPS)."""
+    if sexo == "F":
+        return Decimal(min(100, 86 + max(0, ano - 2019)))
+    return Decimal(min(105, 96 + max(0, ano - 2019)))
+
+
+def _progressive_age(sexo: str, ano: int) -> Decimal:
+    """Idade mínima anual da transição do art. 16 da EC 103/2019 (RGPS)."""
+    base = Decimal(62 if sexo == "F" else 65)
+    inicio = Decimal(56 if sexo == "F" else 61)  # marco inicial de 2019
+    return min(base, inicio + Decimal("0.5") * Decimal(max(0, ano - 2019)))
+
+
+def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[Salario], der: str,
+                   salario_minimo_por_competencia: Optional[dict[str,int]]=None,
+                   expectativa_sobrevida: Optional[Decimal]=None,
+                   regra_anual: Optional[dict]=None) -> list[ResultadoRegra]:
+    """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
+
+    A elegibilidade é uma triagem baseada nos dados fornecidos. RMI só é exibida
+    quando cada salário considerado possui fator explícito de correção monetária.
+    """
+    _d(der)  # valida a data
+    minimo = salario_minimo_por_competencia or {}
+    sexo = segurado.sexo.upper()
+    if sexo not in {"M", "F"}:
+        raise ValueError("Sexo deve ser M ou F para avaliar as regras gerais.")
+
+    idade, _, _ = idade_em(segurado.nascimento, der)
+    idade_exata = idade_decimal(segurado.nascimento, der)
+    dias = dias_contribuicao(periodos, der, False, sexo)
+    anos = _years_days(dias)
+    points = idade_exata + anos
+
+    corte_reforma = (REFORMA - timedelta(days=1)).isoformat()
+    periodos_ate_reforma = [
+        Periodo(
+            p.inicio,
+            min(p.fim or corte_reforma, corte_reforma),
+            p.categoria,
+            p.especial_grau,
+            p.contar,
+            p.observacao,
+        )
+        for p in periodos
+        if _d(p.inicio) <= _d(corte_reforma)
+    ]
+    dias_pre = dias_contribuicao(periodos_ate_reforma, corte_reforma, False, sexo)
+    tempo_pre = _years_days(dias_pre)
+    car = carencia_meses(salarios, minimo, der)
+
+    # Para verificar direito adquirido, a carência deve estar implementada até
+    # o último dia anterior à EC 103. Novembro/2019 fica fora desta contagem
+    # conservadora, pois a reforma entrou em vigor em 13/11/2019.
+    car_pre = carencia_meses(salarios, minimo, "2019-10-31")
+    idade_reforma = idade_decimal(segurado.nascimento, corte_reforma)
+
+    valid_salaries = [
+        s for s in salarios
+        if s.valido and not s.descartar and s.competencia <= der[:7]
+    ]
+    correction_complete = bool(valid_salaries) and all(s.indice_correcao is not None for s in valid_salaries)
+    if correction_complete:
+        media100 = media_beneficio(salarios, der, "100")
+        media80 = media_beneficio(salarios, der, "80")
+    else:
+        media100 = None
+        media80 = None
+
+    missing_minimum = sorted({
+        s.competencia for s in salarios
+        if s.valido and not s.descartar and "2019-11" <= s.competencia <= der[:7]
+        and s.competencia not in minimo
+    })
+    out: list[ResultadoRegra] = []
+
+    def add(nome, ok, media, coef=None, fator=None, obs=None, rmi_enabled=True):
+        rmi = None
+        if rmi_enabled and media is not None:
+            valor = Decimal(media)
+            if coef is not None:
+                valor *= coef
+            if fator is not None:
+                valor *= fator
+            rmi = int(valor.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        observations = list(obs or [])
+        if not correction_complete:
+            observations.append(
+                "Média corrigida e RMI não calculadas: faltam fatores de correção monetária por competência; "
+                "a série inicial de índices é incompleta."
+            )
+        if missing_minimum:
+            observations.append(
+                "Carência conservadora: falta tabela de salário mínimo para competências posteriores a 10/2019, "
+                "incluindo " + ", ".join(missing_minimum[:6]) + ("…" if len(missing_minimum) > 6 else ".")
+            )
+        out.append(ResultadoRegra(
+            nome, bool(ok), der if ok else None, dias, idade, points,
+            media, coef, fator, rmi, observations,
+        ))
+
+    tmin = Decimal(30 if sexo == "F" else 35)
+    # Direito adquirido: condições comprovadas até 12/11/2019.
+    tc_ok = tempo_pre >= tmin and car_pre >= 180
+    add(
+        "Direito adquirido — tempo de contribuição",
+        tc_ok,
+        media80,
+        None,
+        None,
+        [
+            f"Tempo apurado até 12/11/2019: {tempo_pre:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
+            "A aplicação do fator previdenciário e da regra de pontos 85/95 exige análise específica; RMI não liberada nesta versão.",
+        ],
+        rmi_enabled=False,
+    )
+
+    idade_ant = Decimal(60 if sexo == "F" else 65)
+    add(
+        "Direito adquirido — aposentadoria por idade",
+        _meets_minimum_age(segurado.nascimento, corte_reforma, idade_ant) and car_pre >= 180,
+        media80,
+        None,
+        None,
+        [
+            f"Idade em 12/11/2019: {idade_reforma:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
+            "Coeficiente e cálculo histórico não são exibidos sem validação integral da média e do histórico contributivo.",
+        ],
+        rmi_enabled=False,
+    )
+
+    ano_der = _d(der).year
+    pontos_req = Decimal(str(regra_anual["pontos_minimos"])) if regra_anual else _points_requirement(sexo, ano_der)
+    fonte_regra = []
+    if regra_anual:
+        fonte_regra.append(
+            f"Fundamento legal: {regra_anual.get('fundamento_legal', 'EC 103/2019')}; "
+            f"fonte normativa: {regra_anual.get('fonte_legal_titulo', 'EC 103/2019')} "
+            f"({regra_anual.get('fonte_legal_url', '')}); cronograma oficial: "
+            f"{regra_anual.get('fonte_titulo', 'fonte oficial cadastrada')} "
+            f"({regra_anual.get('fonte_url', '')})."
+        )
+    add(
+        f"Transição — pontos ({ano_der})",
+        anos >= tmin and points >= pontos_req and car >= 180,
+        media100,
+        coeficiente_ec103(dias, sexo),
+        None,
+        [f"Exigência em {ano_der}: {pontos_req} pontos e {int(tmin)} anos de contribuição. Pontuação usa idade e tempo em frações de dias."] + fonte_regra,
+    )
+
+    idade_req = Decimal(str(regra_anual["idade_progressiva"])) if regra_anual else _progressive_age(sexo, ano_der)
+    add(
+        f"Transição — idade mínima progressiva ({ano_der})",
+        anos >= tmin and _meets_minimum_age(segurado.nascimento, der, idade_req) and car >= 180,
+        media100,
+        coeficiente_ec103(dias, sexo),
+        None,
+        [f"Idade mínima em {ano_der}: {idade_req} anos; tempo mínimo: {int(tmin)} anos."] + fonte_regra,
+    )
+
+    # Pedágio de 50%: reservado a quem estava a menos de dois anos do tempo
+    # mínimo na data de entrada em vigor da EC 103/2019.
+    faltava = max(Decimal(0), tmin - tempo_pre)
+    ped50_ok = (
+        Decimal(0) < faltava < Decimal(2)
+        and anos >= tmin + faltava * Decimal("0.5")
+        and car >= 180
+    )
+    add(
+        "Transição — pedágio de 50%",
+        ped50_ok,
+        media100,
+        None,
+        None,
+        [f"Tempo faltante em 12/11/2019: {faltava:.4f} anos; adicional de 50% do período faltante.", "Fator previdenciário não é calculado nesta versão."],
+        rmi_enabled=False,
+    )
+
+    idade_ped100 = Decimal(57 if sexo == "F" else 60)
+    ped100_ok = anos >= tmin + faltava and _meets_minimum_age(segurado.nascimento, der, idade_ped100) and car >= 180
+    add(
+        "Transição — pedágio de 100%",
+        ped100_ok,
+        media100,
+        None,
+        None,
+        [f"Tempo faltante em 12/11/2019: {faltava:.4f} anos; adicional de 100% do período faltante.", f"Idade mínima: {idade_ped100} anos; coeficiente de 100% da média corrigida."],
+    )
+
+    idade_perm = Decimal(62 if sexo == "F" else 65)
+    filiado_antes = bool(segurado.primeira_filiacao and _d(segurado.primeira_filiacao) < REFORMA)
+    tempo_perm = Decimal(15 if sexo == "F" or filiado_antes else 20)
+    add(
+        "Regra permanente — aposentadoria urbana por idade",
+        _meets_minimum_age(segurado.nascimento, der, idade_perm) and anos >= tempo_perm and car >= 180,
+        media100,
+        coeficiente_ec103(dias, sexo),
+        None,
+        [f"Tempo mínimo adotado: {tempo_perm} anos; primeira filiação anterior à reforma: {'sim' if filiado_antes else 'não identificada/Posterior'}; carência mínima: 180 meses."],
+    )
+
+    if expectativa_sobrevida is None:
+        for r in out:
+            if "fator previdenciário" in " ".join(r.observacoes).lower():
+                r.observacoes.append("Fator não calculado: falta tábua IBGE integral para a idade exata e a data de referência.")
+    return out
+
+def otimizar_descarte(salarios: list[Salario], der: str, tempo_dias: int, tempo_minimo_dias: int) -> dict:
+    """Testa descarte crescente de menores salários; respeita margem temporal informada.
+
+    O chamador deve fornecer tempo_dias e tempo_minimo_dias já apurados segundo a regra.
+    Não descarta meses necessários à carência: essa validação adicional cabe ao chamador.
+    """
+    base=media_beneficio(salarios,der,"100",False)
+    if base is None: return {"media_original":None,"media_otimizada":None,"descartes":[],"observacao":"Sem salários válidos."}
+    margem=max(0,tempo_dias-tempo_minimo_dias)
+    candidatos=sorted([s for s in salarios if s.valido and not s.descartar and s.competencia<=der[:7]],key=lambda x:x.valor_centavos)
+    melhor=base; escolhidos=[]
+    # Uma competência descartada pode retirar no máximo um mês de tempo; limite conservador.
+    for s in candidatos[:margem//30]:
+        s.descartar=True
+        nova=media_beneficio(salarios,der,"100",True)
+        if nova is not None and nova>melhor: melhor=nova; escolhidos.append(s.competencia)
+        else: s.descartar=False
+    for s in salarios:
+        if s.competencia not in escolhidos: s.descartar=False
+    return {"media_original":base,"media_otimizada":melhor,"descartes":escolhidos,"observacao":"Otimização preliminar. Exige revalidação de carência, tempo mínimo e coeficiente na regra concreta."}
+
+def resultado_json(resultados: list[ResultadoRegra]) -> str:
+    return json.dumps([asdict(r) for r in resultados],ensure_ascii=False,default=str,indent=2)
