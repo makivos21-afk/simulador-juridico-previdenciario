@@ -35,7 +35,7 @@ O banco, os CNIS, os documentos e os backups não devem ser enviados ao GitHub. 
 
 A configuração Inno Setup e o script de empacotamento Windows estão em installer/. O script executa compilação e testes antes de gerar o instalador. O instalador está preparado para criar atalho no Menu Iniciar e, opcionalmente, na Área de Trabalho; na desinstalação, preserva os dados por padrão e exige duas confirmações para apagá-los.
 
-O workflow package-release.yml prepara artefatos Windows e macOS por execução manual ou tag de versão. A configuração ainda precisa ser executada e testada em runners e em computadores limpos. Não há instalador final validado nesta versão.
+O workflow package-release.yml prepara artefatos Windows e macOS por execução manual ou tag de versão. Em 01/12/2026, o instalador Windows 0.5.0-dev foi gerado com sucesso e publicado no artefato da [execução 46729082578](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46729082578). Ainda faltam testes de instalação, atualização e desinstalação em Windows limpo. O pacote macOS dessa execução ainda não foi concluído. Não considerar o instalador homologado para distribuição até esses testes.
 
 ## O que ainda impede uma versão previdenciária definitiva
 
