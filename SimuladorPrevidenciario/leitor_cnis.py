@@ -116,6 +116,8 @@ class CNISResult:
     remuneracoes: list[Remuneracao] = field(default_factory=list)
     avisos: list[str] = field(default_factory=list)
     texto_extraido: str = ""
+    paginas_ocr: list[int] = field(default_factory=list)
+    linhas_ocr_rejeitadas: list[dict[str, Any]] = field(default_factory=list)
     versao_leitor: str = APP_VERSION
 
     def to_dict(self, incluir_texto_bruto: bool = True) -> dict[str, Any]:
@@ -275,7 +277,99 @@ def _value_from_lines(text: str, labels: list[str]) -> Optional[str]:
 # ---------------------------------------------------------------------------
 # Extração de texto do PDF
 # ---------------------------------------------------------------------------
-def extract_pdf_text(pdf_path: str | Path) -> tuple[str, int, list[str]]:
+OCR_DPI = 220
+OCR_MIN_CONFIDENCE = 0.90
+
+
+def _create_ocr_engine() -> Any:
+    """Cria o mecanismo OCR local; os modelos acompanham o pacote instalado."""
+    try:
+        from rapidocr import RapidOCR
+    except ImportError as exc:
+        raise CNISReaderError(
+            "O mecanismo OCR local não está instalado. Reinstale o Simulador atualizado "
+            "ou instale as dependências do projeto."
+        ) from exc
+    try:
+        return RapidOCR()
+    except Exception as exc:
+        raise CNISReaderError(f"Não foi possível inicializar o OCR local: {exc}") from exc
+
+
+def _format_ocr_output(result: Any, page_number: int) -> tuple[str, list[dict[str, Any]]]:
+    """Ordena as linhas reconhecidas e separa textos abaixo do limite de confiança."""
+    texts = list(getattr(result, "txts", None) or [])
+    scores = list(getattr(result, "scores", None) or [])
+    boxes = list(getattr(result, "boxes", None) or [])
+    records: list[dict[str, Any]] = []
+    for index, raw_text in enumerate(texts):
+        line = _normalize_space(str(raw_text or ""))
+        if not line:
+            continue
+        try:
+            score = float(scores[index])
+        except (IndexError, TypeError, ValueError):
+            score = 0.0
+        x_pos, y_pos, height = float(index), float(index * 24), 18.0
+        try:
+            points = boxes[index]
+            xs = [float(point[0]) for point in points]
+            ys = [float(point[1]) for point in points]
+            x_pos = min(xs)
+            y_min, y_max = min(ys), max(ys)
+            y_pos, height = (y_min + y_max) / 2, max(1.0, y_max - y_min)
+        except (IndexError, TypeError, ValueError, KeyError):
+            pass
+        records.append({
+            "x": x_pos, "y": y_pos, "height": height, "text": line,
+            "score": max(0.0, min(1.0, score)), "page": int(page_number),
+        })
+
+    records.sort(key=lambda item: (item["y"], item["x"]))
+    rows: list[list[dict[str, Any]]] = []
+    centers: list[float] = []
+    for record in records:
+        tolerance = max(8.0, min(24.0, record["height"] * 0.55))
+        if rows and abs(record["y"] - centers[-1]) <= tolerance:
+            rows[-1].append(record)
+            centers[-1] = sum(item["y"] for item in rows[-1]) / len(rows[-1])
+        else:
+            rows.append([record])
+            centers.append(record["y"])
+
+    accepted: list[str] = []
+    rejected: list[dict[str, Any]] = []
+    for row in rows:
+        parts: list[str] = []
+        for item in sorted(row, key=lambda value: value["x"]):
+            if item["score"] < OCR_MIN_CONFIDENCE:
+                rejected.append({
+                    "pagina": item["page"], "texto": item["text"],
+                    "confianca": round(item["score"], 4),
+                })
+            else:
+                parts.append(item["text"])
+        if parts:
+            accepted.append(" ".join(parts))
+    return "\n".join(accepted), rejected
+
+
+def _run_page_ocr(page: Any, engine: Any, page_number: int) -> tuple[str, list[dict[str, Any]]]:
+    """Renderiza uma página e executa OCR sem gravar imagens intermediárias em disco."""
+    try:
+        from PIL import Image
+        pixmap = page.get_pixmap(dpi=OCR_DPI, alpha=False)
+        image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+        return _format_ocr_output(engine(image), page_number)
+    except CNISReaderError:
+        raise
+    except Exception as exc:
+        raise CNISReaderError(f"Falha no OCR da página {page_number}: {exc}") from exc
+
+
+def _extract_pdf_text_details(
+    pdf_path: str | Path,
+) -> tuple[str, int, list[str], list[int], list[dict[str, Any]]]:
     path = Path(pdf_path).expanduser().resolve()
     if not path.exists() or not path.is_file():
         raise CNISReaderError(f"Arquivo não encontrado: {path}")
@@ -283,59 +377,112 @@ def extract_pdf_text(pdf_path: str | Path) -> tuple[str, int, list[str]]:
         raise CNISReaderError("O arquivo selecionado não possui extensão .pdf.")
 
     warnings: list[str] = []
-    texts: list[str] = []
+    page_texts: list[str] = []
+    page_objects: list[Any] = []
     page_count = 0
-
     try:
-        import fitz  # PyMuPDF
-
+        import fitz
         with fitz.open(path) as document:
             if document.is_encrypted:
                 raise CNISReaderError("O PDF está protegido por senha. Desbloqueie-o antes da importação.")
             page_count = len(document)
-            for number, page in enumerate(document, start=1):
+            for page in document:
+                page_objects.append(page)
                 page_text = page.get_text("text", sort=True) or ""
                 if not page_text.strip():
-                    # Extração de blocos preserva texto de alguns PDFs com ordem incomum.
                     blocks = page.get_text("blocks") or []
                     page_text = "\n".join(str(block[4]) for block in blocks if len(block) > 4)
-                texts.append(page_text)
+                page_texts.append(page_text)
     except CNISReaderError:
         raise
     except Exception as exc:
         warnings.append(f"PyMuPDF não conseguiu ler o arquivo: {exc}")
 
-    primary_text = "\n\n".join(texts).strip()
-
-    # pdfplumber funciona como segunda estratégia de extração, não como OCR.
-    if len(primary_text) < 80:
+    # Aplica a extração alternativa por página para PDFs mistos (texto + imagem).
+    if not page_texts or any(len(re.sub(r"\s", "", value)) < 80 for value in page_texts):
         try:
             import pdfplumber
-
             with pdfplumber.open(path) as pdf:
                 if not page_count:
                     page_count = len(pdf.pages)
-                fallback_pages: list[str] = []
-                for page in pdf.pages:
-                    fallback_pages.append(page.extract_text(x_tolerance=2, y_tolerance=3) or "")
-                fallback_text = "\n\n".join(fallback_pages).strip()
-                if len(fallback_text) > len(primary_text):
-                    primary_text = fallback_text
+                if not page_texts:
+                    page_texts = [""] * len(pdf.pages)
+                for index, pdf_page in enumerate(pdf.pages):
+                    if index >= len(page_texts):
+                        page_texts.append("")
+                    if len(re.sub(r"\s", "", page_texts[index])) < 80:
+                        fallback = pdf_page.extract_text(x_tolerance=2, y_tolerance=3) or ""
+                        if len(fallback) > len(page_texts[index]):
+                            page_texts[index] = fallback
         except Exception as exc:
             warnings.append(f"pdfplumber não conseguiu extrair texto: {exc}")
 
+    ocr_pages: list[int] = []
+    rejected_lines: list[dict[str, Any]] = []
+    needs_ocr = [
+        index for index, value in enumerate(page_texts)
+        if len(re.sub(r"\s", "", value)) < 80
+    ]
+    ocr_failure: Optional[str] = None
+    if needs_ocr:
+        if not page_objects:
+            ocr_failure = "PyMuPDF é necessário para renderizar páginas digitalizadas."
+        else:
+            try:
+                engine = _create_ocr_engine()
+                for index in needs_ocr:
+                    if index >= len(page_objects):
+                        continue
+                    page_number = index + 1
+                    try:
+                        ocr_text, rejected = _run_page_ocr(page_objects[index], engine, page_number)
+                    except CNISReaderError as exc:
+                        warnings.append(str(exc))
+                        continue
+                    ocr_pages.append(page_number)
+                    rejected_lines.extend(rejected)
+                    if ocr_text.strip():
+                        page_texts[index] = "\n".join(
+                            part for part in (page_texts[index].strip(), ocr_text.strip()) if part
+                        )
+                    else:
+                        warnings.append(f"O OCR não identificou texto confiável na página {page_number}.")
+            except CNISReaderError as exc:
+                ocr_failure = str(exc)
+                warnings.append(ocr_failure)
+
+    primary_text = "\n\n".join(page_texts).strip()
     if not primary_text or len(re.sub(r"\s", "", primary_text)) < 50:
+        if ocr_failure:
+            raise CNISReaderError(
+                "Não foi possível ler o conteúdo do PDF e o OCR local não ficou disponível. "
+                f"Detalhe: {ocr_failure}"
+            )
         raise CNISReaderError(
-            "Não foi possível extrair texto suficiente do PDF. O arquivo pode ser digitalizado como imagem, "
-            "estar vazio ou usar um formato protegido. Este leitor não executa OCR; gere no Meu INSS um "
-            "Extrato Previdenciário em PDF pesquisável e tente novamente."
+            "Não foi possível extrair texto suficiente do PDF. O arquivo pode estar vazio, "
+            "protegido ou ter qualidade de imagem insuficiente para o OCR local."
         )
 
     normalized = primary_text.replace("\x00", "").replace("\f", "\n")
     if not re.search(r"(?i)CNIS|Cadastro Nacional de Informações Sociais|Extrato Previdenciário", normalized):
         warnings.append("O arquivo não contém identificação textual inequívoca de CNIS. Confira se é o documento correto.")
-    return normalized, page_count, warnings
+    if ocr_pages:
+        warnings.append(
+            "OCR local executado nas páginas: " + ", ".join(str(n) for n in ocr_pages)
+            + ". Registros reconhecidos por OCR têm confiança máxima MÉDIA e exigem conferência."
+        )
+    if rejected_lines:
+        warnings.append(
+            f"{len(rejected_lines)} linha(s) de OCR abaixo de {OCR_MIN_CONFIDENCE:.0%} "
+            "foram preservadas no relatório de auditoria e não foram usadas na extração estruturada."
+        )
+    return normalized, page_count, warnings, ocr_pages, rejected_lines
 
+
+def extract_pdf_text(pdf_path: str | Path) -> tuple[str, int, list[str]]:
+    """Compatibilidade: retorna texto, quantidade de páginas e avisos."""
+    text, pages, warnings, _ocr_pages, _rejected = _extract_pdf_text_details(pdf_path)
+    return text, pages, warnings
 
 # ---------------------------------------------------------------------------
 # Identificação do tipo de extrato e vínculos
@@ -673,13 +820,20 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
 # ---------------------------------------------------------------------------
 def read_cnis(pdf_path: str | Path) -> CNISResult:
     path = Path(pdf_path).expanduser().resolve()
-    text, pages, extraction_warnings = extract_pdf_text(path)
+    text, pages, extraction_warnings, ocr_pages, ocr_rejected = _extract_pdf_text_details(path)
     sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
     insured = _extract_insured(text)
     types = _detect_extract_types(text)
     vinculos = _parse_vinculos(text)
     sequences = {item.sequencia for item in vinculos if item.sequencia is not None}
     remuneracoes = _parse_remunerations(text, sequences)
+    if ocr_pages:
+        for item in vinculos:
+            if item.confianca == "ALTA":
+                item.confianca = "MEDIA"
+        for item in remuneracoes:
+            if item.confianca == "ALTA":
+                item.confianca = "MEDIA"
 
     warnings = list(extraction_warnings)
     if not insured.nome:
@@ -730,6 +884,8 @@ def read_cnis(pdf_path: str | Path) -> CNISResult:
         remuneracoes=remuneracoes,
         avisos=warnings,
         texto_extraido=text,
+        paginas_ocr=ocr_pages,
+        linhas_ocr_rejeitadas=ocr_rejected,
     )
 
 
@@ -931,6 +1087,8 @@ def save_to_database(
                     "texto_original": remuneration.texto_original,
                     "confianca_extracao": remuneration.confianca,
                     "indicadores": remuneration.indicadores,
+                    "paginas_ocr": result.paginas_ocr,
+                    "linhas_ocr_rejeitadas": result.linhas_ocr_rejeitadas,
                 },
                 ensure_ascii=False,
             )
@@ -940,13 +1098,14 @@ def save_to_database(
                     origem, status_validacao, descartar, salario_contribuicao_ausente,
                     observacoes, criado_em, atualizado_em, data_pagamento,
                     valor_contribuicao_centavos, tipo_lancamento)
-                   VALUES (?, ?, ?, ?, ?, 'CNIS_PDF', 'PENDENTE_CONFERENCIA', 0, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, 'PENDENTE_CONFERENCIA', 0, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     int(cliente_id),
                     link_id,
                     remuneration.competencia,
                     stored_salary_cents,
                     ", ".join(remuneration.indicadores) if remuneration.indicadores else None,
+                    "CNIS_PDF_OCR" if result.paginas_ocr else "CNIS_PDF",
                     int(salary_missing),
                     obs,
                     now,
@@ -968,6 +1127,8 @@ def save_to_database(
                 "vinculos_ignorados": skipped_links,
                 "remuneracoes_inseridas": inserted_remunerations,
                 "remuneracoes_ignoradas": skipped_remunerations,
+                "paginas_ocr": result.paginas_ocr,
+                "linhas_ocr_rejeitadas": result.linhas_ocr_rejeitadas,
             }, ensure_ascii=False), now),
         )
 
@@ -1000,6 +1161,8 @@ def print_summary(result: CNISResult) -> None:
     print("=" * 68)
     print(f"Arquivo: {Path(result.arquivo).name}")
     print(f"Páginas: {result.paginas}")
+    if result.paginas_ocr:
+        print(f"Páginas processadas por OCR local: {', '.join(map(str, result.paginas_ocr))}")
     print(f"Tipo(s) detectado(s): {', '.join(result.tipo_extrato)}")
     print(f"Segurado: {insured.nome or 'NÃO IDENTIFICADO'}")
     print(f"CPF: {insured.cpf or '—'} | NIT: {insured.nit or '—'}")
@@ -1026,7 +1189,7 @@ def print_summary(result: CNISResult) -> None:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Extrai localmente dados de um Extrato Previdenciário CNIS em PDF pesquisável."
+        description="Extrai localmente dados de um Extrato Previdenciário CNIS em PDF pesquisável ou digitalizado."
     )
     parser.add_argument("pdf", help="Caminho do arquivo PDF do CNIS")
     parser.add_argument("--json", dest="json_path", help="Caminho para exportar os dados extraídos em JSON")
