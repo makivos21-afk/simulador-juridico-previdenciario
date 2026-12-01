@@ -495,3 +495,38 @@ def test_leitor_prioriza_secao_remuneracoes_sobre_rotulo_de_coluna_salario_contr
     assert by_month["2020-01"].tipo_lancamento == "REMUNERACAO"
     assert by_month["2020-02"].tipo_lancamento == "REMUNERACAO"
     assert by_month["2020-02"].salario_contribuicao_centavos is None
+
+def test_importacao_ocr_registra_origem_e_auditoria_no_banco(tmp_path: Path) -> None:
+    db = Database(tmp_path / "ocr.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1965-04-23",
+        sexo="M",
+    )
+    result = _make_cnis_file(tmp_path, "cnis-ocr.pdf")
+    result.paginas_ocr = [2]
+    result.linhas_ocr_rejeitadas = [
+        {"pagina": 2, "texto": "1.500,00", "confianca": 0.71}
+    ]
+
+    saved = save_to_database(result, client_id, database=db)
+
+    assert saved["paginas_ocr"] == [2]
+    assert saved["linhas_ocr_rejeitadas"] == 1
+    with db.connection() as conn:
+        remuneration = conn.execute(
+            "SELECT origem, status_validacao, observacoes FROM remuneracoes WHERE cliente_id=?",
+            (client_id,),
+        ).fetchone()
+        history = conn.execute(
+            "SELECT depois_json FROM historico_alteracoes WHERE tabela='documentos_cnis'",
+        ).fetchone()
+    assert remuneration["origem"] == "CNIS_PDF_OCR"
+    assert remuneration["status_validacao"] == "PENDENTE_CONFERENCIA"
+    remuneration_audit = json.loads(remuneration["observacoes"])
+    assert remuneration_audit["paginas_ocr"] == [2]
+    assert remuneration_audit["linhas_ocr_rejeitadas"][0]["confianca"] == 0.71
+    history_audit = json.loads(history["depois_json"])
+    assert history_audit["paginas_ocr"] == [2]
