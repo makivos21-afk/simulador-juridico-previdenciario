@@ -151,6 +151,36 @@ def _validate_official_url(url: str) -> None:
         raise MPSFactorError("A consulta deve ocorrer exclusivamente em domínio oficial gov.br.")
 
 
+def mps_factor_url_for_reference(
+    page_html: str,
+    reference_month: str,
+    *,
+    index_url: str = MPS_INDEX_URL,
+) -> str:
+    """Localiza exatamente o mês de referência solicitado no catálogo oficial."""
+    if not re.fullmatch(r"\d{4}-\d{2}", reference_month):
+        raise MPSFactorError("Referência deve estar no formato AAAA-MM.")
+    parser = _LinkParser()
+    parser.feed(page_html)
+    for href in parser.hrefs:
+        url = urljoin(index_url, href)
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        filename = Path(parsed.path).name
+        if parsed.scheme != "https" or not (host == "gov.br" or host.endswith(".gov.br")):
+            continue
+        match = FILENAME_RE.search(filename)
+        if not match:
+            continue
+        candidate = f"{int(match.group(2)):04d}-{int(match.group(1)):02d}"
+        if candidate == reference_month:
+            return url
+    raise MPSFactorError(
+        f"O catálogo oficial consultado não apresenta uma planilha para a referência {reference_month}. "
+        "Não será usada uma tabela de outro mês como substituta."
+    )
+
+
 def _download_page(url: str, timeout: int = 30) -> bytes:
     _validate_official_url(url)
     request = urllib.request.Request(
@@ -220,6 +250,22 @@ def baixar_ultima_planilha_mps(
         page_html, not_after=not_after
     )
     return reference_month, url, fetch(url)
+
+
+def baixar_planilha_mps_referencia(
+    reference_month: str,
+    *,
+    page_fetch: Any = None,
+    file_fetch: Any = _download,
+) -> tuple[str, bytes]:
+    """Baixa somente a planilha da referência exata; não usa mês aproximado."""
+    if page_fetch is None:
+        page_bytes = _download_page(MPS_INDEX_URL)
+    else:
+        page_bytes = page_fetch(MPS_INDEX_URL)
+    page_html = page_bytes.decode("utf-8", errors="replace") if isinstance(page_bytes, bytes) else str(page_bytes)
+    url = mps_factor_url_for_reference(page_html, reference_month)
+    return url, file_fetch(url)
 
 
 def _decimal_factor(value: Any, sheet: str, row: int) -> Decimal | None:
