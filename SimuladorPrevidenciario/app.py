@@ -25,6 +25,7 @@ from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
 from integracao_calculos import analisar_cliente
 from gerador_pdf import gerar_relatorio_previdenciario
+from restaurar_backup import restaurar_backup
 
 try:  # usa a janela CustomTkinter quando a dependência está instalada
     import customtkinter as ctk  # type: ignore
@@ -339,6 +340,7 @@ class PrevidenciarioApp:
         dashboard_actions = tk.Frame(page, bg=BG)
         dashboard_actions.pack(fill="x", pady=(0, 12))
         ttk.Button(dashboard_actions, text="Backup completo (banco + PDFs CNIS)", command=self._backup_database).pack(side="left")
+        ttk.Button(dashboard_actions, text="Restaurar backup", command=self._restore_backup).pack(side="left", padx=(8, 0))
         tk.Label(dashboard_actions, text=f"Banco local: {self.db.db_path}", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=12)
         cards = tk.Frame(page, bg=BG)
         cards.pack(fill="x")
@@ -435,6 +437,73 @@ class PrevidenciarioApp:
             )
         except (OSError, sqlite3.Error, ValueError) as exc:
             messagebox.showerror("Falha no backup", str(exc), parent=self.root)
+
+    def _restore_backup(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Selecionar backup completo para restauração",
+            filetypes=[("Backup completo ZIP", "*.zip"), ("Todos os arquivos", "*.*")],
+        )
+        if not path:
+            return
+
+        try:
+            from restauracao_backup import validar_backup, BackupValidationError
+            check = validar_backup(path)
+            if not check.get("valido"):
+                raise BackupValidationError(
+                    "O backup está incompleto ou tem documentos ausentes/divergentes. "
+                    "Os dados atuais não foram alterados."
+                )
+        except Exception as exc:
+            messagebox.showerror(
+                "Backup não aprovado",
+                f"O arquivo não passou na validação. Nada foi restaurado.\n\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        docs = int(check.get("documentos_verificados", 0))
+        generated = check.get("gerado_em") or "data não identificada"
+        confirmation = messagebox.askyesno(
+            "Confirmar restauração",
+            "ATENÇÃO: a restauração substituirá o banco de clientes e a pasta de documentos "
+            "pela versão contida no backup.\n\n"
+            f"Backup: {Path(path).name}\n"
+            f"Gerado em: {generated}\n"
+            f"Documentos íntegros: {docs}\n\n"
+            "Antes da substituição, o programa criará automaticamente um backup de segurança "
+            "dos dados atuais na pasta local 'backups'.\n\n"
+            "Deseja continuar?",
+            icon="warning",
+            parent=self.root,
+        )
+        if not confirmation:
+            return
+
+        try:
+            result = restaurar_backup(path, self.db, criar_backup_seguranca=True)
+            # Reaplica migrações aditivas e reabre a base restaurada.
+            self.db.initialize(seed=True)
+            self._set_client(None)
+            self._select_first_client()
+            self.show_dashboard()
+            messagebox.showinfo(
+                "Restauração concluída",
+                "O backup foi restaurado e o banco SQLite passou na verificação de integridade.\n\n"
+                f"Documentos revinculados: {result['documentos_revinculados']}\n"
+                f"Backup de segurança anterior: {result['backup_seguranca'] or 'não necessário'}\n\n"
+                "Confira os clientes e os documentos antes de continuar os cálculos.",
+                parent=self.root,
+            )
+        except Exception as exc:
+            messagebox.showerror(
+                "Falha na restauração",
+                "A restauração não foi concluída. A rotina tentou preservar ou devolver os arquivos "
+                "anteriores. Confira a pasta local de backups antes de tentar novamente.\n\n"
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
 
     def show_clients(self) -> None:
         page = self._begin_view("clients", "Clientes")
