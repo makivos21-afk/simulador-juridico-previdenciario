@@ -27,6 +27,7 @@ from integracao_calculos import analisar_cliente
 from gerador_pdf import gerar_relatorio_previdenciario
 from restaurar_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
+from base_juridica import initialize_base_juridica, listar_regras_juridicas
 
 try:  # usa a janela CustomTkinter quando a dependência está instalada
     import customtkinter as ctk  # type: ignore
@@ -156,6 +157,7 @@ class PrevidenciarioApp:
     def __init__(self) -> None:
         self.db = Database()
         self.db.initialize(seed=True)
+        initialize_base_juridica(self.db)
         self.root = ctk.CTk() if ctk else tk.Tk()
         if ctk:
             try:
@@ -1100,6 +1102,7 @@ class PrevidenciarioApp:
         source_bar.pack(fill="x", pady=(8, 0))
         ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
         ttk.Button(source_bar, text="Importar tabela oficial CSV", command=self._import_reference_table_csv).pack(side="left", padx=(8, 0))
+        ttk.Button(source_bar, text="Catálogo jurídico", command=self._show_legal_catalog).pack(side="left", padx=(8, 0))
         tree.bind("<Double-1>", lambda _event: self._open_reference_source(tree))
         warning = tk.Frame(page, bg="#FFF7E6", highlightbackground="#F0D69B", highlightthickness=1, padx=16, pady=14)
         warning.pack(fill="x", pady=(14, 0))
@@ -1185,6 +1188,72 @@ class PrevidenciarioApp:
             "não significa que toda a história necessária para calcular RMI esteja completa.",
             parent=self.root,
         )
+
+    def _show_legal_catalog(self) -> None:
+        rows = listar_regras_juridicas(self.db)
+        window = tk.Toplevel(self.root)
+        window.title("Catálogo jurídico previdenciário")
+        window.geometry("1120x620")
+        window.minsize(900, 500)
+        window.configure(bg=BG)
+
+        tk.Label(
+            window,
+            text="Normas e regras cadastradas",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 3))
+        tk.Label(
+            window,
+            text=("As referências abaixo são estruturais. Todas estão pendentes de homologação "
+                  "e bloqueadas para uso no motor até revisão jurídica documentada."),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1050, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        columns = ("codigo", "nome", "modalidade", "dispositivo", "status", "motor")
+        tree = ttk.Treeview(frame, columns=columns, show="headings", height=16)
+        headings = [
+            ("codigo", "Código", 210), ("nome", "Regra", 250), ("modalidade", "Modalidade", 150),
+            ("dispositivo", "Fundamento", 220), ("status", "Homologação", 150), ("motor", "No motor?", 90),
+        ]
+        for key, label, width in headings:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=70, anchor="w")
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scrollbar.pack(side="right", fill="y", padx=(0, 8), pady=8)
+
+        self.legal_rule_sources = {}
+        for row in rows:
+            tree.insert(
+                "", "end", iid=str(row["id"]),
+                values=(
+                    row["codigo"], row["nome"], row["modalidade"], row["dispositivo"],
+                    row["status_validacao"], "Sim" if row["usar_no_motor"] else "Não",
+                ),
+            )
+            self.legal_rule_sources[str(row["id"])] = row["url_oficial"]
+
+        def open_selected() -> None:
+            selected = tree.selection()
+            if not selected:
+                messagebox.showinfo("Selecione uma regra", "Escolha uma regra para abrir sua norma.", parent=window)
+                return
+            url = self.legal_rule_sources.get(selected[0])
+            if url:
+                webbrowser.open(url)
+
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill="x", padx=18, pady=(0, 16))
+        ttk.Button(actions, text="Abrir norma oficial", command=open_selected).pack(side="left")
+        tk.Label(
+            actions,
+            text=f"{len(rows)} referências cadastradas • nenhuma regra habilitada para cálculo automático",
+            bg=BG, fg=MUTED, font=("Segoe UI", 8),
+        ).pack(side="left", padx=12)
+        tree.bind("<Double-1>", lambda _event: open_selected())
 
     def _open_reference_source(self, tree: ttk.Treeview) -> None:
         selection = tree.selection()
