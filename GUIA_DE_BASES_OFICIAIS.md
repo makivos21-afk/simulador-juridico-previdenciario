@@ -64,7 +64,18 @@ O importador exige uma linha por competência contínua no período declarado, r
 
 A prévia do cliente procura os fatores pela competência salarial e pelo mês da DER cadastrada. Ela informa as competências sem fator. **Os fatores oficiais ainda não foram importados para o banco de produção do projeto.** A RMI continua bloqueada: além desses fatores, ainda é necessário assegurar os tetos por competência, ajustes após 11/2019, regras de cálculo e homologação jurídica.
 
-## 4. Processo de importação
+## 4. Pacote ZIP integrado de atualização
+
+O repositório também contém um gerador automatizado de pacote:
+- `SimuladorPrevidenciario/bases_oficiais.py`: consulta IBGE/SIDRA e BCB/SGS e consolida os tetos documentados com suas fontes;
+- `SimuladorPrevidenciario/scripts/gerar_pacote_bases.py`: gera um ZIP com manifesto, CSVs e hashes;
+- `.github/workflows/series-oficiais.yml`: agenda mensal, permite execução manual no GitHub e publica o ZIP como artefato;
+- `SimuladorPrevidenciario/pacote_bases.py`: verifica fonte, estrutura, hash, continuidade e aplica as séries numa cópia temporária do SQLite;
+- a tela Bases e regras oferece **Atualizar séries oficiais (ZIP)** para validar e aplicar o pacote no computador local.
+
+A aplicação cria backup de segurança do banco e PDFs CNIS antes da substituição. Os dados de clientes permanecem no computador e não são incluídos no pacote público de séries. O pacote não deve ser tratado como importado na base de produção até que a geração e aplicação tenham sido executadas e conferidas.
+
+## 5. Processo de importação
 
 1. Obtenha o arquivo diretamente do domínio oficial e guarde o original.
 2. Confira o nome da série, variável, período, base, data de atualização e eventuais retificações.
@@ -74,7 +85,7 @@ A prévia do cliente procura os fatores pela competência salarial e pelo mês d
 6. Não substitua competências já existentes sem conferir a nova publicação e confirmar a substituição.
 7. Consulte o conjunto importado, a cobertura e a fonte antes de habilitar qualquer cálculo.
 
-## 5. Limites importantes
+## 6. Limites importantes
 
 - A indicação `COMPLETO_NO_PERIODO_DECLARADO` significa apenas cobertura contínua do período declarado.
 - Uma série 1979–2026 não basta, por si só, para produzir fatores previdenciários válidos; é necessário validar o método legal e a data de atualização.
