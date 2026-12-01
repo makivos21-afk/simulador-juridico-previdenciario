@@ -456,3 +456,20 @@ def test_importacao_preserva_competencia_sem_salario_ou_contribuicao(tmp_path: P
     assert row["salario_contribuicao_ausente"] == 1
     assert row["status_validacao"] == "PENDENTE_CONFERENCIA"
     assert row["vinculo_id"] is not None
+
+
+def test_leitor_nao_confunde_contribuicao_paga_com_salario_contribuicao() -> None:
+    raw_text = (
+        "CONTRIBUIÇÕES - SEQ. 1\\n"
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição\\n"
+        "01/2020 15/02/2020 200,00\\n"
+    )
+    items = _parse_remunerations(raw_text, {1})
+
+    assert len(items) == 1
+    item = items[0]
+    assert item.competencia == "2020-01"
+    assert item.tipo_lancamento == "CONTRIBUICAO"
+    assert item.valor_contribuicao_centavos == 20000
+    assert item.salario_contribuicao_centavos is None
+    assert item.confianca == "BAIXA"
