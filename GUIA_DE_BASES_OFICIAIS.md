@@ -41,6 +41,32 @@ AAAA-MM;valor;ato normativo
 
 O aplicativo armazena valores em centavos e exige uma linha por competência mensal no período declarado. Para alterações no meio do mês/competência, a linha deve seguir o critério temporal validado para aquele dado; não duplique nem prorrogue valores por presunção.
 
+## 3. Índices oficiais de atualização do salário-de-benefício
+
+Fonte primária do Ministério da Previdência Social:
+
+- Página oficial: https://www.gov.br/previdencia/pt-br/assuntos/previdencia-social/legislacao/indice-de-atualizacao-das-contribuicoes-para-calculo-do-salario-de-beneficio
+- Fundamentação apresentada pelo MPS: art. 33 do Decreto 3.048/1999.
+- Página atualizada em 16/11/2026.
+- A página lista arquivos mensais por ano; para 2026, a consulta atual apresenta janeiro a novembro. Para outras DER, deve-se escolher a tabela do mês de referência correspondente.
+
+Os arquivos oficiais são publicados em XLSX. O importador do aplicativo nesta versão recebe CSV normalizado. Para cada arquivo mensal:
+1. Preserve o XLSX oficial sem alterações, com data e checksum próprios.
+2. Converta a coluna de competência e o fator de atualização para CSV, mantendo a precisão decimal de origem.
+3. Não arredonde os fatores para duas casas; preserve as casas publicadas.
+4. Importe como `FATOR_CORRECAO_SALARIOS`, usando o mês do arquivo como `data_referencia`.
+5. Verifique se a série cobre todas as competências usadas no PBC.
+
+Modelo:
+
+```csv
+competencia;fator_correcao
+1994-07;fator oficial completo
+1994-08;fator oficial completo
+```
+
+O aplicativo registra fator por competência de salário e por mês da tabela, permitindo que a prévia consulte a DER correspondente e liste as competências sem fator. A consulta da tabela oficial não implica que os valores tenham sido importados: **até esta atualização não foi carregada série histórica completa de fatores no banco do projeto**.
+
 ## 3. Atualização das remunerações e fatores de correção
 
 Os índices de correção monetária usados na média dos salários de contribuição não devem ser confundidos com o número-índice do INPC isoladamente. É necessário apurar o fator aplicável a cada competência, com metodologia, mês de referência, ato que divulga a tabela e regra de arredondamento da competência/DER.
