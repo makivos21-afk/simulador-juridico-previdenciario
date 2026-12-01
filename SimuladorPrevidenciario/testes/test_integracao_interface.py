@@ -6,7 +6,7 @@ import json
 import pytest
 
 from database import Database
-from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database
+from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
 from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo
 
 
@@ -397,3 +397,62 @@ def test_snapshot_do_planejamento_nao_duplica_dados_pessoais() -> None:
     assert "12345678901" not in serialized
     assert "Pessoa Teste" not in serialized
     assert snapshot["regras"][0]["pontos"] == "40.27"
+
+
+def test_leitor_preserva_competencia_sem_valor_legivel_em_tabela_cnis() -> None:
+    raw_text = (
+        "DETALHAMENTO DE REMUNERAÇÕES - SEQ. 1\\n"
+        "Competência Remuneração\\n"
+        "01/2020 1.500,00\\n"
+        "02/2020\\n"
+        "03/2020 1.800,00\\n"
+    )
+    items = _parse_remunerations(raw_text, {1})
+    by_month = {item.competencia: item for item in items}
+
+    assert set(by_month) == {"2020-01", "2020-02", "2020-03"}
+    missing = by_month["2020-02"]
+    assert missing.salario_contribuicao_centavos is None
+    assert missing.valor_contribuicao_centavos is None
+    assert missing.confianca == "BAIXA"
+    assert missing.sequencia_vinculo == 1
+    assert "02/2020" in missing.texto_original
+    assert by_month["2020-01"].salario_contribuicao_centavos == 150000
+    assert by_month["2020-03"].salario_contribuicao_centavos == 180000
+
+
+def test_importacao_preserva_competencia_sem_salario_ou_contribuicao(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1965-04-23",
+        sexo="M",
+    )
+    result = _make_cnis_file(tmp_path, "competencia-sem-valor.pdf")
+    result.remuneracoes = [
+        Remuneracao(
+            sequencia_vinculo=1,
+            competencia="1990-03",
+            salario_contribuicao_centavos=None,
+            valor_contribuicao_centavos=None,
+            tipo_lancamento="REMUNERACAO",
+            confianca="BAIXA",
+            texto_original="03/1990",
+        )
+    ]
+
+    saved = save_to_database(result, client_id, database=db)
+    assert saved["remuneracoes_inseridas"] == 1
+    assert saved["remuneracoes_ignoradas"] == 0
+    with db.connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM remuneracoes WHERE cliente_id=?",
+            (client_id,),
+        ).fetchone()
+    assert row["competencia"] == "1990-03"
+    assert row["valor_centavos"] == 0
+    assert row["salario_contribuicao_ausente"] == 1
+    assert row["status_validacao"] == "PENDENTE_CONFERENCIA"
+    assert row["vinculo_id"] is not None
