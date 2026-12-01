@@ -327,11 +327,10 @@ def parse_mps_factor_xlsx(
         for candidate in tables[:-1]:
             overlap = set(candidate).intersection(largest)
             if any(candidate[key] != largest[key] for key in overlap):
-                if len(candidate) == len(largest):
-                    raise MPSFactorError(
-                        "A planilha contém tabelas/colunas de fatores divergentes; "
-                        "é necessária conferência manual."
-                    )
+                raise MPSFactorError(
+                    "A planilha contém tabelas/colunas de fatores divergentes; "
+                    "é necessária conferência manual."
+                )
     start, end = min(factors), max(factors)
     if start != START_COMPETENCE:
         raise MPSFactorError(
