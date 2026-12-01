@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import fitz
+
+import leitor_cnis
+
+
+def _box(x: float, y: float, width: float = 80, height: float = 18):
+    return [
+        [x, y],
+        [x + width, y],
+        [x + width, y + height],
+        [x, y + height],
+    ]
+
+
+def test_formata_ocr_agrupando_linhas_e_rejeitando_confianca_baixa() -> None:
+    result = SimpleNamespace(
+        txts=("Extrato", "CNIS", "01/2020", "1.500,00", "ruído"),
+        scores=(0.99, 0.98, 0.97, 0.72, 0.31),
+        boxes=(
+            _box(100, 10),
+            _box(10, 10),
+            _box(10, 80),
+            _box(120, 80),
+            _box(10, 130),
+        ),
+    )
+
+    text, rejected = leitor_cnis._format_ocr_output(result, page_number=3)
+
+    assert text.splitlines() == ["CNIS Extrato", "01/2020"]
+    assert len(rejected) == 2
+    assert rejected[0] == {
+        "pagina": 3,
+        "texto": "1.500,00",
+        "confianca": 0.72,
+    }
+    assert rejected[1]["texto"] == "ruído"
+    assert rejected[1]["confianca"] == 0.31
+
+
+def test_pdf_digital_nao_invoca_ocr(tmp_path: Path, monkeypatch) -> None:
+    pdf_path = tmp_path / "cnis-digital.pdf"
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text(
+        (40, 50),
+        "EXTRATO PREVIDENCIARIO CNIS " + ("TEXTO PESQUISAVEL " * 12),
+    )
+    document.save(pdf_path)
+    document.close()
+
+    def fail_if_called():
+        raise AssertionError("OCR não deveria ser chamado para página com texto suficiente")
+
+    monkeypatch.setattr(leitor_cnis, "_create_ocr_engine", fail_if_called)
+
+    text, pages, warnings, ocr_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
+
+    assert pages == 1
+    assert "EXTRATO PREVIDENCIARIO CNIS" in text
+    assert ocr_pages == []
+    assert rejected == []
+    assert not any("OCR local executado" in warning for warning in warnings)
+
+
+def test_pdf_digitalizado_usa_ocr_e_registra_linhas_rejeitadas(tmp_path: Path, monkeypatch) -> None:
+    pdf_path = tmp_path / "cnis-digitalizado.pdf"
+    document = fitz.open()
+    document.new_page()
+    document.save(pdf_path)
+    document.close()
+
+    monkeypatch.setattr(leitor_cnis, "_create_ocr_engine", lambda: object())
+
+    def fake_ocr(page, engine, page_number):
+        assert page_number == 1
+        return (
+            "EXTRATO PREVIDENCIARIO CNIS\n"
+            "RELACOES PREVIDENCIARIAS REMUNERACOES E CONTRIBUICOES\n"
+            "01/2020",
+            [{
+                "pagina": 1,
+                "texto": "1.500,00",
+                "confianca": 0.71,
+            }],
+        )
+
+    monkeypatch.setattr(leitor_cnis, "_run_page_ocr", fake_ocr)
+
+    text, pages, warnings, ocr_pages, rejected = leitor_cnis._extract_pdf_text_details(pdf_path)
+
+    assert pages == 1
+    assert "01/2020" in text
+    assert "1.500,00" not in text
+    assert ocr_pages == [1]
+    assert rejected[0]["confianca"] == 0.71
+    assert any("confiança máxima MÉDIA" in warning for warning in warnings)
+    assert any("não foram usadas na extração estruturada" in warning for warning in warnings)
