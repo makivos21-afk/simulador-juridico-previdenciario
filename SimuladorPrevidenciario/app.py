@@ -1296,7 +1296,7 @@ class PrevidenciarioApp:
         if ocr_pages:
             ocr_summary = (
                 "OCR local: páginas " + ", ".join(str(number) for number in ocr_pages)
-                + f"\\nLinhas abaixo de 90% de confiança técnica: {len(ocr_rejected)}"
+                + f"\nLinhas abaixo de 90% de confiança técnica: {len(ocr_rejected)}"
             )
             if ocr_rejected:
                 rejected_details = [
@@ -1304,20 +1304,20 @@ class PrevidenciarioApp:
                     f"(confiança {float(item.get('confianca', 0)):.0%})"
                     for item in ocr_rejected[:80]
                 ]
-                ocr_summary += "\\n" + "\\n".join(rejected_details)
+                ocr_summary += "\n" + "\n".join(rejected_details)
                 if len(ocr_rejected) > 80:
-                    ocr_summary += f"\\n  ... e mais {len(ocr_rejected) - 80} linha(s)"
+                    ocr_summary += f"\n  ... e mais {len(ocr_rejected) - 80} linha(s)"
         else:
             ocr_summary = "OCR local: não necessário; texto extraível do PDF."
         text = (
-            f"Arquivo: {row['nome_arquivo']}\\nCaminho: {row['caminho_arquivo']}\\nSHA-256: {row['sha256']}\\n"
-            f"Importado em: {row['importado_em']}\\nPáginas: {data.get('paginas', '—')}\\n"
-            f"Tipos de extrato: {', '.join(data.get('tipo_extrato', []))}\\n"
-            f"{ocr_summary}\\n\\n"
-            f"Segurado identificado: {insured.get('nome') or 'não identificado'}\\n"
-            f"CPF: {insured.get('cpf') or 'não identificado'}\\nNIT: {insured.get('nit') or 'não identificado'}\\n\\n"
-            f"Vínculos extraídos: {len(data.get('vinculos', []))}\\nRemunerações extraídas: {len(data.get('remuneracoes', []))}\\n\\n"
-            "Avisos:\\n• " + "\\n• ".join(data.get("avisos", []))
+            f"Arquivo: {row['nome_arquivo']}\nCaminho: {row['caminho_arquivo']}\nSHA-256: {row['sha256']}\n"
+            f"Importado em: {row['importado_em']}\nPáginas: {data.get('paginas', '—')}\n"
+            f"Tipos de extrato: {', '.join(data.get('tipo_extrato', []))}\n"
+            f"{ocr_summary}\n\n"
+            f"Segurado identificado: {insured.get('nome') or 'não identificado'}\n"
+            f"CPF: {insured.get('cpf') or 'não identificado'}\nNIT: {insured.get('nit') or 'não identificado'}\n\n"
+            f"Vínculos extraídos: {len(data.get('vinculos', []))}\nRemunerações extraídas: {len(data.get('remuneracoes', []))}\n\n"
+            "Avisos:\n• " + "\n• ".join(data.get("avisos", []))
         )
         win = tk.Toplevel(self.root)
         win.title("Detalhes da importação CNIS")
