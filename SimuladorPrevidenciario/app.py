@@ -1312,16 +1312,16 @@ class PrevidenciarioApp:
         ocr_rejected = data.get("linhas_ocr_rejeitadas", []) or []
         ocr_summary = cnis_ocr_status_label(ocr_pages, data.get("avisos", []))
         if ocr_pages:
-            ocr_summary += f"\\nLinhas abaixo de 90% de confiança técnica: {len(ocr_rejected)}"
+            ocr_summary += f"\nLinhas abaixo de 90% de confiança técnica: {len(ocr_rejected)}"
             if ocr_rejected:
                 rejected_details = [
                     f"  Página {item.get('pagina', '?')}: {item.get('texto', '')} "
                     f"(confiança {float(item.get('confianca', 0)):.0%})"
                     for item in ocr_rejected[:80]
                 ]
-                ocr_summary += "\\n" + "\\n".join(rejected_details)
+                ocr_summary += "\n" + "\n".join(rejected_details)
                 if len(ocr_rejected) > 80:
-                    ocr_summary += f"\\n  ... e mais {len(ocr_rejected) - 80} linha(s)"
+                    ocr_summary += f"\n  ... e mais {len(ocr_rejected) - 80} linha(s)"
         text = (
             f"Arquivo: {row['nome_arquivo']}\nCaminho: {row['caminho_arquivo']}\nSHA-256: {row['sha256']}\n"
             f"Importado em: {row['importado_em']}\nPáginas: {data.get('paginas', '—')}\n"
