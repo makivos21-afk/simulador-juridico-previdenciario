@@ -10,7 +10,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Interface desktop para clientes, vínculos, competências, documentos, fontes e prévia de planejamento.
 - Seleção conservadora de vínculos C e remunerações revisadas.
 - Regras urbanas gerais preliminares e parâmetros anuais de transição com fontes cadastradas.
-- Catálogo normativo e jurisprudencial versionado, com situação de homologação.
+- Catálogo normativo e jurisprudencial versionado, com situação de homologação; atualização da regra especial permanente conforme ADI 6.309 (idade mínima declarada inconstitucional, embargos pendentes).
 - Importador CSV controlado de INPC, salário mínimo, teto RGPS e tábua de mortalidade.
 - Triagem de possíveis intercalamentos de benefícios por incapacidade.
 - Relatório PDF preliminar.
@@ -30,7 +30,7 @@ O build Windows já ultrapassou instalação de dependências e testes em uma ex
 - RMI e correção monetária histórica completa por competência.
 - Fator previdenciário ligado à tábua oficial integral e aos parâmetros legais por DER.
 - Direito adquirido completo, 85/95 histórico e transições com todos os requisitos e exceções.
-- Professor, aposentadoria especial, PcD, rural/híbrida e incapacidade como módulos completos de cálculo.
+- Professor, aposentadoria especial, PcD, rural/híbrida e incapacidade como módulos completos de cálculo; a ADI 6.309 e os embargos pendentes exigem acompanhamento específico para o regime especial.
 - Complementação/agrupamento abaixo do mínimo, descarte com revalidação, concomitâncias salariais, DIB e atrasados.
 - Importação integral e conferência das séries históricas oficiais.
 - Validação do leitor em vários leiautes reais de CNIS e eventual OCR.
