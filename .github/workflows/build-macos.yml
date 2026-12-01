@@ -2,11 +2,6 @@ name: Build aplicativo macOS
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "SimuladorPrevidenciario/**"
-      - ".github/workflows/build-macos.yml"
 
 permissions:
   contents: read
