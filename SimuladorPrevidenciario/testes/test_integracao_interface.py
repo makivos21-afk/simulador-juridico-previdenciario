@@ -460,9 +460,9 @@ def test_importacao_preserva_competencia_sem_salario_ou_contribuicao(tmp_path: P
 
 def test_leitor_nao_confunde_contribuicao_paga_com_salario_contribuicao() -> None:
     raw_text = (
-        "CONTRIBUIÇÕES - SEQ. 1\\n"
-        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição\\n"
-        "01/2020 15/02/2020 200,00\\n"
+        "CONTRIBUIÇÕES - SEQ. 1\n"
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição\n"
+        "01/2020 15/02/2020 200,00\n"
     )
     items = _parse_remunerations(raw_text, {1})
 
