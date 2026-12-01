@@ -1434,6 +1434,7 @@ class PrevidenciarioApp:
         toolbar.pack(fill="x", pady=(0, 12))
         ttk.Button(toolbar, text="Atualizar prévia", command=self._run_calculation_preview).pack(side="left")
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Triagem de benefícios por incapacidade", command=self._show_benefit_intercalation).pack(side="left", padx=(8, 0))
         if self.selected_client:
             tk.Label(toolbar, text=f"Cliente: {self.selected_client['nome']}", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
 
@@ -1500,6 +1501,7 @@ class PrevidenciarioApp:
             messagebox.showerror("Não foi possível avaliar", str(exc), parent=self.root)
             return
 
+        self.last_calculation_result = result
         age_y, age_m, age_d = result["idade"]
         first = result["primeira_filiacao"] or "Não identificada"
         if first != "Não identificada":
@@ -1539,6 +1541,103 @@ class PrevidenciarioApp:
         self.calc_detail.delete("1.0", "end")
         self.calc_detail.insert("1.0", "Selecione uma regra para consultar seus critérios e observações.")
         self.calc_detail.configure(state="disabled")
+
+    def _show_benefit_intercalation(self) -> None:
+        result = getattr(self, "last_calculation_result", None)
+        if not result:
+            messagebox.showinfo("Atualize a prévia", "Clique em Atualizar prévia antes de abrir a triagem.", parent=self.root)
+            return
+        benefits = result.get("beneficios_incapacidade", [])
+        periods = result.get("periodos_nao_urbanos", [])
+        window = tk.Toplevel(self.root)
+        window.title("Triagem de benefícios por incapacidade e períodos especiais")
+        window.geometry("1080x680")
+        window.minsize(850, 500)
+        window.configure(bg=BG)
+
+        tk.Label(
+            window, text="Intercalamento — somente triagem documental",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 3))
+        tk.Label(
+            window,
+            text=("A tela não reconhece tempo ou carência automaticamente. O possível intercalamento exige "
+                  "conferência de datas, espécie, retorno à atividade e documentos. Recolhimento facultativo isolado "
+                  "não é tratado como atividade laborativa."),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1020, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        tk.Label(window, text="Benefícios por incapacidade", bg=BG, fg=TEXT, font=("Segoe UI", 11, "bold")).pack(anchor="w", padx=18)
+        frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=18, pady=(6, 12))
+        columns = ("id", "especie", "inicio", "fim", "status", "antes", "depois", "tempo", "carencia")
+        tree = ttk.Treeview(frame, columns=columns, show="headings", height=10)
+        headings = [
+            ("id", "Vínculo", 65), ("especie", "Espécie", 75), ("inicio", "Início", 90),
+            ("fim", "Fim", 90), ("status", "Triagem", 200), ("antes", "Atividade antes", 105),
+            ("depois", "Atividade depois", 110), ("tempo", "Candidato a tempo", 110),
+            ("carencia", "Candidato a carência", 120),
+        ]
+        for key, label, width in headings:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=55, anchor="w")
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scroll.pack(side="right", fill="y", padx=(0, 8), pady=8)
+        details = {}
+        for item in benefits:
+            key = str(item.get("vinculo_id") or len(details) + 1)
+            details[key] = item
+            tree.insert(
+                "", "end", iid=key,
+                values=(
+                    item.get("vinculo_id") or "—", item.get("especie") or "Não identificada",
+                    item.get("data_inicio") or "—", item.get("data_fim") or "—",
+                    item.get("status_triagem"), "Sim" if item.get("atividade_antes") else "Não",
+                    "Sim" if item.get("atividade_depois") else "Não",
+                    "Sim" if item.get("candidato_tempo_contribuicao") else "Não",
+                    "Sim" if item.get("candidato_carencia_tema_1125") else "Não",
+                ),
+            )
+
+        detail = tk.Text(window, height=5, wrap="word", font=("Segoe UI", 9), relief="solid", bd=1)
+        detail.pack(fill="x", padx=18, pady=(0, 8))
+        detail.insert("1.0", "Selecione um benefício para ler a ressalva da triagem.")
+        detail.configure(state="disabled")
+
+        def show_detail(_event=None) -> None:
+            selection = tree.selection()
+            if not selection:
+                return
+            item = details[selection[0]]
+            body = (
+                f"Espécie original: {item.get('especie_original') or 'não identificada'}\n"
+                f"Situação: {item.get('situacao') or 'não informada'}\n"
+                f"{item.get('observacao') or ''}\n"
+                "Nenhum dia ou mês foi incorporado automaticamente ao cálculo."
+            )
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            detail.insert("1.0", body)
+            detail.configure(state="disabled")
+
+        tree.bind("<<TreeviewSelect>>", show_detail)
+
+        tk.Label(window, text="Outros períodos que exigem modalidade própria", bg=BG, fg=TEXT, font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=18, pady=(2, 4))
+        if periods:
+            period_text = "\n".join(
+                f"Vínculo {item.get('vinculo_id')}: {', '.join(item.get('classificacoes', []))} — "
+                f"{item.get('data_inicio') or 'sem início'} a {item.get('data_fim') or 'em aberto'} "
+                f"({item.get('status_revisao') or 'sem revisão'})."
+                for item in periods
+            )
+        else:
+            period_text = "Nenhum período especial/rural/magistério/PcD sinalizado nesta base."
+        footer = tk.Text(window, height=5, wrap="word", font=("Segoe UI", 9), relief="solid", bd=1)
+        footer.pack(fill="x", padx=18, pady=(0, 14))
+        footer.insert("1.0", period_text)
+        footer.configure(state="disabled")
 
     def _show_calculation_rule_detail(self, _event: Any = None) -> None:
         if not hasattr(self, "calc_tree") or not hasattr(self, "calc_detail"):
