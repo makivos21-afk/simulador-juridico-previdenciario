@@ -1,55 +1,40 @@
 # Simulador Jurídico Previdenciário
 
-Aplicativo desktop local para organização de CNIS e apoio à análise previdenciária do RGPS.
+Aplicativo desktop local para organizar CNIS e apoiar a análise previdenciária do RGPS.
 
-> **Versão de desenvolvimento:** 0.5.0-dev. Ferramenta de apoio e simulação; não substitui análise jurídica, decisão do INSS ou cálculo oficial. A RMI permanece indisponível enquanto as séries históricas oficiais e os módulos jurídicos necessários não estiverem completos e validados.
+> **Versão de desenvolvimento:** 0.5.0-dev. Ferramenta de apoio e triagem; não substitui análise jurídica, decisão do INSS ou cálculo oficial. A RMI continua bloqueada enquanto as séries históricas e os módulos jurídicos necessários não estiverem completos e homologados.
 
 ## Repositório
 
-O código-fonte fica na pasta `SimuladorPrevidenciario/`. O GitHub Actions executa compilação e testes Python a cada alteração nessa pasta.
+O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está configurado para compilar e executar os testes Python em alterações do projeto.
 
-## Segurança e privacidade
+## Funcionalidades existentes
 
-Não publique neste repositório CNIS reais, dados pessoais de segurados, banco SQLite de clientes, backups ou documentos do escritório. Esses arquivos são dados locais e devem permanecer fora do controle de versão.
-
-## Conteúdo atual
-
-- Cadastro de clientes em SQLite local.
-- Importação de CNIS PDF pesquisável, com preservação do documento e hash SHA-256.
-- Revisão manual de vínculos e competências; itens importados não entram automaticamente no cálculo.
-- Prévia de idade, tempo de contribuição, carência e regras urbanas gerais, com alertas de limitações.
+- Cadastro local de clientes.
+- Importação de CNIS PDF pesquisável, preservação do original e hash SHA-256.
+- Revisão manual de vínculos, competências, salários e indicadores.
+- Prévia conservadora de idade, tempo, carência e regras urbanas gerais.
+- Catálogo normativo/jurisprudencial versionado e importador CSV de bases oficiais.
 - Relatório PDF preliminar.
-- Backup completo do SQLite e dos documentos CNIS encontrados.
-- Validação do backup: manifesto, hashes, integridade SQLite, caminhos e links simbólicos.
-- Restauração assistida: pré-validação, confirmação na interface, backup de segurança automático e revinculação dos documentos por ID.
+- Backup completo, validação e restauração assistida com cópia de segurança e tentativa de rollback.
 
-## Restaurar um backup
+## Privacidade
 
-Na tela **Visão geral**, use **Restaurar backup** e selecione um ZIP gerado pelo próprio aplicativo. O programa valida o arquivo antes de alterar os dados. A restauração exige que o backup esteja íntegro e sem documentos ausentes ou com hash divergente. Antes de substituir o banco atual, cria uma cópia de segurança automática na pasta local `backups/`.
+Não publique CNIS reais, CPF, dados pessoais, banco SQLite, backups ou documentos do escritório neste repositório. Os dados ficam no computador local, fora do diretório de instalação.
 
-A restauração substitui a base de clientes e a pasta documental pela versão do ZIP. Guarde o backup externo em local seguro e confira os clientes/documentos após a operação. Não interrompa o programa durante a restauração.
+## Empacotamento
 
-## Limitações conhecidas
+A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o Inno Setup. O workflow package-release.yml está preparado para construir artefatos Windows e macOS quando executado manualmente ou por tag.
 
-- A série de INPC, tetos históricos e tábua de mortalidade ainda não é completa.
-- Não liberar RMI, fator previdenciário, atrasados ou descarte como resultado definitivo.
-- Professor, especial, PcD, rural/híbrida, benefícios por incapacidade e regras específicas ainda precisam de módulos próprios com fontes e testes jurídicos.
-- Atualizações de bases oficiais ainda exigem processo controlado de importação e conferência.
-- O instalador Windows/macOS e testes em máquinas limpas ainda não foram concluídos.
+**Ainda não há instalador final testado.** O Windows precisa ser validado em máquina limpa, incluindo atualização, atalhos, registro de desinstalação e preservação/exclusão de dados. O pacote macOS ainda precisa ser executado e validado em Mac compatível. As versões ainda não são assinadas/notarizadas.
 
-## Desenvolvimento
+## Limitações que bloqueiam uso como cálculo definitivo
 
-Requisitos: Python 3.12+. Dependências em `SimuladorPrevidenciario/requirements.txt`.
+- Séries históricas de INPC, salário mínimo, teto RGPS e tábua de mortalidade incompletas.
+- RMI, fator previdenciário, descarte, DIB e atrasados ainda não homologados.
+- Regras de professor, especial, PcD, rural/híbrida e benefícios por incapacidade ainda não integradas como módulos completos.
+- CNIS em layouts variados e PDFs somente imagem ainda precisam de validação adicional; OCR não está implementado.
 
-A partir da pasta do projeto:
+## Documentação
 
-```bash
-python -m pip install -r requirements.txt
-python -m pytest -q
-python app.py
-```
-
-O uso normal da versão final deverá ocorrer pelo instalador nativo, sem exigir que o usuário final instale Python ou rode comandos.
-\n\nConsulte [STATUS_DO_PROJETO.md](STATUS_DO_PROJETO.md) para ver o que está implementado e o que ainda depende de homologação.\n
-
-Consulte também [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para localizar as fontes públicas do INPC, salário mínimo, teto e fatores de atualização. A série oficial do INPC ainda não foi carregada no banco do aplicativo.
+Consulte STATUS_DO_PROJETO.md para o quadro de implementação, validação e pendências. Consulte SimuladorPrevidenciario/README.md para instruções de desenvolvimento.
