@@ -272,11 +272,23 @@ def _serie_continua(records: list[dict[str, Any]], referencia: str) -> list[dict
         raise ValueError(
             f"A planilha não contém o início do PBC em {COMPETENCIA_INICIAL_PBC}; a importação foi bloqueada."
         )
+    reference_ordinal = _mes_ordinal(referencia)
     start = _mes_ordinal(COMPETENCIA_INICIAL_PBC)
     end = max(_mes_ordinal(comp) for comp in by_competence)
-    if end > _mes_ordinal(referencia):
+    if end > reference_ordinal:
         raise ValueError("A planilha contém competência posterior ao seu mês de referência.")
-    expected = [_ordinal_mes(value) for value in range(start, end + 1)]
+
+    # A tabela mensal deve alcançar o mês imediatamente anterior à referência.
+    # Uma série antiga, embora contínua, não é uma tabela completa para aquela DIB.
+    expected_end = reference_ordinal - 1
+    if end != expected_end:
+        raise ValueError(
+            "A planilha oficial não alcança o mês imediatamente anterior à referência "
+            f"{referencia}; deveria terminar em {_ordinal_mes(expected_end)}, "
+            f"mas termina em {_ordinal_mes(end)}."
+        )
+
+    expected = [_ordinal_mes(value) for value in range(start, expected_end + 1)]
     actual = sorted(comp for comp in by_competence if _mes_ordinal(comp) >= start)
     if actual != expected:
         missing = sorted(set(expected) - set(actual))
@@ -322,6 +334,21 @@ def importar_fatores_mps(
     host = (parsed_url.hostname or "").lower()
     if parsed_url.scheme != "https" or not (host == "gov.br" or host.endswith(".gov.br")):
         raise ValueError("A URL da fonte deve pertencer ao domínio oficial gov.br com HTTPS.")
+    source_match = next(
+        (
+            _ARQUIVO_RE.search(unquote(part))
+            for part in parsed_url.path.split("/")
+            if _ARQUIVO_RE.search(unquote(part))
+        ),
+        None,
+    )
+    if not source_match:
+        raise ValueError("O endereço oficial não identifica uma planilha mensal MPS reconhecida.")
+    source_reference = f"{source_match.group('ano')}-{source_match.group('mes')}"
+    if source_reference != reference:
+        raise ValueError(
+            f"A planilha da URL é da referência {source_reference}, mas foi solicitada a referência {reference}."
+        )
     if not workbook_bytes.startswith(b"PK\x03\x04") or len(workbook_bytes) > MAX_XLSX_BYTES:
         raise ValueError("Arquivo XLSX inválido ou acima do limite seguro de 25 MB.")
 
