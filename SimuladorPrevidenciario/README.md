@@ -13,6 +13,7 @@ Aplicativo desktop local para organizar CNIS e apoiar a análise previdenciária
 - Soma de remunerações concomitantes por competência para carência e média, com aplicação do teto mensal disponível e bloqueio quando faltam índices, tetos ou ajustes ao mínimo.
 - Catálogo normativo e jurisprudencial com fonte, dispositivo, versão, vigência, força jurídica e situação de homologação.
 - Importador CSV versionado para INPC, salário mínimo, teto RGPS e tábua de mortalidade; valida cobertura declarada, fonte, checksum e duplicidades.
+- Importador de planilhas XLSX de fatores oficiais do MPS por mês de referência da DER, com validação da série desde 07/1994, backup de segurança e rejeição de lacunas; a primeira validação com planilha real ainda está pendente.
 - Triagem de benefícios por incapacidade (31, 32, 91 e 92), com alerta separado para recolhimentos facultativos concomitantes; não há reconhecimento automático.
 - Relatório PDF preliminar por cliente.
 - Backup completo do banco e documentos CNIS, com manifesto e hashes.
@@ -36,7 +37,7 @@ O workflow package-release.yml prepara artefatos Windows e macOS por execução 
 
 ## O que ainda impede uma versão previdenciária definitiva
 
-- RMI e correção monetária histórica completa por competência.
+- RMI e correção monetária histórica completa por competência; cada mês de referência MPS precisa ser atualizado/importado e validado.
 - Fator previdenciário com tábua IBGE integral e parâmetros legais por DER.
 - Validação completa de direito adquirido, regra 85/95 histórica e todas as transições.
 - Professor, aposentadoria especial, PcD, rural/híbrida e benefícios por incapacidade como módulos completos de cálculo.
