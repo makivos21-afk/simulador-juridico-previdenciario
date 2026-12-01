@@ -51,3 +51,10 @@ Nenhum instalador Windows/macOS foi confirmado como gerado e testado nesta revis
 Nenhuma RMI, DIB, retroativo ou modalidade não homologada pode ser apresentada como cálculo definitivo. A aplicação deve exibir fonte, vigência, versão, cobertura da base e incertezas. O INSS continua responsável pela análise e concessão oficiais.
 
 O instalador só deve ser publicado após: testes atuais aprovados, instalação e atualização testadas em Windows limpo, desinstalação com preservação de dados confirmada, exclusão de dados com dupla confirmação testada e pacote macOS validado em máquina compatível.
+
+
+## Pacote offline de séries oficiais
+
+- Pacote offline de dados oficiais gerado: INPC 1994-07 a 2026-10; salário mínimo e teto RGPS 1994-07 a 2026-12, com manifesto e checksums.
+
+O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi aplicado ao banco local do computador do usuário. Os fatores de atualização mensal do MPS não estão incluídos e seguem em trilha separada.
