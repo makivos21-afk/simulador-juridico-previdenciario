@@ -1,0 +1,95 @@
+name: Pacotes de instalação
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Obter código
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Definir versão do pacote
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $version = "${{ github.ref_name }}" -replace '^v', ''
+          } else {
+            $version = "0.5.0-dev"
+          }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Instalar Inno Setup 6
+        run: choco install innosetup --yes --no-progress
+      - name: Compilar instalador Windows
+        shell: pwsh
+        working-directory: SimuladorPrevidenciario
+        run: ./installer/build_windows.ps1
+      - name: Publicar artefato Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: SimuladorPrevidenciario/release-assets/*.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - name: Obter código
+        uses: actions/checkout@v4
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências
+        working-directory: SimuladorPrevidenciario
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Compilar e testar
+        working-directory: SimuladorPrevidenciario
+        run: |
+          python -m compileall -q .
+          python -m pytest -q
+      - name: Gerar pacote macOS
+        working-directory: SimuladorPrevidenciario
+        run: |
+          pyinstaller --noconfirm --clean --windowed --onedir --name SimuladorJuridicoPrevidenciario --collect-all customtkinter --collect-all fitz --collect-all pdfplumber --collect-all reportlab --hidden-import base_juridica --hidden-import importador_tabelas --hidden-import restauracao_backup --hidden-import restaurar_backup app.py
+          test -d dist/SimuladorJuridicoPrevidenciario.app
+          hdiutil create -volname "Simulador Jurídico Previdenciário" -srcfolder dist/SimuladorJuridicoPrevidenciario.app -ov -format UDZO dist/SimuladorJuridicoPrevidenciario-macOS.dmg
+      - name: Publicar artefato macOS
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacote-macos
+          path: SimuladorPrevidenciario/dist/SimuladorJuridicoPrevidenciario-macOS.dmg
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar instalador Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: instalador-windows
+          path: release-assets
+      - name: Baixar pacote macOS
+        uses: actions/download-artifact@v4
+        with:
+          name: pacote-macos
+          path: release-assets
+      - name: Publicar versão no GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
