@@ -12,7 +12,7 @@ import re
 from decimal import Decimal
 from typing import Any
 
-from database import Database
+from database import Database, PBC_DATAS_LEGAIS
 from motor_calculo import (
     Periodo,
     Salario,
@@ -241,6 +241,90 @@ def resumir_periodos_nao_urbanos(vinculos: list[dict[str, Any]]) -> list[dict[st
     return summary
 
 
+PBC_MARCO_LABELS = {
+    "DER": "Data de entrada do requerimento",
+    "DAT": "Data do afastamento do trabalho",
+    "DII": "Data do início da incapacidade",
+    "ACIDENTE": "Data do acidente",
+    "DIREITO_ADQUIRIDO_EC20": "Direito adquirido — EC 20/1998",
+    "DIREITO_ADQUIRIDO_LEI9876": "Direito adquirido — Lei 9.876/1999",
+    "DIREITO_ADQUIRIDO_EC103": "Direito adquirido — EC 103/2019",
+    "DIREITO_ADQUIRIDO_DICB": "Direito adquirido — data de implementação das condições (DICB)",
+}
+
+
+def _resolver_marco_pbc(
+    client: dict[str, Any],
+    referencia: str,
+) -> tuple[str, str | None, str, bool, list[str]]:
+    """Resolve o evento legal de corte do PBC, sem presumir datas ausentes."""
+    marco = str(client.get("pbc_marco") or "DER").strip().upper()
+    warnings: list[str] = []
+    confirmed = True
+    if marco not in PBC_MARCO_LABELS:
+        return "DER", None, fim_mes_anterior(referencia), False, [
+            f"Marco do PBC desconhecido ({marco}); a média corrigida foi bloqueada."
+        ]
+
+    if marco == "DER":
+        event_date = client.get("der") or referencia
+        if not client.get("der"):
+            confirmed = False
+            warnings.append(
+                "DER não cadastrada: a data de referência foi usada apenas para a prévia, "
+                "mesmo quando informada manualmente. Informe e confira a DER protocolada para fixar o PBC."
+            )
+    elif marco in PBC_DATAS_LEGAIS:
+        event_date = PBC_DATAS_LEGAIS[marco]
+    else:
+        event_date = client.get("pbc_data")
+        if not event_date:
+            confirmed = False
+            warnings.append(
+                f"O marco {PBC_MARCO_LABELS[marco]} foi selecionado, mas sua data não foi informada. "
+                "O cálculo da média corrigida ficará bloqueado até o preenchimento e a conferência documental."
+            )
+
+    if event_date:
+        try:
+            parsed_event = date.fromisoformat(str(event_date))
+            parsed_reference = date.fromisoformat(referencia)
+        except ValueError:
+            parsed_event = None
+            parsed_reference = date.fromisoformat(referencia)
+            confirmed = False
+            warnings.append("A data informada para o marco do PBC é inválida; a média corrigida foi bloqueada.")
+        if parsed_event and parsed_event > parsed_reference:
+            confirmed = False
+            warnings.append(
+                f"A data do marco do PBC ({event_date}) é posterior à data de referência ({referencia}); "
+                "confirme os dados antes da análise."
+            )
+        if parsed_event and parsed_event <= parsed_reference:
+            pbc_fim = fim_mes_anterior(parsed_event.isoformat())
+        else:
+            pbc_fim = fim_mes_anterior(referencia)
+    else:
+        pbc_fim = fim_mes_anterior(referencia)
+
+    if marco.startswith("DIREITO_ADQUIRIDO_"):
+        if client.get("der") and client.get("dib") and client["dib"] != client["der"]:
+            confirmed = False
+            warnings.append(
+                "Direito adquirido: o art. 222, § 2º, da IN 128/2022 fixa a DIB na DER. "
+                "A DIB cadastrada difere da DER; o PBC e a média corrigida ficam bloqueados "
+                "até a conferência e correção do cadastro."
+            )
+        elif not client.get("der"):
+            confirmed = False
+            warnings.append(
+                "Direito adquirido: a DER não está cadastrada. Como o art. 222, § 2º, mantém a DIB na DER, "
+                "o PBC e a média corrigida ficam bloqueados até informar e conferir a DER."
+            )
+
+    return marco, str(event_date) if event_date else None, pbc_fim, confirmed, warnings
+
+
 def analisar_cliente(database: Database, client_id: int, data_referencia: str | None = None) -> dict[str, Any]:
     client = database.get_client(client_id)
     if not client:
@@ -255,28 +339,59 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append(
             f"DER não cadastrada. A prévia foi calculada até {referencia}, data atual do computador; isso não equivale a uma DER protocolada."
         )
-    # O fator de atualização é referenciado pelo mês do início do benefício
-    # (DIB), enquanto o PBC geral usa provisoriamente o mês anterior à DER.
-    # A IN 128/2022, art. 222, admite outros marcos (DAT, DII, acidente ou
-    # aquisição de direito), que ainda exigem análise individual nesta versão.
-    data_inicio_beneficio = client.get("dib") or referencia
-    mes_referencia_fatores = date.fromisoformat(data_inicio_beneficio).strftime("%Y-%m")
-    pbc_fim = fim_mes_anterior(referencia)
-    warnings.append(
-        "Marco do PBC usado nesta prévia: mês anterior à DER/data de referência. "
-        "Confirme se o caso exige marco diverso (DAT, DII, acidente ou aquisição do direito), "
-        "conforme art. 222 da IN 128/2022."
+    pbc_marco, pbc_data_evento, pbc_fim, pbc_marco_confirmado, pbc_warnings = (
+        _resolver_marco_pbc(client, referencia)
     )
-    if not client.get("dib"):
+    warnings.extend(pbc_warnings)
+
+    # Para direito adquirido em aposentadoria programável, o corte do PBC usa
+    # a data de aquisição, mas a DIB permanece na DER (IN 128/2022, art. 222, § 2º).
+    if pbc_marco.startswith("DIREITO_ADQUIRIDO_"):
+        # O art. 222, § 2º, mantém a DIB na DER para aposentadorias programáveis
+        # com direito adquirido, ainda que o corte do PBC seja anterior.
+        data_inicio_beneficio = client.get("der") or referencia
+    else:
+        # A data de simulação é apenas o marco da prévia. Se a DER estiver
+        # cadastrada e a DIB ainda não, usar a DER como referência provisória,
+        # sem confundir a data de simulação com a data de início do benefício.
+        data_inicio_beneficio = client.get("dib") or client.get("der") or referencia
+    mes_referencia_fatores = date.fromisoformat(data_inicio_beneficio).strftime("%Y-%m")
+    # Uma única média compartilhada não pode misturar marcos próprios de
+    # aposentadorias programáveis e de benefícios por incapacidade/acidente.
+    # Até haver cálculo separado por hipótese, só a prévia DER geral habilita a média.
+    pbc_media_habilitada = pbc_marco_confirmado and pbc_marco == "DER"
+    if (
+        pbc_media_habilitada
+        and client.get("der")
+        and client.get("dib")
+        and date.fromisoformat(client["der"]).strftime("%Y-%m")
+        != date.fromisoformat(client["dib"]).strftime("%Y-%m")
+    ):
+        pbc_media_habilitada = False
         warnings.append(
-            "DIB não cadastrada: para localizar os fatores MPS, foi usado provisoriamente o mês da DER/data de referência. "
-            "Confirme a DIB antes de interpretar a média corrigida."
+            "A DER e a DIB estão em meses diferentes, mas o marco selecionado para o PBC é a DER. "
+            "Como os fatores MPS são mensais, a média corrigida fica bloqueada até conferir as datas "
+            "e confirmar se o benefício exige outro marco legal, como DII, DAT ou acidente."
         )
-    elif date.fromisoformat(client["dib"]).strftime("%Y-%m") != date.fromisoformat(referencia).strftime("%Y-%m"):
+    if pbc_marco_confirmado and pbc_marco != "DER":
         warnings.append(
-            "DIB e DER/data de referência estão em meses diferentes. Os fatores foram buscados pela DIB; "
-            "o PBC desta prévia geral termina no mês anterior à DER. Verifique se há DAT, DII ou direito adquirido "
-            "que altere o marco do PBC, conforme art. 222 da IN 128/2022."
+            "O marco alternativo do PBC foi registrado, mas a média corrigida fica bloqueada: "
+            "esta versão ainda não calcula médias separadas para cada hipótese de direito adquirido, "
+            "incapacidade ou acidente."
+        )
+    if not client.get("dib") and not pbc_marco.startswith("DIREITO_ADQUIRIDO_"):
+        if client.get("der"):
+            provisional_reference = "mês da DER cadastrada"
+        else:
+            provisional_reference = "mês da data de referência da prévia, sem DER cadastrada"
+        warnings.append(
+            f"DIB não cadastrada: foi usado provisoriamente o {provisional_reference} "
+            "para localizar os fatores MPS. Confirme a DIB antes de interpretar a média corrigida."
+        )
+    elif client.get("dib") and date.fromisoformat(client["dib"]).strftime("%Y-%m") != mes_referencia_fatores:
+        warnings.append(
+            "A DIB cadastrada não coincide com o mês de referência legal usado para buscar os fatores. "
+            "Confira a data do início do benefício e a hipótese de direito adquirido."
         )
 
     with database.connection() as conn:
@@ -454,6 +569,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         regra_anual=annual_rule,
         teto_por_competencia=ceilings,
         fim_pbc=pbc_fim,
+        pbc_media_habilitada=pbc_media_habilitada,
     )
 
     return {
@@ -472,6 +588,10 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "fatores_correcao_ausentes": missing_correction_factors,
         "mes_referencia_fatores": mes_referencia_fatores,
         "fim_pbc": pbc_fim,
+        "pbc_marco": pbc_marco,
+        "pbc_data_evento": pbc_data_evento,
+        "pbc_marco_confirmado": pbc_marco_confirmado,
+        "pbc_media_habilitada": pbc_media_habilitada,
         "regras": rules,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,

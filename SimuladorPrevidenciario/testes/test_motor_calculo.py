@@ -270,3 +270,28 @@ def test_media_e_validacao_pbc_excluem_competencia_do_mes_da_der():
         "2026-12" not in " ".join(result.observacoes)
         for result in results
     )
+
+
+def test_media_corrigida_fica_bloqueada_sem_marco_pbc_confirmado():
+    pessoa = Segurado("1950-01-01", "M", "1980-01-01")
+    salarios = [
+        Salario("2020-01", 150000, indice_correcao=Decimal("1.00")),
+        Salario("2026-11", 200000, indice_correcao=Decimal("1.00")),
+    ]
+    results = avaliar_regras(
+        pessoa,
+        [Periodo("1980-01-01", "2026-12-15")],
+        salarios,
+        "2026-12-15",
+        salario_minimo_por_competencia={"2020-01": 103900, "2026-11": 162100},
+        teto_por_competencia={"2020-01": 10000000, "2026-11": 10000000},
+        fim_pbc="2026-11-30",
+        pbc_media_habilitada=False,
+    )
+    assert all(result.media_centavos is None for result in results)
+    assert all(result.rmi_centavos is None for result in results)
+    assert all(
+        any("marco selecionado não possui cálculo de média" in warning
+            for warning in result.observacoes)
+        for result in results
+    )

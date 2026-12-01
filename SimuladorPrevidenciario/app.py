@@ -42,6 +42,27 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
 
 APP_NAME = "Simulador Jurídico Previdenciário"
 APP_VERSION = "0.5.0-dev"
+PBC_MARCO_OPCOES = {
+    "DER — Entrada do requerimento": "DER",
+    "DAT — Afastamento do trabalho": "DAT",
+    "DII — Início da incapacidade": "DII",
+    "ACIDENTE — Data do acidente": "ACIDENTE",
+    "Direito adquirido — EC 20/1998": "DIREITO_ADQUIRIDO_EC20",
+    "Direito adquirido — Lei 9.876/1999": "DIREITO_ADQUIRIDO_LEI9876",
+    "Direito adquirido — EC 103/2019": "DIREITO_ADQUIRIDO_EC103",
+    "Direito adquirido — DICB": "DIREITO_ADQUIRIDO_DICB",
+}
+PBC_MARCO_ROTULOS = {value: label for label, value in PBC_MARCO_OPCOES.items()}
+
+
+
+def codigo_marco_pbc(selecao: Any) -> str:
+    """Converte rótulo da tela ou código interno para o valor estável do banco."""
+    value = str(selecao or "").strip()
+    code = PBC_MARCO_OPCOES.get(value, value)
+    if code not in PBC_MARCO_ROTULOS:
+        raise ValueError("Selecione um marco válido para o período básico de cálculo.")
+    return code
 BG = "#F3F6FA"
 PANEL = "#FFFFFF"
 NAV = "#14233F"
@@ -576,12 +597,28 @@ class PrevidenciarioApp:
             {"key": "data_nascimento", "label": "Data de nascimento", "hint": "Formato AAAA-MM-DD. Ex.: 1965-04-23."},
             {"key": "sexo", "label": "Sexo para regras previdenciárias", "type": "combo", "values": ["M", "F", "NAO_INFORMADO"], "default": "NAO_INFORMADO"},
             {"key": "der", "label": "DER (opcional)", "hint": "Data de entrada do requerimento: AAAA-MM-DD."},
-            {"key": "dib", "label": "DIB (opcional)"},
+            {"key": "dib", "label": "DIB (opcional)", "hint": "Data de início do benefício: AAAA-MM-DD."},
+            {
+                "key": "pbc_marco",
+                "label": "Marco legal do PBC — IN 128/2022, art. 222",
+                "type": "combo",
+                "values": list(PBC_MARCO_OPCOES),
+                "default": PBC_MARCO_ROTULOS["DER"],
+                "hint": "Benefício por incapacidade: use DII; se segurado empregado e DII anterior à DAT, use DAT (IN 128/2022, art. 222, § 4º). Auxílio-acidente sem auxílio temporário anterior: use a data do acidente (§ 5º). A aplicação não infere esses eventos: confira as datas nos documentos. Para direito adquirido, selecione a data legal correspondente.",
+            },
+            {
+                "key": "pbc_data",
+                "label": "Data do marco do PBC (quando exigida)",
+                "hint": "Informe AAAA-MM-DD para DAT, DII, acidente ou DICB. As datas da EC 20, Lei 9.876 e EC 103 são preenchidas automaticamente.",
+            },
             {"key": "observacoes", "label": "Observações", "type": "text"},
         ]
         initial = dict(client or {})
         if client:
             initial["cpf"] = self._mask_cpf(client.get("cpf", ""))
+            initial["pbc_marco"] = PBC_MARCO_ROTULOS.get(
+                client.get("pbc_marco") or "DER", PBC_MARCO_ROTULOS["DER"]
+            )
         dialog = FormDialog(self.root, "Editar cliente" if client else "Novo cliente", fields, initial)
         self.root.wait_window(dialog)
         return dialog.result
@@ -595,7 +632,10 @@ class PrevidenciarioApp:
                 nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
-                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"), observacoes=str(data.get("observacoes", "")),
+                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
+                pbc_marco=codigo_marco_pbc(data.get("pbc_marco", "DER")),
+                pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
+                observacoes=str(data.get("observacoes", "")),
             )
             self._set_client(client_id)
             messagebox.showinfo("Cadastro concluído", "Cliente cadastrado com sucesso.", parent=self.root)
@@ -628,7 +668,10 @@ class PrevidenciarioApp:
                 client_id, nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
-                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"), observacoes=str(data.get("observacoes", "")),
+                dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
+                pbc_marco=codigo_marco_pbc(data.get("pbc_marco", "DER")),
+                pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
+                observacoes=str(data.get("observacoes", "")),
             )
             if self.selected_client_id == client_id:
                 self._set_client(client_id)

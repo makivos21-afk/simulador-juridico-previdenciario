@@ -23,7 +23,7 @@ from reportlab.platypus import (
 )
 
 from database import Database
-from integracao_calculos import analisar_cliente
+from integracao_calculos import PBC_MARCO_LABELS, analisar_cliente
 
 NAVY = colors.HexColor("#14233F")
 BLUE = colors.HexColor("#2463A6")
@@ -170,11 +170,18 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
     ])
 
     generated = datetime.now().astimezone().strftime("%d/%m/%Y às %H:%M %Z")
+    pbc_marco_label = PBC_MARCO_LABELS.get(result.get("pbc_marco", "DER"), "Marco não reconhecido")
+    pbc_status = "CONFIRMADO" if result.get("pbc_marco_confirmado") else "PENDENTE — CONFIRMAR DATA/DOCUMENTO"
     details = [
         [_p("SEGURADO(A)", styles["table_bold"]), _p(escape(client["nome"]), styles["table"])],
         [_p("NASCIMENTO", styles["table_bold"]), _p(_fmt_date(client.get("data_nascimento")), styles["table"])],
         [_p("SEXO CADASTRADO", styles["table_bold"]), _p(sex_label, styles["table"])],
         [_p("DER CADASTRADA", styles["table_bold"]), _p(_fmt_date(client.get("der")), styles["table"])],
+        [_p("DIB CADASTRADA", styles["table_bold"]), _p(_fmt_date(client.get("dib")), styles["table"])],
+        [_p("MARCO LEGAL DO PBC", styles["table_bold"]), _p(escape(pbc_marco_label), styles["table"])],
+        [_p("DATA DO MARCO PBC", styles["table_bold"]), _p(_fmt_date(result.get("pbc_data_evento")), styles["table"])],
+        [_p("FIM DO PBC UTILIZADO", styles["table_bold"]), _p(_fmt_date(result.get("fim_pbc")), styles["table"])],
+        [_p("STATUS DO MARCO PBC", styles["table_bold"]), _p(escape(pbc_status), styles["table"])],
         [_p("DATA DE REFERÊNCIA", styles["table_bold"]), _p(_fmt_date(result["data_referencia"]), styles["table"])],
         [_p("RELATÓRIO GERADO", styles["table_bold"]), _p(generated, styles["table"])],
     ]

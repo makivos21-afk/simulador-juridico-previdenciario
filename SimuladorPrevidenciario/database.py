@@ -35,7 +35,19 @@ from dados_historicos_oficiais import seed_historico_oficial
 
 APP_FOLDER = "SimuladorPrevidenciario"
 DB_FILENAME = "simulador_previdenciario.sqlite3"
-SCHEMA_VERSION = 7
+PBC_MARCOS_VALIDOS = {
+    "DER", "DAT", "DII", "ACIDENTE",
+    "DIREITO_ADQUIRIDO_EC20",
+    "DIREITO_ADQUIRIDO_LEI9876",
+    "DIREITO_ADQUIRIDO_EC103",
+    "DIREITO_ADQUIRIDO_DICB",
+}
+PBC_DATAS_LEGAIS = {
+    "DIREITO_ADQUIRIDO_EC20": "1998-12-16",
+    "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
+    "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
+}
+SCHEMA_VERSION = 8
 DATA_ACESSO = "2026-12-01"
 
 
@@ -391,6 +403,8 @@ CREATE TABLE IF NOT EXISTS clientes (
     sexo                TEXT NOT NULL CHECK (sexo IN ('M', 'F', 'NAO_INFORMADO')),
     der                 TEXT,
     dib                 TEXT,
+    pbc_marco           TEXT NOT NULL DEFAULT 'DER',
+    pbc_data            TEXT,
     observacoes         TEXT,
     criado_em           TEXT NOT NULL,
     atualizado_em       TEXT NOT NULL
@@ -576,6 +590,10 @@ class Database:
                 "aliquota_bps": "INTEGER",
                 "categoria_contribuicao": "TEXT",
                 "plano_contribuicao": "TEXT",
+            },
+            "clientes": {
+                "pbc_marco": "TEXT NOT NULL DEFAULT 'DER'",
+                "pbc_data": "TEXT",
             },
             "vinculos": {
                 "especie_beneficio": "TEXT",
@@ -902,6 +920,8 @@ class Database:
         sexo: str,
         der: Optional[str] = None,
         dib: Optional[str] = None,
+        pbc_marco: str = "DER",
+        pbc_data: Optional[str] = None,
         observacoes: Optional[str] = None,
     ) -> int:
         nome = (nome or "").strip()
@@ -913,18 +933,31 @@ class Database:
             raise ValueError("Sexo deve ser M, F ou NAO_INFORMADO.")
         der_iso = self._date_iso(der, "DER") if der else None
         dib_iso = self._date_iso(dib, "DIB") if dib else None
+        pbc_marco_clean = str(pbc_marco or "DER").strip().upper()
+        if pbc_marco_clean not in PBC_MARCOS_VALIDOS:
+            raise ValueError("Marco do PBC inválido.")
+        pbc_data_iso = self._date_iso(pbc_data, "Data do marco do PBC") if pbc_data else None
+        if pbc_marco_clean in PBC_DATAS_LEGAIS:
+            expected_date = PBC_DATAS_LEGAIS[pbc_marco_clean]
+            if pbc_data_iso and pbc_data_iso != expected_date:
+                raise ValueError("A data do direito adquirido deve corresponder à data legal do marco selecionado.")
+            pbc_data_iso = expected_date
+        if pbc_marco_clean == "DER":
+            pbc_data_iso = None
         now = self._now()
         with self.connection() as conn:
             cursor = conn.execute(
                 """INSERT INTO clientes
-                   (nome, cpf, data_nascimento, sexo, der, dib, observacoes, criado_em, atualizado_em)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (nome, cpf_digits, nascimento, sexo, der_iso, dib_iso, observacoes, now, now),
+                   (nome, cpf, data_nascimento, sexo, der, dib, pbc_marco, pbc_data,
+                    observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (nome, cpf_digits, nascimento, sexo, der_iso, dib_iso,
+                 pbc_marco_clean, pbc_data_iso, observacoes, now, now),
             )
             return int(cursor.lastrowid)
 
     def update_client(self, client_id: int, **fields: Any) -> None:
-        allowed = {"nome", "cpf", "data_nascimento", "sexo", "der", "dib", "observacoes"}
+        allowed = {"nome", "cpf", "data_nascimento", "sexo", "der", "dib", "pbc_marco", "pbc_data", "observacoes"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Campos não permitidos: {', '.join(sorted(unknown))}")
@@ -941,9 +974,28 @@ class Database:
             cleaned["data_nascimento"] = self._date_iso(cleaned["data_nascimento"], "Data de nascimento")
         if "sexo" in cleaned and cleaned["sexo"] not in {"M", "F", "NAO_INFORMADO"}:
             raise ValueError("Sexo deve ser M, F ou NAO_INFORMADO.")
-        for field in ("der", "dib"):
+        for field in ("der", "dib", "pbc_data"):
             if field in cleaned and cleaned[field]:
-                cleaned[field] = self._date_iso(cleaned[field], field.upper())
+                label = "Data do marco do PBC" if field == "pbc_data" else field.upper()
+                cleaned[field] = self._date_iso(cleaned[field], label)
+        if "pbc_marco" in cleaned:
+            cleaned["pbc_marco"] = str(cleaned["pbc_marco"] or "DER").strip().upper()
+            if cleaned["pbc_marco"] not in PBC_MARCOS_VALIDOS:
+                raise ValueError("Marco do PBC inválido.")
+            if cleaned["pbc_marco"] in PBC_DATAS_LEGAIS:
+                expected_date = PBC_DATAS_LEGAIS[cleaned["pbc_marco"]]
+                if cleaned.get("pbc_data") and cleaned["pbc_data"] != expected_date:
+                    raise ValueError("A data do direito adquirido deve corresponder à data legal do marco selecionado.")
+                cleaned["pbc_data"] = expected_date
+            elif cleaned["pbc_marco"] == "DER":
+                cleaned["pbc_data"] = None
+        elif "pbc_data" in cleaned:
+            existing = self.get_client(client_id) or {}
+            marco = existing.get("pbc_marco") or "DER"
+            if marco in PBC_DATAS_LEGAIS and cleaned["pbc_data"] != PBC_DATAS_LEGAIS[marco]:
+                raise ValueError("A data do direito adquirido deve corresponder à data legal do marco selecionado.")
+            if marco == "DER":
+                cleaned["pbc_data"] = None
         cleaned["atualizado_em"] = self._now()
         assignments = ", ".join(f"{key} = ?" for key in cleaned)
         values = list(cleaned.values()) + [int(client_id)]

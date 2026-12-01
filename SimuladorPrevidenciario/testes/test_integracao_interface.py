@@ -6,7 +6,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database
-from app import month_or_raise, money
+from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -305,3 +305,11 @@ def test_importacao_recusa_pdf_alterado_depois_da_extracao(tmp_path: Path) -> No
     with db.connection() as conn:
         count = conn.execute("SELECT COUNT(*) FROM documentos_cnis").fetchone()[0]
     assert count == 0
+
+def test_marco_pbc_da_tela_e_convertido_para_codigo_estavel():
+    for label, code in PBC_MARCO_OPCOES.items():
+        assert codigo_marco_pbc(label) == code
+        assert codigo_marco_pbc(code) == code
+    with pytest.raises(ValueError, match="marco válido"):
+        codigo_marco_pbc("Data aleatória")
+
