@@ -55,6 +55,15 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Definir versão do pacote
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.5.0-dev"
+          fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
       - name: Compilar e testar aplicativo macOS
         working-directory: SimuladorPrevidenciario
         env:
