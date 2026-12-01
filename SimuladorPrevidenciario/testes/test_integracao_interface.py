@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label
+from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -538,3 +538,19 @@ def test_importacao_ocr_registra_origem_e_auditoria_no_banco(tmp_path: Path) -> 
     history_audit = json.loads(history["depois_json"])
     assert history_audit["paginas_ocr"] == [2]
     assert history_audit["linhas_ocr_rejeitadas_quantidade"] == 1
+
+def test_status_ocr_distingue_sucesso_falha_e_nao_necessario() -> None:
+    assert cnis_ocr_status_label([1, 3], []) == (
+        "OCR local executado nas páginas: 1, 3"
+    )
+    assert cnis_ocr_status_label([], []) == (
+        "OCR local: não necessário; texto extraível do PDF."
+    )
+    assert cnis_ocr_status_label(
+        [],
+        ["O mecanismo OCR local não está instalado."],
+    ) == "OCR local solicitado, mas não concluído; confira os avisos da leitura."
+    assert cnis_ocr_status_label(
+        [],
+        ["Falha no OCR da página 2: erro no modelo."],
+    ) == "OCR local solicitado, mas não concluído; confira os avisos da leitura."
