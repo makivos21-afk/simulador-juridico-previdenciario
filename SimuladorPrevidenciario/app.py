@@ -25,7 +25,7 @@ from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
 from integracao_calculos import analisar_cliente
 from gerador_pdf import gerar_relatorio_previdenciario
-from restaurar_backup import restaurar_backup
+from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
 from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
 
