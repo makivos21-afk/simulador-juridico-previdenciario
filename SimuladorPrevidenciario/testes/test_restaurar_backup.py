@@ -11,10 +11,10 @@ from restauracao_backup import BackupValidationError
 from restaurar_backup import restaurar_backup
 
 
-def _database(path: Path, document_path: str):
+def _database(path: Path, document_path: str, name='Cliente do backup'):
     connection = sqlite3.connect(path)
     connection.execute("CREATE TABLE clientes (id INTEGER PRIMARY KEY, nome TEXT)")
-    connection.execute("INSERT INTO clientes VALUES (1, 'Cliente do backup')")
+    connection.execute("INSERT INTO clientes VALUES (1, ?)", (name,))
     connection.execute(
         "CREATE TABLE documentos_cnis (id INTEGER PRIMARY KEY, cliente_id INTEGER, "
         "nome_arquivo TEXT, caminho_arquivo TEXT, sha256 TEXT)"
@@ -56,7 +56,7 @@ def test_restauracao_recria_banco_e_referencia_documentos(tmp_path):
     _backup(backup)
     current_db = tmp_path / "dados" / "simulador.sqlite3"
     current_db.parent.mkdir()
-    _database(current_db, "dados-antigos.pdf")
+    _database(current_db, "dados-antigos.pdf", name="Cliente atual")
     database = SimpleNamespace(db_path=current_db)
 
     result = restaurar_backup(backup, database, criar_backup_seguranca=False)
@@ -88,7 +88,7 @@ def test_backup_com_hash_invalido_nao_altera_banco_atual(tmp_path):
 
     current_db = tmp_path / "dados" / "simulador.sqlite3"
     current_db.parent.mkdir()
-    _database(current_db, "preservar.pdf")
+    _database(current_db, "preservar.pdf", name="Cliente atual")
     database = SimpleNamespace(db_path=current_db)
 
     with pytest.raises(BackupValidationError):
@@ -99,7 +99,7 @@ def test_backup_com_hash_invalido_nao_altera_banco_atual(tmp_path):
         name = connection.execute("SELECT nome FROM clientes WHERE id=1").fetchone()[0]
     finally:
         connection.close()
-    assert name == "Cliente do backup"
+    assert name == "Cliente atual"
 
 
 def test_restauracao_com_backup_seguranca_cria_copia_previa(tmp_path):
