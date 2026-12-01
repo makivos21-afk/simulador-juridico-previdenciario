@@ -1030,6 +1030,66 @@ class Database:
             if cursor.rowcount == 0:
                 raise LookupError("Cliente não encontrado.")
 
+    def save_calculation(
+        self,
+        client_id: int,
+        nome_calculo: str,
+        der: Optional[str],
+        data_referencia: str,
+        versao_motor: str,
+        resultado: dict[str, Any],
+    ) -> int:
+        """Guarda uma fotografia imutável da prévia, sem incluir dados pessoais do cliente."""
+        name = str(nome_calculo or "").strip()
+        version = str(versao_motor or "").strip()
+        if not name:
+            raise ValueError("Informe um nome para o planejamento.")
+        if not version:
+            raise ValueError("A versão do motor de cálculo é obrigatória.")
+        reference = self._date_iso(data_referencia, "Data de referência")
+        der_iso = self._date_iso(der, "DER") if der else None
+        if not isinstance(resultado, dict):
+            raise ValueError("O resultado do planejamento deve ser um objeto JSON.")
+
+        try:
+            payload = json.dumps(
+                resultado,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("O resultado contém informações que não podem ser armazenadas em JSON.") from exc
+
+        with self.connection() as conn:
+            cursor = conn.execute(
+                """INSERT INTO calculos
+                   (cliente_id, nome_calculo, der, data_referencia, versao_motor, resultado_json, criado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (int(client_id), name, der_iso, reference, version, payload, self._now()),
+            )
+            return int(cursor.lastrowid)
+
+    def list_calculations(self, client_id: int) -> list[dict[str, Any]]:
+        """Lista fotografias do planejamento mais recentes primeiro."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT id, cliente_id, nome_calculo, der, data_referencia,
+                          versao_motor, resultado_json, criado_em
+                   FROM calculos
+                   WHERE cliente_id = ?
+                   ORDER BY criado_em DESC, id DESC""",
+                (int(client_id),),
+            ).fetchall()
+
+        records: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["resultado"] = json.loads(item.pop("resultado_json"))
+            records.append(item)
+        return records
+
     # ------------------------------------------------------------------
     # Consultas às tabelas oficiais/amostrais
     # ------------------------------------------------------------------
