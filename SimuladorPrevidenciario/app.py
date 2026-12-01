@@ -53,6 +53,16 @@ PBC_MARCO_OPCOES = {
     "Direito adquirido — DICB": "DIREITO_ADQUIRIDO_DICB",
 }
 PBC_MARCO_ROTULOS = {value: label for label, value in PBC_MARCO_OPCOES.items()}
+
+
+
+def codigo_marco_pbc(selecao: Any) -> str:
+    """Converte rótulo da tela ou código interno para o valor estável do banco."""
+    value = str(selecao or "").strip()
+    code = PBC_MARCO_OPCOES.get(value, value)
+    if code not in PBC_MARCO_ROTULOS:
+        raise ValueError("Selecione um marco válido para o período básico de cálculo.")
+    return code
 BG = "#F3F6FA"
 PANEL = "#FFFFFF"
 NAV = "#14233F"
@@ -623,7 +633,7 @@ class PrevidenciarioApp:
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
-                pbc_marco=PBC_MARCO_OPCOES.get(str(data.get("pbc_marco", "")), "DER"),
+                pbc_marco=codigo_marco_pbc(data.get("pbc_marco", "DER")),
                 pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
                 observacoes=str(data.get("observacoes", "")),
             )
@@ -659,7 +669,7 @@ class PrevidenciarioApp:
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
-                pbc_marco=str(data.get("pbc_marco", "DER")),
+                pbc_marco=codigo_marco_pbc(data.get("pbc_marco", "DER")),
                 pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
                 observacoes=str(data.get("observacoes", "")),
             )
