@@ -14,7 +14,7 @@ O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está c
 - Importação de CNIS PDF pesquisável, preservação do original e hash SHA-256.
 - Revisão manual de vínculos, competências, salários e indicadores.
 - Prévia conservadora de idade, tempo, carência e regras urbanas gerais.
-- Catálogo normativo/jurisprudencial versionado e importador CSV de bases oficiais.
+- Catálogo normativo/jurisprudencial versionado, incluindo ADI 6.309 do STF com embargos pendentes, e importador CSV controlado de bases oficiais.
 - Relatório PDF preliminar.
 - Backup completo, validação e restauração assistida com cópia de segurança e tentativa de rollback.
 
@@ -24,7 +24,7 @@ Não publique CNIS reais, CPF, dados pessoais, banco SQLite, backups ou document
 
 ## Empacotamento
 
-A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o Inno Setup. O workflow package-release.yml está preparado para construir artefatos Windows e macOS quando executado manualmente ou por tag.
+A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o Inno Setup. Os workflows build-windows.yml e build-macos.yml constroem artefatos Windows e macOS em runners próprios quando há alterações relevantes na branch principal ou por execução manual.
 
 **Ainda não há instalador final testado.** O Windows precisa ser validado em máquina limpa, incluindo atualização, atalhos, registro de desinstalação e preservação/exclusão de dados. O pacote macOS ainda precisa ser executado e validado em Mac compatível. As versões ainda não são assinadas/notarizadas.
 
@@ -32,7 +32,7 @@ A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o 
 
 - Séries históricas de INPC, salário mínimo, teto RGPS e tábua de mortalidade incompletas.
 - RMI, fator previdenciário, descarte, DIB e atrasados ainda não homologados.
-- Regras de professor, especial, PcD, rural/híbrida e benefícios por incapacidade ainda não integradas como módulos completos.
+- Regras de professor, especial, PcD, rural/híbrida e benefícios por incapacidade ainda não integradas como módulos completos; intercalamento por incapacidade é apenas uma triagem.
 - CNIS em layouts variados e PDFs somente imagem ainda precisam de validação adicional; OCR não está implementado.
 
 ## Documentação
