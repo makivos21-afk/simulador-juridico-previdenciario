@@ -13,7 +13,7 @@ Aplicativo desktop local para organizar CNIS e apoiar a análise previdenciária
 - Soma de remunerações concomitantes por competência para carência e média, com aplicação do teto mensal disponível e bloqueio quando faltam índices, tetos ou ajustes ao mínimo.
 - Catálogo normativo e jurisprudencial com fonte, dispositivo, versão, vigência, força jurídica e situação de homologação.
 - Importador CSV versionado para INPC, salário mínimo, teto RGPS e tábua de mortalidade; valida cobertura declarada, fonte, checksum e duplicidades.
-- Importador de planilhas XLSX de fatores oficiais do MPS por mês de referência da DER, com validação da série desde 07/1994, backup de segurança e rejeição de lacunas; a primeira validação com planilha real ainda está pendente.
+- Importador de planilhas XLSX de fatores oficiais do MPS por mês de referência da DER, com validação da série desde 07/1994, backup de segurança e rejeição de lacunas; a planilha real de referência 11/2026 foi validada no GitHub Actions com 388 competências, de 07/1994 a 10/2026.
 - Triagem de benefícios por incapacidade (31, 32, 91 e 92), com alerta separado para recolhimentos facultativos concomitantes; não há reconhecimento automático.
 - Relatório PDF preliminar por cliente.
 - Backup completo do banco e documentos CNIS, com manifesto e hashes.
