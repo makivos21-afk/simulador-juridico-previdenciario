@@ -80,3 +80,57 @@ def test_idade_em_anos_meses_dias_nao_duplica_dias_desde_aniversario():
     assert idade_em('1965-04-23', '2027-01-01') == (61, 8, 9)
     assert idade_em('2000-01-31', '2000-03-30') == (0, 1, 30)
     assert idade_em('2000-01-31', '2000-03-31') == (0, 2, 0)
+
+def _salarios_historicos():
+    salarios = []
+    year, month = 2000, 1
+    for _ in range(240):
+        salarios.append(Salario(f"{year:04d}-{month:02d}", 150000))
+        month += 1
+        if month == 13:
+            year += 1
+            month = 1
+    return salarios
+
+
+def test_regras_transitorias_nao_concedem_elegibilidade_sem_primeira_filiacao_confirmada():
+    pessoa = Segurado("1960-01-01", "M", None)
+    periodos = [Periodo("1980-01-01", "2026-12-01")]
+    resultados = avaliar_regras(pessoa, periodos, _salarios_historicos(), "2026-12-01")
+
+    nomes_transitorios = {
+        "Direito adquirido — tempo de contribuição",
+        "Direito adquirido — aposentadoria por idade",
+        "Transição — pontos (2026)",
+        "Transição — idade mínima progressiva (2026)",
+        "Transição — pedágio de 50%",
+        "Transição — pedágio de 100%",
+    }
+    selecionadas = [r for r in resultados if r.regra in nomes_transitorios]
+    assert len(selecionadas) == len(nomes_transitorios)
+    assert all(not r.elegivel for r in selecionadas)
+    assert all(any("Não foi confirmada filiação" in aviso for aviso in r.observacoes) for r in selecionadas)
+
+
+def test_regras_transitorias_bloqueadas_para_primeira_filiacao_pos_reforma():
+    pessoa = Segurado("1960-01-01", "M", "2020-01-01")
+    periodos = [Periodo("1980-01-01", "2026-12-01")]
+    resultados = avaliar_regras(pessoa, periodos, _salarios_historicos(), "2026-12-01")
+
+    selecionadas = [
+        r for r in resultados
+        if r.regra.startswith("Transição —") or r.regra.startswith("Direito adquirido —")
+    ]
+    assert selecionadas
+    assert all(not r.elegivel for r in selecionadas)
+
+
+def test_filiacao_pre_reforma_mantem_avaliacao_das_transicoes():
+    pessoa = Segurado("1960-01-01", "M", "1980-01-01")
+    periodos = [Periodo("1980-01-01", "2026-12-01")]
+    resultados = avaliar_regras(pessoa, periodos, _salarios_historicos(), "2026-12-01")
+
+    pontos = next(r for r in resultados if r.regra == "Transição — pontos (2026)")
+    progressiva = next(r for r in resultados if r.regra == "Transição — idade mínima progressiva (2026)")
+    assert pontos.elegivel
+    assert progressiva.elegivel
