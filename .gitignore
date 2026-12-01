@@ -35,3 +35,9 @@ dist/
 !.env.example
 *.pem
 *.key
+
+
+# Saídas locais de build e pacotes
+SimuladorPrevidenciario/release-assets/
+SimuladorPrevidenciario/dist/
+SimuladorPrevidenciario/build/
