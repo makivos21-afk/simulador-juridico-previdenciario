@@ -28,6 +28,7 @@ from integracao_calculos import analisar_cliente
 from gerador_pdf import gerar_relatorio_previdenciario
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
+from pacote_bases import importar_pacote_bases, validar_pacote_bases, PackageValidationError
 from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
 
 try:  # usa a janela CustomTkinter quando a dependência está instalada
@@ -1212,6 +1213,7 @@ class PrevidenciarioApp:
         source_bar.pack(fill="x", pady=(8, 0))
         ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
         ttk.Button(source_bar, text="Importar tabela oficial CSV", command=self._import_reference_table_csv).pack(side="left", padx=(8, 0))
+        ttk.Button(source_bar, text="Atualizar séries oficiais (ZIP)", command=self._import_official_package).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Catálogo jurídico", command=self._show_legal_catalog).pack(side="left", padx=(8, 0))
         tree.bind("<Double-1>", lambda _event: self._open_reference_source(tree))
         warning = tk.Frame(page, bg="#FFF7E6", highlightbackground="#F0D69B", highlightthickness=1, padx=16, pady=14)
@@ -1224,6 +1226,83 @@ class PrevidenciarioApp:
                   "Por isso, a interface não libera RMI definitiva nem fator previdenciário como resultado válido."),
             bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9), wraplength=980, justify="left",
         ).pack(anchor="w", pady=(6, 0))
+
+    def _import_official_package(self) -> None:
+        """Valida e aplica, em lote, um pacote offline de séries oficiais."""
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Selecionar pacote de séries oficiais",
+            filetypes=[("Pacote de atualização ZIP", "*.zip"), ("Todos os arquivos", "*.*")],
+        )
+        if not path:
+            return
+
+        try:
+            validation = validar_pacote_bases(path)
+        except (PackageValidationError, OSError, ValueError) as exc:
+            messagebox.showerror(
+                "Pacote recusado",
+                f"O pacote não passou pela validação. Nenhuma tabela foi alterada.\n\n{exc}",
+                parent=self.root,
+            )
+            return
+
+        manifest = validation["manifesto"]
+        datasets = manifest.get("conjuntos", [])
+        summary = "\n".join(
+            f"• {item.get('tipo')}: {item.get('periodo_inicio')} a {item.get('periodo_fim')} "
+            f"({item.get('registros')} registros)"
+            for item in datasets
+        )
+        approved = messagebox.askyesno(
+            "Confirmar atualização das bases oficiais",
+            "O pacote passou pela validação de fontes HTTPS, estrutura e SHA-256.\n\n"
+            f"Conjuntos: {validation['conjuntos']}\n"
+            f"Registros declarados: {validation['registros_declarados']}\n\n"
+            f"{summary}\n\n"
+            "A importação será realizada primeiro em uma cópia temporária do banco. "
+            "Antes de substituir a base local será criado um backup de segurança com banco e documentos CNIS. "
+            "Os dados dos clientes não serão enviados à internet.\n\n"
+            "Deseja aplicar este pacote?",
+            icon="warning",
+            parent=self.root,
+        )
+        if not approved:
+            return
+
+        try:
+            result = importar_pacote_bases(self.db, path, criar_backup_seguranca=True)
+        except Exception as exc:
+            messagebox.showerror(
+                "Atualização não aplicada",
+                "A atualização foi interrompida. A rotina tenta preservar ou devolver o banco anterior.\n\n"
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        self.show_regras()
+        if not result.get("importacao_executada"):
+            messagebox.showinfo(
+                "Bases já atualizadas",
+                "Este pacote já está aplicado nesta base. Nenhuma alteração foi realizada.",
+                parent=self.root,
+            )
+            return
+
+        backup = result.get("backup_seguranca") or "Não foi necessário criar backup anterior."
+        period_text = "\n".join(result.get("periodos", []))
+        messagebox.showinfo(
+            "Bases oficiais atualizadas",
+            f"Conjuntos importados: {result['conjuntos_importados']}\n"
+            f"Conjuntos já existentes: {result['conjuntos_ja_presentes']}\n"
+            f"Registros importados: {result['registros_importados']}\n\n"
+            f"Coberturas:\n{period_text}\n\n"
+            f"Backup de segurança:\n{backup}\n\n"
+            "A atualização não libera RMI automaticamente. Fatores MPS, tetos de cada período e "
+            "homologação das fórmulas ainda precisam ser conferidos.",
+            parent=self.root,
+        )
 
     def _import_reference_table_csv(self) -> None:
         path = filedialog.askopenfilename(
