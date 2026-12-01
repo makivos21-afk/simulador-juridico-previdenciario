@@ -134,3 +134,84 @@ def test_filiacao_pre_reforma_mantem_avaliacao_das_transicoes():
     progressiva = next(r for r in resultados if r.regra == "Transição — idade mínima progressiva (2026)")
     assert pontos.elegivel
     assert progressiva.elegivel
+
+
+def test_carencia_soma_salarios_concomitantes_e_conta_competencia_unica():
+    salarios = [
+        Salario("2020-01", 70000),
+        Salario("2020-01", 60000),
+        Salario("2020-02", 50000),
+        Salario("2020-02", 40000),
+        Salario("2019-10", 10000),
+    ]
+    minimos = {
+        "2020-01": 100000,
+        "2020-02": 100000,
+    }
+    assert carencia_meses(salarios, minimos, "2020-12-31") == 2
+
+
+def test_media_agrega_concomitantes_e_aplica_teto_por_competencia():
+    salarios = [
+        Salario("2020-01", 10000),
+        Salario("2020-01", 20000),
+        Salario("2020-02", 30000),
+    ]
+    tetos = {
+        "2020-01": 25000,
+        "2020-02": 40000,
+    }
+    assert media_beneficio(
+        salarios, "2020-12-31", "100", teto_por_competencia=tetos
+    ) == 27500
+
+
+def test_media_desconsidera_competencias_anteriores_a_julho_de_1994():
+    salarios = [
+        Salario("1994-06", 900000),
+        Salario("1994-07", 120000),
+    ]
+    assert media_beneficio(salarios, "1994-07-31", "100") == 120000
+
+
+def test_media_rejeita_fatores_divergentes_na_mesma_competencia():
+    salarios = [
+        Salario("2020-01", 10000, indice_correcao=Decimal("1.10")),
+        Salario("2020-01", 20000, indice_correcao=Decimal("1.20")),
+    ]
+    import pytest
+    with pytest.raises(ValueError, match="Fatores de correção divergentes"):
+        media_beneficio(salarios, "2020-12-31")
+
+
+def test_rmi_fica_bloqueada_sem_teto_historico_mesmo_com_fator_inpc():
+    pessoa = Segurado("1960-01-01", "M", "1980-01-01")
+    periodos = [Periodo("1980-01-01", "2026-12-01")]
+    salarios = [
+        Salario("2020-01", 200000, indice_correcao=Decimal("1.10")),
+        Salario("2020-02", 200000, indice_correcao=Decimal("1.12")),
+    ]
+    results = avaliar_regras(
+        pessoa, periodos, salarios, "2026-12-01",
+        teto_por_competencia={"2020-01": 500000},
+    )
+    assert all(result.media_centavos is None for result in results)
+    assert all(result.rmi_centavos is None for result in results)
+
+
+def test_rmi_nao_e_exibida_em_regra_sem_elegibilidade():
+    pessoa = Segurado("1960-01-01", "M", "1980-01-01")
+    salarios = [
+        Salario(f"2020-{month:02d}", 200000, indice_correcao=Decimal("1.00"))
+        for month in range(1, 5)
+    ]
+    tetos = {f"2020-{month:02d}": 700000 for month in range(1, 5)}
+    results = avaliar_regras(
+        pessoa, [Periodo("1980-01-01", "2026-12-01")],
+        salarios, "2026-12-01", teto_por_competencia=tetos,
+    )
+    assert any(result.media_centavos is not None for result in results)
+    assert all(
+        result.rmi_centavos is None
+        for result in results if not result.elegivel
+    )
