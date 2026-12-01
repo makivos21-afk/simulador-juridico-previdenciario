@@ -1035,6 +1035,8 @@ def save_to_database(
                     "indicadores": link.indicadores,
                     "texto_original": link.texto_original,
                     "confianca_extracao": link.confianca,
+                    "paginas_ocr": result.paginas_ocr,
+                    "linhas_ocr_rejeitadas": result.linhas_ocr_rejeitadas,
                 },
                 ensure_ascii=False,
             )
@@ -1143,6 +1145,8 @@ def save_to_database(
         "vinculos_ignorados": skipped_links,
         "remuneracoes_inseridas": inserted_remunerations,
         "remuneracoes_ignoradas": skipped_remunerations,
+        "paginas_ocr": result.paginas_ocr,
+        "linhas_ocr_rejeitadas": len(result.linhas_ocr_rejeitadas),
         "status": "PENDENTE_CONFERENCIA",
     }
 
