@@ -87,6 +87,12 @@ def money(cents: Optional[int]) -> str:
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def remuneration_validation_label(status: str, salary_missing: bool) -> str:
+    """Torna explícito quando a competência foi preservada sem salário legível."""
+    label = str(status or "PENDENTE")
+    return f"{label} — SALÁRIO AUSENTE" if salary_missing else label
+
+
 def iso_date_or_none(value: str, label: str, required: bool = False) -> Optional[str]:
     raw = value.strip()
     if not raw:
@@ -1004,14 +1010,18 @@ class PrevidenciarioApp:
             rows = conn.execute("SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (self.selected_client_id,)).fetchall()
         for row in rows:
             keep = not bool(row["descartar"])
+            salary_missing = bool(row["salario_contribuicao_ausente"])
+            status_label = remuneration_validation_label(row["status_validacao"], salary_missing)
+            is_fully_reviewed = row["status_validacao"] == "REVISADO" and not salary_missing
+            row_tag = "included" if keep and is_fully_reviewed else "pending"
             tree.insert("", "end", iid=str(row["id"]), values=(
                 row["id"], row["competencia"], row["data_pagamento"] or "—",
                 money(row["valor_contribuicao_centavos"]),
                 (f"{int(row['aliquota_bps']) / 100:.2f}%".replace(".", ",") if row["aliquota_bps"] is not None else "—"),
                 row["categoria_contribuicao"] or "—",
-                "—" if row["salario_contribuicao_ausente"] else money(row["valor_centavos"]),
-                row["indicador_cnis"] or "—", row["tipo_lancamento"], "C" if keep else "E", row["status_validacao"],
-            ), tags=("included" if keep else "pending",))
+                "—" if salary_missing else money(row["valor_centavos"]),
+                row["indicador_cnis"] or "—", row["tipo_lancamento"], "C" if keep else "E", status_label,
+            ), tags=(row_tag,))
 
     def _selected_remuneracao(self) -> Optional[dict[str, Any]]:
         if not hasattr(self, "rem_tree"):
