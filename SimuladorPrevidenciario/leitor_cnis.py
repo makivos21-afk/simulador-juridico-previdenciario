@@ -1077,8 +1077,7 @@ def save_to_database(
                     "indicadores": link.indicadores,
                     "texto_original": link.texto_original,
                     "confianca_extracao": link.confianca,
-                    "paginas_ocr": result.paginas_ocr,
-                    "linhas_ocr_rejeitadas": result.linhas_ocr_rejeitadas,
+                    "origem_ocr": bool(result.paginas_ocr),
                 },
                 ensure_ascii=False,
             )
@@ -1134,8 +1133,7 @@ def save_to_database(
                     "texto_original": remuneration.texto_original,
                     "confianca_extracao": remuneration.confianca,
                     "indicadores": remuneration.indicadores,
-                    "paginas_ocr": result.paginas_ocr,
-                    "linhas_ocr_rejeitadas": result.linhas_ocr_rejeitadas,
+                    "origem_ocr": bool(result.paginas_ocr),
                 },
                 ensure_ascii=False,
             )
@@ -1175,7 +1173,7 @@ def save_to_database(
                 "remuneracoes_inseridas": inserted_remunerations,
                 "remuneracoes_ignoradas": skipped_remunerations,
                 "paginas_ocr": result.paginas_ocr,
-                "linhas_ocr_rejeitadas": result.linhas_ocr_rejeitadas,
+                "linhas_ocr_rejeitadas_quantidade": len(result.linhas_ocr_rejeitadas),
             }, ensure_ascii=False), now),
         )
 
