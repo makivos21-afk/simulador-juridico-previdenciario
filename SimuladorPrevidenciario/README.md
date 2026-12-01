@@ -10,9 +10,10 @@ Aplicativo desktop local para organizar CNIS e apoiar a análise previdenciária
 - Interface desktop com telas de clientes, vínculos, competências, documentos, bases jurídicas e planejamento.
 - Edição e auditoria de dados, inclusive classificação C/E, datas, categorias, indicadores e salários.
 - Prévia conservadora de idade, tempo, carência e regras urbanas gerais.
+- Soma de remunerações concomitantes por competência para carência e média, com aplicação do teto mensal disponível e bloqueio quando faltam índices, tetos ou ajustes ao mínimo.
 - Catálogo normativo e jurisprudencial com fonte, dispositivo, versão, vigência, força jurídica e situação de homologação.
 - Importador CSV versionado para INPC, salário mínimo, teto RGPS e tábua de mortalidade; valida cobertura declarada, fonte, checksum e duplicidades.
-- Triagem de possíveis períodos de benefício por incapacidade intercalados; não há reconhecimento automático.
+- Triagem de benefícios por incapacidade (31, 32, 91 e 92), com alerta separado para recolhimentos facultativos concomitantes; não há reconhecimento automático.
 - Relatório PDF preliminar por cliente.
 - Backup completo do banco e documentos CNIS, com manifesto e hashes.
 - Validação e restauração assistida de backup, com cópia de segurança anterior, atualização dos caminhos dos documentos e tentativa de rollback.
@@ -41,7 +42,7 @@ O workflow package-release.yml prepara artefatos Windows e macOS por execução 
 - Professor, aposentadoria especial, PcD, rural/híbrida e benefícios por incapacidade como módulos completos de cálculo.
 - Complementação e agrupamento de contribuições abaixo do mínimo.
 - Descarte de salários com revalidação de carência, coeficiente e melhor benefício.
-- Concomitâncias remuneratórias, DIB, cálculo de atrasados e atualização de valores devidos.
+- Complementação/agrupamento abaixo do mínimo, descarte com revalidação de carência e coeficiente, DIB, cálculo de atrasados e atualização de valores devidos.
 - Importação e conferência de séries oficiais históricas completas.
 - Validação do leitor em diferentes leiautes reais e pesquisáveis de CNIS; OCR ainda não está implementado.
 - Testes de interface e instalação/desinstalação em Windows/macOS, incluindo cenários de falha e atualização.
