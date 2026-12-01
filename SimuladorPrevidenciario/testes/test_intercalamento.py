@@ -127,3 +127,62 @@ def test_especie_ja_importada_no_json_antigo_pode_ser_revisada():
     finding = triagem_beneficios_incapacidade(rows, "2026-12-01")[0]
     assert finding["especie"] == "31"
     assert finding["candidato_carencia_tema_1125"] is True
+
+
+def _facultative(start, end, **overrides):
+    return _employment(
+        start, end, tipo_filiado="FACULTATIVO",
+        categoria="RECOLHIMENTO", **overrides
+    )
+
+
+def test_facultativo_concomitante_ao_beneficio_fica_destacado_sem_contagem():
+    rows = [
+        _benefit("31"),
+        _facultative("2018-06-01", "2019-02-28"),
+    ]
+    finding = triagem_beneficios_incapacidade(rows, "2026-12-01")[0]
+    assert finding["status_triagem"] == "CONTRIBUICAO_FACULTATIVA_CONCOMITANTE_REQUER_ANALISE"
+    assert finding["facultativo_concomitante"] is True
+    assert len(finding["vinculos_facultativos_concomitantes"]) == 1
+    assert finding["candidato_tempo_contribuicao"] is False
+    assert finding["candidato_carencia_tema_1125"] is False
+    assert finding["reconhecimento_automatico"] is False
+    assert "não foi tratado como atividade laborativa" in finding["observacao"]
+
+
+def test_facultativo_concomitante_nao_apaga_intercalamento_com_atividade_real():
+    rows = [
+        _employment("2010-01-01", "2017-12-31"),
+        _benefit("91"),
+        _employment("2020-01-01", "2024-12-31"),
+        _facultative("2018-06-01", "2018-12-31"),
+    ]
+    finding = triagem_beneficios_incapacidade(rows, "2026-12-01")[0]
+    assert finding["status_triagem"] == "CANDIDATO_A_INTERCALAMENTO"
+    assert finding["facultativo_concomitante"] is True
+    assert finding["candidato_tempo_contribuicao"] is True
+    assert finding["candidato_carencia_tema_1125"] is True
+    assert finding["carencia_requer_conferencia_data_requerimento"] is True
+
+
+def test_especies_31_e_91_sao_apenas_candidatas_a_carencia_tema_1125():
+    for species in ("31", "91"):
+        rows = [
+            _employment("2010-01-01", "2017-12-31"),
+            _benefit(species),
+            _employment("2020-01-01", "2024-12-31"),
+        ]
+        finding = triagem_beneficios_incapacidade(rows, "2026-12-01")[0]
+        assert finding["candidato_carencia_tema_1125"] is True
+
+
+def test_especie_92_tem_candidato_a_tempo_mas_nao_e_rotulada_tema_1125():
+    rows = [
+        _employment("2010-01-01", "2017-12-31"),
+        _benefit("92"),
+        _employment("2020-01-01", "2024-12-31"),
+    ]
+    finding = triagem_beneficios_incapacidade(rows, "2026-12-01")[0]
+    assert finding["candidato_tempo_contribuicao"] is True
+    assert finding["candidato_carencia_tema_1125"] is False
