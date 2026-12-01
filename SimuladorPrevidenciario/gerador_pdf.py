@@ -113,7 +113,8 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
 
     with database.connection() as conn:
         links = [dict(r) for r in conn.execute(
-            "SELECT categoria, empregador, data_inicio, data_fim, indicador_cnis, status_revisao, incluir_calculo "
+            "SELECT categoria, empregador, data_inicio, data_fim, indicador_cnis, status_revisao, incluir_calculo, "
+            "especie_beneficio, situacao_beneficio, especial_grau, rural, magisterio, pcd "
             "FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id", (client_id,)
         ).fetchall()]
         salary_stats = conn.execute(
@@ -235,22 +236,66 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
     rule_table.setStyle(TableStyle(rule_table_style))
     story.extend([rule_table, Spacer(1, 2 * mm), _p("A coluna de triagem indica apenas o resultado do motor sobre os dados selecionados e revisados; não é reconhecimento administrativo do direito.", styles["small"])])
 
+    story.append(_p("Benefícios por incapacidade — triagem de intercalamento", styles["section"]))
+    benefit_rows = [[
+        _p("VÍNCULO", styles["white"]), _p("ESPÉCIE", styles["white"]),
+        _p("PERÍODO", styles["white"]), _p("TRIAGEM", styles["white"]),
+        _p("TEMPO?", styles["white"]), _p("CARÊNCIA?", styles["white"]),
+    ]]
+    benefits_review = result.get("beneficios_incapacidade", [])
+    for item in benefits_review:
+        benefit_rows.append([
+            _p(escape(str(item.get("vinculo_id") or "—")), styles["table"]),
+            _p(escape(str(item.get("especie") or "Não identificada")), styles["table"]),
+            _p(f"{_fmt_date(item.get('data_inicio'))} a {_fmt_date(item.get('data_fim'))}", styles["table"]),
+            _p(escape(str(item.get("status_triagem") or "—")), styles["table"]),
+            _p("Candidato" if item.get("candidato_tempo_contribuicao") else "Não", styles["table"]),
+            _p("Candidato" if item.get("candidato_carencia_tema_1125") else "Não", styles["table"]),
+        ])
+    if not benefits_review:
+        benefit_rows.append([_p("Nenhum benefício registrado", styles["table"]), "", "", "", "", ""])
+    benefit_table = Table(
+        benefit_rows, colWidths=[18 * mm, 18 * mm, 43 * mm, 46 * mm, 23 * mm, 26 * mm], repeatRows=1
+    )
+    benefit_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.extend([
+        benefit_table,
+        Spacer(1, 2 * mm),
+        _p(
+            "A triagem apenas localiza possível atividade laborativa antes e depois do benefício. "
+            "Não soma automaticamente tempo ou carência. Para carência, a referência vinculante do Tema 1.125 "
+            "do STF exige auxílio-doença intercalado com atividade laborativa; recolhimento facultativo isolado "
+            "não é tratado como atividade laboral por esta triagem.",
+            styles["small"],
+        ),
+    ])
+
     story.append(PageBreak())
     story.append(_p("Vínculos e registros considerados", styles["section"]))
-    link_rows = [[_p("CATEGORIA", styles["white"]), _p("EMPREGADOR / DESCRIÇÃO", styles["white"]), _p("INÍCIO", styles["white"]), _p("FIM", styles["white"]), _p("STATUS", styles["white"])]]
+    link_rows = [[_p("CATEGORIA", styles["white"]), _p("ESPÉCIE", styles["white"]), _p("EMPREGADOR / DESCRIÇÃO", styles["white"]), _p("INÍCIO", styles["white"]), _p("FIM", styles["white"]), _p("STATUS", styles["white"])]]
     selected_links = [link for link in links if link.get("incluir_calculo") and link.get("status_revisao") == "REVISADO"]
     if selected_links:
         for link in selected_links:
             link_rows.append([
                 _p(escape(str(link.get("categoria") or "—")), styles["table"]),
+                _p(escape(str(link.get("especie_beneficio") or "—")), styles["table"]),
                 _p(escape(str(link.get("empregador") or "Não identificado")), styles["table"]),
                 _p(_fmt_date(link.get("data_inicio")), styles["table"]),
                 _p(_fmt_date(link.get("data_fim")), styles["table"]),
                 _p(escape(str(link.get("status_revisao") or "—")), styles["table"]),
             ])
     else:
-        link_rows.append([_p("Nenhum vínculo selecionado", styles["table"]), "", "", "", ""])
-    link_table = Table(link_rows, colWidths=[27 * mm, 72 * mm, 24 * mm, 24 * mm, 27 * mm], repeatRows=1)
+        link_rows.append([_p("Nenhum vínculo selecionado", styles["table"]), "", "", "", "", ""])
+    link_table = Table(link_rows, colWidths=[22 * mm, 18 * mm, 62 * mm, 23 * mm, 23 * mm, 26 * mm], repeatRows=1)
     link_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
         ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
