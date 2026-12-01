@@ -151,7 +151,9 @@ def importar_tabela_csv(
     prepared: list[dict[str, Any]] = []
 
     if tipo == "FATOR_CORRECAO_SALARIOS":
-        reference_month = _competence(data_referencia or "")
+        if not data_referencia:
+            raise ValueError("Informe o mês de referência dos fatores (AAAA-MM).")
+        reference_month = _competence(data_referencia)
         expected = _months_between(periodo_inicio, periodo_fim)
         seen: set[str] = set()
         for row in rows:
