@@ -176,7 +176,7 @@ RULES = [
         "params": {"tempo_especial_anos": [15, 20, 25], "idade_minima": {"15": 55, "20": 58, "25": 60},
                    "exposicao_efetiva_comprovada": True, "carencia_meses": 180,
                    "aplicabilidade": "FILIACAO_APOS_EC103_A_VALIDAR"},
-    },,
+    },
 
     {
         "codigo": "RGPS_AUXILIO_INCAPACIDADE_INTERCALADO_TEMA1125", "norma": "PLANALTO_LEI_8213_1991",
@@ -333,7 +333,7 @@ def initialize_base_juridica(database: Database) -> None:
                            'PENDENTE_HOMOLOGACAO', 0, ?, ?, ?, ?)""",
                 (rule["codigo"], rule["nome"], rule["modalidade"], rule["dispositivo"],
                  rule["descricao"], norm["inicio_vigencia"], params,
-                 "CONSTITUCIONAL" if rule["norma"] == "PLANALTO_EC103_2019" else "COMPLEMENTAR",
+                 "CONSTITUCIONAL" if rule["norma"] == "PLANALTO_EC103_2019" else ("LEI_COMPLEMENTAR" if rule["norma"] == "PLANALTO_LC142_2013" else "LEI_ORDINARIA"),
                  int(norm["id"]), int(norm["fonte_id"]), checksum, now),
             )
 
