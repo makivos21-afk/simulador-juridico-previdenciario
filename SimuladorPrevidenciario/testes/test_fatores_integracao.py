@@ -179,3 +179,34 @@ def test_data_direito_adquirido_nao_pode_ser_editada_arbitrariamente(tmp_path):
             pbc_marco="DIREITO_ADQUIRIDO_EC103",
             pbc_data="2019-11-12",
         )
+
+def test_data_de_simulacao_nao_substitui_der_comprovada(tmp_path):
+    database, client_id = _client_with_one_salary(tmp_path)
+    database.update_client(client_id, der=None)
+    _import_factor(database, tmp_path, data_referencia="2026-11")
+
+    result = analisar_cliente(database, client_id, "2026-11-15")
+
+    assert result["pbc_marco"] == "DER"
+    assert result["pbc_data_evento"] == "2026-11-15"
+    assert result["pbc_marco_confirmado"] is False
+    assert result["mes_referencia_fatores"] == "2026-11"
+    assert any("mesmo quando informada manualmente" in warning for warning in result["avisos"])
+    assert all(rule.media_centavos is None for rule in result["regras"])
+    assert all(rule.rmi_centavos is None for rule in result["regras"])
+
+
+def test_der_cadastrada_define_mes_provisorio_dos_fatores_mesmo_com_data_de_simulacao_diferente(tmp_path):
+    database, client_id = _client_with_one_salary(tmp_path)
+    database.update_client(client_id, der="2026-10-15", dib=None)
+    _import_factor(database, tmp_path, data_referencia="2026-10")
+
+    result = analisar_cliente(database, client_id, "2026-12-01")
+
+    assert result["data_referencia"] == "2026-12-01"
+    assert result["pbc_data_evento"] == "2026-10-15"
+    assert result["fim_pbc"] == "2026-09-30"
+    assert result["mes_referencia_fatores"] == "2026-10"
+    assert result["fatores_correcao_ausentes"] == []
+    assert any("mês da DER cadastrada" in warning for warning in result["avisos"])
+
