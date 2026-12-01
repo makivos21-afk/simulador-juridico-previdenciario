@@ -344,6 +344,7 @@ class PrevidenciarioApp:
             self._set_client(int(clients[0]["id"]))
 
     def _set_client(self, client_id: Optional[int]) -> None:
+        previous_client_id = getattr(self, "selected_client_id", None)
         client = self.db.get_client(client_id) if client_id is not None else None
         if not client:
             self.selected_client_id = None
@@ -351,6 +352,9 @@ class PrevidenciarioApp:
         else:
             self.selected_client_id = int(client_id)
             self.selected_client = client
+        if previous_client_id != self.selected_client_id:
+            self.last_calculation_result = None
+            self.last_calculation_client_id = None
         if hasattr(self, "client_context"):
             if self.selected_client:
                 self.client_context.configure(
@@ -1988,6 +1992,7 @@ class PrevidenciarioApp:
             return
 
         self.last_calculation_result = result
+        self.last_calculation_client_id = self.selected_client_id
         age_y, age_m, age_d = result["idade"]
         first = result["primeira_filiacao"] or "Não identificada"
         if first != "Não identificada":
@@ -2030,10 +2035,15 @@ class PrevidenciarioApp:
 
     def _save_calculation_snapshot(self) -> None:
         result = getattr(self, "last_calculation_result", None)
-        if not result or not self.selected_client_id or not self.selected_client:
+        if (
+            not result
+            or not self.selected_client_id
+            or not self.selected_client
+            or getattr(self, "last_calculation_client_id", None) != self.selected_client_id
+        ):
             messagebox.showinfo(
                 "Atualize a prévia",
-                "Selecione um cliente e atualize a prévia antes de salvar uma versão.",
+                "Selecione um cliente e atualize a prévia deste cliente antes de salvar uma versão.",
                 parent=self.root,
             )
             return
