@@ -101,3 +101,25 @@ def test_pdf_digitalizado_usa_ocr_e_registra_linhas_rejeitadas(tmp_path: Path, m
     assert rejected[0]["confianca"] == 0.71
     assert any("confiança máxima MÉDIA" in warning for warning in warnings)
     assert any("não foram usadas na extração estruturada" in warning for warning in warnings)
+
+def test_engine_ocr_configura_reconhecimento_em_portugues(monkeypatch) -> None:
+    import sys
+
+    calls = {}
+    class FakeRapidOCR:
+        def __init__(self, params):
+            calls["params"] = params
+
+    fake_module = SimpleNamespace(
+        RapidOCR=FakeRapidOCR,
+        ModelType=SimpleNamespace(SMALL="small-model"),
+        OCRVersion=SimpleNamespace(PPOCRV6="pp-ocr-v6"),
+    )
+    monkeypatch.setitem(sys.modules, "rapidocr", fake_module)
+
+    engine = leitor_cnis._create_ocr_engine()
+
+    assert isinstance(engine, FakeRapidOCR)
+    assert calls["params"]["Rec.lang_type"] == "pt"
+    assert calls["params"]["Det.lang_type"] == "multi"
+    assert calls["params"]["Rec.model_type"] == "small-model"
