@@ -19,6 +19,8 @@ python -m PyInstaller --noconfirm --clean --windowed \
   --collect-all reportlab \
   --collect-all PIL \
   --collect-all openpyxl \
+  --collect-all rapidocr \
+  --collect-all onnxruntime \
   --hidden-import atualizador_fatores_mps \
   app.py
 
