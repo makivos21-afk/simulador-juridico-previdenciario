@@ -34,7 +34,7 @@ Não publique CNIS reais, CPF, dados pessoais, banco SQLite, backups ou document
 
 A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o Inno Setup. O workflow `.github/workflows/package-release.yml` prepara artefatos Windows e macOS em runners próprios quando há alterações relevantes na branch principal, por execução manual ou tag de versão.
 
-**Ainda não há instalador final testado.** O Windows precisa ser validado em máquina limpa, incluindo atualização, atalhos, registro de desinstalação e preservação/exclusão de dados. O pacote macOS ainda precisa ser executado e validado em Mac compatível. As versões ainda não são assinadas/notarizadas.
+**Instalador Windows 0.5.0-dev gerado com sucesso em 01/12/2026** pelo GitHub Actions (execução [46729082578](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46729082578)). O artefato está disponível na execução em Actions. A compilação passou, mas ainda falta homologar instalação, atualização e desinstalação em Windows limpo. O pacote macOS dessa execução ainda não foi concluído. As versões não são assinadas/notarizadas.
 
 ## Limitações que bloqueiam uso como cálculo definitivo
 
