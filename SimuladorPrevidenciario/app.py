@@ -27,7 +27,7 @@ from integracao_calculos import analisar_cliente
 from gerador_pdf import gerar_relatorio_previdenciario
 from restaurar_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
-from base_juridica import initialize_base_juridica, listar_regras_juridicas
+from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia
 
 try:  # usa a janela CustomTkinter quando a dependência está instalada
     import customtkinter as ctk  # type: ignore
@@ -1248,12 +1248,98 @@ class PrevidenciarioApp:
         actions = tk.Frame(window, bg=BG)
         actions.pack(fill="x", padx=18, pady=(0, 16))
         ttk.Button(actions, text="Abrir norma oficial", command=open_selected).pack(side="left")
+        ttk.Button(actions, text="Ver jurisprudência", command=self._show_legal_precedents).pack(side="left", padx=(8, 0))
         tk.Label(
             actions,
-            text=f"{len(rows)} referências cadastradas • nenhuma regra habilitada para cálculo automático",
+            text=f"{len(rows)} regras cadastradas • nenhuma regra habilitada para cálculo automático",
             bg=BG, fg=MUTED, font=("Segoe UI", 8),
         ).pack(side="left", padx=12)
         tree.bind("<Double-1>", lambda _event: open_selected())
+
+    def _show_legal_precedents(self) -> None:
+        rows = listar_jurisprudencia(self.db)
+        window = tk.Toplevel(self.root)
+        window.title("Jurisprudência previdenciária cadastrada")
+        window.geometry("1120x680")
+        window.minsize(900, 520)
+        window.configure(bg=BG)
+
+        tk.Label(
+            window, text="Precedentes e força jurídica",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 3))
+        tk.Label(
+            window,
+            text=("O Tema 1.125 do STF está identificado como repercussão geral transitada em julgado. "
+                  "O acórdão do STJ é referência persuasiva de caso concreto, não tema repetitivo."),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1050, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=18, pady=(0, 8))
+        columns = ("tribunal", "tipo", "identificador", "processo", "forca", "situacao")
+        tree = ttk.Treeview(frame, columns=columns, show="headings", height=9)
+        headings = [
+            ("tribunal", "Tribunal", 70), ("tipo", "Tipo", 170),
+            ("identificador", "Identificação", 190), ("processo", "Processo", 220),
+            ("forca", "Força jurídica", 190), ("situacao", "Situação", 150),
+        ]
+        for key, label, width in headings:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=65, anchor="w")
+        scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scroll.pack(side="right", fill="y", padx=(0, 8), pady=8)
+
+        index = {}
+        for item in rows:
+            key = str(item["id"])
+            index[key] = item
+            tree.insert(
+                "", "end", iid=key,
+                values=(item["tribunal"], item["tipo_precedente"], item["identificador"],
+                        item.get("processo") or "—", item["nivel_forca"], item["situacao"]),
+            )
+
+        detail = tk.Text(window, height=7, wrap="word", font=("Segoe UI", 9), relief="solid", bd=1)
+        detail.pack(fill="x", padx=18, pady=(0, 8))
+        detail.configure(state="disabled")
+
+        def show_detail(_event=None) -> None:
+            selection = tree.selection()
+            if not selection:
+                return
+            item = index[selection[0]]
+            body = (
+                f"Tese/ementa:\n{item['tese']}\n\n"
+                f"Julgamento: {item.get('data_julgamento') or '—'}  |  "
+                f"Publicação: {item.get('data_publicacao') or '—'}  |  "
+                f"Trânsito: {item.get('data_transito') or '—'}\n\n"
+                f"Observações: {item.get('observacoes') or '—'}"
+            )
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            detail.insert("1.0", body)
+            detail.configure(state="disabled")
+
+        def open_precedent() -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showinfo("Selecione um precedente", "Escolha um precedente para abrir a fonte oficial.", parent=window)
+                return
+            webbrowser.open(index[selection[0]]["url_oficial"])
+
+        tree.bind("<<TreeviewSelect>>", show_detail)
+        tree.bind("<Double-1>", lambda _event: open_precedent())
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill="x", padx=18, pady=(0, 14))
+        ttk.Button(actions, text="Abrir decisão oficial", command=open_precedent).pack(side="left")
+        tk.Label(
+            actions,
+            text=f"{len(rows)} precedentes registrados • força e alcance identificados separadamente",
+            bg=BG, fg=MUTED, font=("Segoe UI", 8),
+        ).pack(side="left", padx=12)
 
     def _open_reference_source(self, tree: ttk.Treeview) -> None:
         selection = tree.selection()
