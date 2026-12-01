@@ -31,6 +31,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterator, Optional, Sequence
+from dados_historicos_oficiais import seed_historico_oficial
 
 APP_FOLDER = "SimuladorPrevidenciario"
 DB_FILENAME = "simulador_previdenciario.sqlite3"
@@ -62,6 +63,69 @@ SOURCES = {
         "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2025/decreto/d12797.htm",
         "data_publicacao": "2025-12-24",
         "observacoes": "Fixa o salário mínimo nacional em R$ 1.621,00 a partir de 01/01/2026.",
+    },
+    "MINIMO_2019": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Decreto nº 9.661, de 1º de janeiro de 2019",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2019/decreto/d9661.htm",
+        "data_publicacao": "2019-01-01",
+        "observacoes": "Fixa o salário mínimo em R$ 998,00 desde 01/01/2019; a série mensal histórica usa o valor até 12/2019.",
+    },
+    "MINIMO_2020_JAN": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Medida Provisória nº 916, de 31 de dezembro de 2019",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2019/mpv/mpv916.htm",
+        "data_publicacao": "2019-12-31",
+        "observacoes": "Fixou R$ 1.039,00 a partir de 01/01/2020; foi posteriormente substituída para vigência a partir de fevereiro de 2020.",
+    },
+    "MINIMO_2020_FEV": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Medida Provisória nº 919, de 30 de janeiro de 2020, convertida na Lei nº 14.013/2020",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2020/mpv/mpv919.htm",
+        "data_publicacao": "2020-01-31",
+        "observacoes": "Fixa o salário mínimo em R$ 1.045,00 a partir de 01/02/2020.",
+    },
+    "MINIMO_2021": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Lei nº 14.158, de 2 de junho de 2021",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/lei/l14158.htm",
+        "data_publicacao": "2021-06-04",
+        "observacoes": "Converte a MP nº 1.021/2020 e fixa o salário mínimo em R$ 1.100,00 desde 01/01/2021.",
+    },
+    "MINIMO_2022": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Lei nº 14.358, de 1º de junho de 2022",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2022/lei/l14358.htm",
+        "data_publicacao": "2022-06-02",
+        "observacoes": "Fixa o salário mínimo em R$ 1.212,00 desde 01/01/2022.",
+    },
+    "MINIMO_2023_JAN": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Medida Provisória nº 1.143, de 12 de dezembro de 2022",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2022/mpv/mpv1143.htm",
+        "data_publicacao": "2022-12-12",
+        "observacoes": "Fixou o salário mínimo em R$ 1.302,00 desde 01/01/2023; foi substituída para a vigência iniciada em maio de 2023.",
+    },
+    "MINIMO_2023_MAI": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Lei nº 14.663, de 28 de agosto de 2023",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14663.htm",
+        "data_publicacao": "2023-08-28",
+        "observacoes": "Define o salário mínimo em R$ 1.320,00 a partir de 01/05/2023.",
+    },
+    "MINIMO_2024": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Decreto nº 11.864, de 27 de dezembro de 2023",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/decreto/d11864.htm",
+        "data_publicacao": "2023-12-27",
+        "observacoes": "Fixa o salário mínimo em R$ 1.412,00 desde 01/01/2024.",
+    },
+    "MINIMO_2025": {
+        "orgao": "Presidência da República — Casa Civil",
+        "titulo": "Decreto nº 12.342, de 30 de dezembro de 2024",
+        "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/decreto/d12342.htm",
+        "data_publicacao": "2024-12-30",
+        "observacoes": "Fixa o salário mínimo em R$ 1.518,00 desde 01/01/2025.",
     },
     "IBGE_TABUA_2024": {
         "orgao": "IBGE",
@@ -818,6 +882,13 @@ class Database:
                         "Requisito anual registrado para uso na prévia. Verificar os demais requisitos e a situação individual.",
                     ),
                 )
+        # Atualiza as bases mensais necessárias a carência e à aplicação do teto.
+        # Os conjuntos são versionados e substituem as amostras antigas, sem apagar o histórico.
+        seed_historico_oficial(
+            conn,
+            source_ids=source_ids,
+            insert_dataset=self._insert_dataset,
+        )
 
     # ------------------------------------------------------------------
     # Operações de clientes
