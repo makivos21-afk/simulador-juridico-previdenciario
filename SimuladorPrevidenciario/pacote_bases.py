@@ -53,6 +53,7 @@ def _official_https(url: str) -> bool:
         and (
             host == "gov.br" or host.endswith(".gov.br")
             or host == "ibge.gov.br" or host.endswith(".ibge.gov.br")
+            or host == "bcb.gov.br" or host.endswith(".bcb.gov.br")
         )
     )
 
