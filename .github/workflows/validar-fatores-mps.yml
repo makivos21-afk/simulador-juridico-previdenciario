@@ -1,0 +1,28 @@
+name: Validar planilha oficial de fatores MPS
+
+on:
+  schedule:
+    - cron: "30 13 20 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar-planilha-oficial:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar leitor XLSX
+        run: python -m pip install "openpyxl>=3.1.5"
+
+      - name: Consultar portal e validar a planilha mensal mais recente
+        working-directory: SimuladorPrevidenciario
+        run: python atualizador_fatores_mps.py
