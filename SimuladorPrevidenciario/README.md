@@ -12,7 +12,8 @@ Aplicativo desktop local para organizar CNIS e apoiar a análise previdenciária
 - Prévia conservadora de idade, tempo, carência e regras urbanas gerais.
 - Soma de remunerações concomitantes por competência para carência e média, com aplicação do teto mensal disponível e bloqueio quando faltam índices, tetos ou ajustes ao mínimo.
 - Catálogo normativo e jurisprudencial com fonte, dispositivo, versão, vigência, força jurídica e situação de homologação.
-- Importador CSV versionado para INPC, salário mínimo, teto RGPS e tábua de mortalidade; valida cobertura declarada, fonte, checksum e duplicidades.
+- Importador CSV versionado para INPC, salário mínimo, teto RGPS, tábua de mortalidade e fatores por competência/DER; valida cobertura declarada, fonte, checksum e duplicidades.
+- Gerador de pacote ZIP oficial (IBGE/SIDRA, BCB/SGS e teto RGPS AEPS/Portaria) e importador transacional em banco temporário, com backup anterior e tentativa de rollback.
 - Triagem de benefícios por incapacidade (31, 32, 91 e 92), com alerta separado para recolhimentos facultativos concomitantes; não há reconhecimento automático.
 - Relatório PDF preliminar por cliente.
 - Backup completo do banco e documentos CNIS, com manifesto e hashes.
@@ -32,7 +33,7 @@ O banco, os CNIS, os documentos e os backups não devem ser enviados ao GitHub. 
 
 A configuração Inno Setup e o script de empacotamento Windows estão em installer/. O script executa compilação e testes antes de gerar o instalador. O instalador está preparado para criar atalho no Menu Iniciar e, opcionalmente, na Área de Trabalho; na desinstalação, preserva os dados por padrão e exige duas confirmações para apagá-los.
 
-O workflow package-release.yml prepara artefatos Windows e macOS por execução manual ou tag de versão. A configuração ainda precisa ser executada e testada em runners e em computadores limpos. Não há instalador final validado nesta versão.
+O workflow package-release.yml prepara artefatos Windows e macOS por execução manual ou tag de versão. O workflow series-oficiais.yml gera mensalmente um pacote de séries públicas para importação offline. A configuração ainda precisa ser executada e testada em runners e em computadores limpos. Não há instalador final validado nesta versão.
 
 ## O que ainda impede uma versão previdenciária definitiva
 
