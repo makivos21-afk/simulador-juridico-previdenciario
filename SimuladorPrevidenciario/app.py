@@ -42,6 +42,17 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
 
 APP_NAME = "Simulador Jurídico Previdenciário"
 APP_VERSION = "0.5.0-dev"
+PBC_MARCO_OPCOES = {
+    "DER — Entrada do requerimento": "DER",
+    "DAT — Afastamento do trabalho": "DAT",
+    "DII — Início da incapacidade": "DII",
+    "ACIDENTE — Data do acidente": "ACIDENTE",
+    "Direito adquirido — EC 20/1998": "DIREITO_ADQUIRIDO_EC20",
+    "Direito adquirido — Lei 9.876/1999": "DIREITO_ADQUIRIDO_LEI9876",
+    "Direito adquirido — EC 103/2019": "DIREITO_ADQUIRIDO_EC103",
+    "Direito adquirido — DICB": "DIREITO_ADQUIRIDO_DICB",
+}
+PBC_MARCO_ROTULOS = {value: label for label, value in PBC_MARCO_OPCOES.items()}
 BG = "#F3F6FA"
 PANEL = "#FFFFFF"
 NAV = "#14233F"
@@ -581,14 +592,8 @@ class PrevidenciarioApp:
                 "key": "pbc_marco",
                 "label": "Marco legal do PBC — IN 128/2022, art. 222",
                 "type": "combo",
-                "values": [
-                    "DER", "DAT", "DII", "ACIDENTE",
-                    "DIREITO_ADQUIRIDO_EC20",
-                    "DIREITO_ADQUIRIDO_LEI9876",
-                    "DIREITO_ADQUIRIDO_EC103",
-                    "DIREITO_ADQUIRIDO_DICB",
-                ],
-                "default": "DER",
+                "values": list(PBC_MARCO_OPCOES),
+                "default": PBC_MARCO_ROTULOS["DER"],
                 "hint": "Benefício por incapacidade: use DII; se segurado empregado e DII anterior à DAT, use DAT (IN 128/2022, art. 222, § 4º). Auxílio-acidente sem auxílio temporário anterior: use a data do acidente (§ 5º). A aplicação não infere esses eventos: confira as datas nos documentos. Para direito adquirido, selecione a data legal correspondente.",
             },
             {
@@ -601,6 +606,9 @@ class PrevidenciarioApp:
         initial = dict(client or {})
         if client:
             initial["cpf"] = self._mask_cpf(client.get("cpf", ""))
+            initial["pbc_marco"] = PBC_MARCO_ROTULOS.get(
+                client.get("pbc_marco") or "DER", PBC_MARCO_ROTULOS["DER"]
+            )
         dialog = FormDialog(self.root, "Editar cliente" if client else "Novo cliente", fields, initial)
         self.root.wait_window(dialog)
         return dialog.result
@@ -615,7 +623,7 @@ class PrevidenciarioApp:
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
-                pbc_marco=str(data.get("pbc_marco", "DER")),
+                pbc_marco=PBC_MARCO_OPCOES.get(str(data.get("pbc_marco", "")), "DER"),
                 pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
                 observacoes=str(data.get("observacoes", "")),
             )
