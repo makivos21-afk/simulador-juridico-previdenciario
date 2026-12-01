@@ -30,6 +30,8 @@ $PyInstallerArgs = @(
     "--collect-all", "reportlab",
     "--collect-all", "PIL",
     "--collect-all", "openpyxl",
+    "--collect-all", "rapidocr",
+    "--collect-all", "onnxruntime",
     "--hidden-import", "atualizador_fatores_mps",
     "--hidden-import", "base_juridica",
     "--hidden-import", "bases_oficiais",
