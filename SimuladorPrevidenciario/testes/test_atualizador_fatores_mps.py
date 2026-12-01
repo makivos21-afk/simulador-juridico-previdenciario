@@ -174,7 +174,9 @@ def test_nao_sobrescreve_fatores_existentes_sem_confirmacao(tmp_path):
 
 def test_rejeita_lacuna_na_serie_e_nao_persiste_nada(tmp_path):
     db = _Database(tmp_path / "mps-gap.sqlite3")
-    data = _xlsx([("07/1994", 1.234567), ("09/1994", 1.210001)])
+    rows = _full_mps_rows("2026-11")
+    rows.pop(1)  # lacuna interna, mantendo o último mês exigido
+    data = _xlsx(rows)
     with pytest.raises(ValueError, match="tem lacunas"):
         importar_fatores_mps(
             db, "2026-11",
