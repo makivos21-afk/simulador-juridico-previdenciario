@@ -27,9 +27,9 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 
 ## Validação conhecida
 
-O repositório registra uma execução anterior do workflow Python 3.12 no commit `89f60bbd554afdaa36f8cdf3416aa5ae20dc85b0`, com **53 testes aprovados e 2 avisos**. Essa execução é uma linha de base anterior às últimas alterações.
+A suíte automatizada Python 3.12 foi executada com sucesso no commit `2b59d3fa57eed07880d17704f0e30b651da9e1b4` da branch `etapa-16-marco-pbc`: **133 testes aprovados e 2 avisos**. O workflow compilou os módulos Python e concluiu os testes. Essa validação cobre o código da branch; ainda não equivale a homologação jurídica ou teste visual em máquina Windows/macOS.
 
-Depois dessa referência foram adicionados ou modificados: restauração assistida, regras de filiação pré-reforma, triagem de facultativo concomitante, agregação mensal de salários, verificação de teto e bloqueios de RMI. **Não há confirmação recuperada nesta revisão de que todos esses novos testes tenham sido executados e aprovados.** O status combinado dos commits mais recentes não retornou resultados de CI pela integração consultada.
+As execuções anteriores de 53 testes e os resultados intermediários com falhas pertencem a commits anteriores; não devem ser usados como retrato da situação atual. A última execução válida da etapa PBC é a de 133 testes aprovados.
 
 Nenhum instalador Windows/macOS foi confirmado como gerado e testado nesta revisão. O script e os workflows de empacotamento existem, mas precisam de execução concluída, instalação limpa e testes de desinstalação/atualização.
 
@@ -42,9 +42,11 @@ Nenhum instalador Windows/macOS foi confirmado como gerado e testado nesta revis
 - Complementação/agrupamento abaixo do mínimo com atualização, juros/multa e validação legal; descarte com revalidação; DIB e atrasados. A soma mensal de remunerações concomitantes para carência/média está implementada de forma preliminar, ainda sem homologação do cálculo integral.
 - Série INPC completa no banco local, após geração/importação e conferência do pacote.
 - O motor passou a separar a data de referência da análise (DER), o mês de referência dos fatores MPS (DIB) e o fim provisório do PBC (último dia do mês anterior à DER). A tela avisa quando a DIB difere da DER e alerta para os marcos alternativos do art. 222 da IN 128/2022 (DAT, DII, acidente e aquisição do direito); a seleção automática desses marcos ainda não está implementada.
+- Cadastro de DER, DIB e marco do PBC (DER, DAT, DII, acidente e datas de aquisição do direito) com migração aditiva para bancos legados. O fim do PBC é definido pelo mês anterior ao evento escolhido. Para direito adquirido, a DIB deve corresponder à DER; ausência de DER ou divergência de DIB bloqueia a média. Quando DER e DIB diferem de mês no marco DER, a média também é bloqueada até conferência. A tela converte os rótulos para códigos estáveis ao criar e editar clientes.
 - Fatores oficiais completos de atualização dos salários de contribuição para cada DER ainda não estão disponíveis na base local. O importador consulta e importa uma referência mensal por vez; a tabela de outro mês não pode ser reutilizada como se fosse da DER solicitada.
 - O parser XLSX passou nos testes com planilhas sintéticas e também na validação ao vivo da planilha MPS de referência 11/2026 (388 competências: 07/1994–10/2026). A importação é por mês de referência e não extrapola a última competência publicada. A RMI continua bloqueada até importar a tabela do mês exato da DER, confirmar o tratamento do último mês do PBC e homologar o arredondamento/método e as demais fórmulas.
 - A importação dos fatores MPS confere também se o nome do arquivo corresponde exatamente ao mês de referência solicitado e se a série alcança o mês imediatamente anterior à DIB/referência. Planilhas contínuas, mas truncadas, ou arquivos de outro mês são recusados; testes automatizados cobrem os dois bloqueios.
+- **Limitação expressa do PBC:** a aplicação registra e calcula o marco temporal escolhido, mas não infere automaticamente DII/DAT nem aplica médias específicas para cada hipótese de incapacidade, acidente ou direito adquirido. Nesses marcos alternativos, a média corrigida/RMI permanece bloqueada; a prévia ainda apresenta tempo e carência com ressalvas.
 - Tábua integral de mortalidade do IBGE, quando necessária ao cálculo.
 - Validação do leitor em vários leiautes reais de CNIS e eventual OCR.
 - Teste da restauração com volumes grandes, arquivos reais anonimizados e interrupções controladas.
