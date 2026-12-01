@@ -268,11 +268,11 @@ def _resolver_marco_pbc(
 
     if marco == "DER":
         event_date = client.get("der") or referencia
-        if not client.get("der") and not client.get("_data_referencia_explicita"):
+        if not client.get("der"):
             confirmed = False
             warnings.append(
-                "DER não cadastrada: a data atual de referência foi usada apenas para a prévia; "
-                "confirme a DER para fixar o PBC."
+                "DER não cadastrada: a data de referência foi usada apenas para a prévia, "
+                "mesmo quando informada manualmente. Informe e confira a DER protocolada para fixar o PBC."
             )
     elif marco in PBC_DATAS_LEGAIS:
         event_date = PBC_DATAS_LEGAIS[marco]
@@ -344,14 +344,23 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     # Para direito adquirido em aposentadoria programável, o corte do PBC usa
     # a data de aquisição, mas a DIB permanece na DER (IN 128/2022, art. 222, § 2º).
     if pbc_marco.startswith("DIREITO_ADQUIRIDO_"):
+        # O art. 222, § 2º, mantém a DIB na DER para aposentadorias programáveis
+        # com direito adquirido, ainda que o corte do PBC seja anterior.
         data_inicio_beneficio = client.get("der") or referencia
     else:
-        data_inicio_beneficio = client.get("dib") or referencia
+        # A data de simulação é apenas o marco da prévia. Se a DER estiver
+        # cadastrada e a DIB ainda não, usar a DER como referência provisória,
+        # sem confundir a data de simulação com a data de início do benefício.
+        data_inicio_beneficio = client.get("dib") or client.get("der") or referencia
     mes_referencia_fatores = date.fromisoformat(data_inicio_beneficio).strftime("%Y-%m")
     if not client.get("dib") and not pbc_marco.startswith("DIREITO_ADQUIRIDO_"):
+        if client.get("der"):
+            provisional_reference = "mês da DER cadastrada"
+        else:
+            provisional_reference = "mês da data de referência da prévia, sem DER cadastrada"
         warnings.append(
-            "DIB não cadastrada: para localizar os fatores MPS, foi usado provisoriamente o mês da DER/data de referência. "
-            "Confirme a DIB antes de interpretar a média corrigida."
+            f"DIB não cadastrada: foi usado provisoriamente o {provisional_reference} "
+            "para localizar os fatores MPS. Confirme a DIB antes de interpretar a média corrigida."
         )
     elif client.get("dib") and date.fromisoformat(client["dib"]).strftime("%Y-%m") != mes_referencia_fatores:
         warnings.append(
