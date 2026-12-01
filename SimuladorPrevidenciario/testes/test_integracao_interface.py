@@ -6,7 +6,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES
+from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -313,3 +313,86 @@ def test_marco_pbc_da_tela_e_convertido_para_codigo_estavel():
     with pytest.raises(ValueError, match="marco válido"):
         codigo_marco_pbc("Data aleatória")
 
+
+
+def test_historico_de_planejamentos_salva_e_lista_versoes_por_cliente(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=False)
+    first = db.add_client(
+        nome="Cliente Um", cpf="12345678901",
+        data_nascimento="1965-04-23", sexo="M", der="2026-12-01",
+    )
+    second = db.add_client(
+        nome="Cliente Dois", cpf="98765432100",
+        data_nascimento="1970-05-10", sexo="F",
+    )
+
+    snapshot = {
+        "formato_snapshot": 1,
+        "data_referencia": "2026-12-01",
+        "tempo_dias": 8000,
+        "avisos": ["Prévia preliminar"],
+        "regras": [],
+    }
+    saved_id = db.save_calculation(
+        first, "Primeira análise", "2026-12-01", "2026-12-01", "0.4.0", snapshot,
+    )
+    db.save_calculation(
+        first, "Segunda análise", "2026-12-01", "2026-12-02", "0.4.0",
+        {**snapshot, "tempo_dias": 8001},
+    )
+
+    records = db.list_calculations(first)
+    assert len(records) == 2
+    assert records[0]["nome_calculo"] == "Segunda análise"
+    assert records[1]["id"] == saved_id
+    assert records[1]["resultado"]["tempo_dias"] == 8000
+    assert db.list_calculations(second) == []
+
+
+def test_salvar_planejamento_rejeita_resultado_nao_json(tmp_path: Path) -> None:
+    db = Database(tmp_path / "simulador.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente JSON", cpf="12345678901",
+        data_nascimento="1965-04-23", sexo="M",
+    )
+    with pytest.raises(ValueError, match="não podem ser armazenadas em JSON"):
+        db.save_calculation(
+            client_id, "Versão inválida", None, "2026-12-01", "0.4.0",
+            {"valor": object()},
+        )
+
+
+def test_snapshot_do_planejamento_nao_duplica_dados_pessoais() -> None:
+    from decimal import Decimal
+    from motor_calculo import ResultadoRegra
+
+    rule = ResultadoRegra(
+        regra="Transição — pontos",
+        elegivel=False,
+        data_implemento=None,
+        tempo_dias=100,
+        idade_anos=40,
+        pontos=Decimal("40.27"),
+        media_centavos=None,
+        coeficiente=None,
+        fator_previdenciario=None,
+        rmi_centavos=None,
+        observacoes=["Falta confirmar vínculo."],
+    )
+    result = {
+        "cliente": {"nome": "Pessoa Teste", "cpf": "12345678901"},
+        "data_referencia": "2026-12-01",
+        "idade": (40, 2, 3),
+        "tempo_dias": 100,
+        "tempo_anos_decimal": Decimal("0.27"),
+        "carencia_meses": 2,
+        "regras": [rule],
+        "avisos": [],
+    }
+    snapshot = montar_snapshot_calculo(result)
+    serialized = json.dumps(snapshot, ensure_ascii=False)
+    assert "12345678901" not in serialized
+    assert "Pessoa Teste" not in serialized
+    assert snapshot["regras"][0]["pontos"] == "40.27"
