@@ -175,3 +175,30 @@ def test_pdf_misto_com_texto_parcial_e_imagem_de_fundo_tambem_usa_ocr(tmp_path: 
     assert "01/2020" in text
     assert rejected == []
     assert any("área relevante" in warning for warning in warnings)
+
+def test_dados_de_pagina_ocr_nunca_recebem_confianca_alta(tmp_path: Path, monkeypatch) -> None:
+    pdf_path = tmp_path / "cnis-ocr-confianca.pdf"
+    document = fitz.open()
+    document.new_page()
+    document.save(pdf_path)
+    document.close()
+
+    extracted = (
+        "EXTRATO PREVIDENCIARIO CNIS\\n"
+        "CONTRIBUICOES - SEQ. 1\\n"
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição\\n"
+        "01/2020 15/02/2020 200,00 1.500,00"
+    )
+    monkeypatch.setattr(
+        leitor_cnis,
+        "_extract_pdf_text_details",
+        lambda _path: (extracted, 1, [], [1], []),
+    )
+
+    result = leitor_cnis.read_cnis(pdf_path)
+
+    assert len(result.remuneracoes) == 1
+    assert result.remuneracoes[0].salario_contribuicao_centavos == 150000
+    assert result.remuneracoes[0].confianca == "MEDIA"
+    assert result.paginas_ocr == [1]
+    assert result.to_dict()["paginas_ocr"] == [1]
