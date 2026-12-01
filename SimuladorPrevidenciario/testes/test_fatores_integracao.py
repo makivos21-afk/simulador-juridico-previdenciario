@@ -1,5 +1,7 @@
 import csv
 
+import pytest
+
 from database import Database
 from importador_tabelas import importar_tabela_csv
 from integracao_calculos import analisar_cliente
@@ -169,7 +171,7 @@ def test_direito_adquirido_dib_divergente_da_der_gera_alerta(tmp_path):
     assert any("DIB na DER" in warning for warning in result["avisos"])
 
 
-def test_data_dereito_adquirido_nao_pode_ser_editada_arbitrariamente(tmp_path):
+def test_data_direito_adquirido_nao_pode_ser_editada_arbitrariamente(tmp_path):
     database, client_id = _client_with_one_salary(tmp_path)
     with pytest.raises(ValueError, match="data legal do marco"):
         database.update_client(
