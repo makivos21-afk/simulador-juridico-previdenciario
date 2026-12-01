@@ -121,32 +121,111 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
     uniao=_union_days(comuns,ate)
     return convertido + sum((b-a).days+1 for a,b in uniao)
 
-def carencia_meses(salarios: Iterable[Salario], salario_minimo_por_competencia: dict[str,int], ate: str) -> int:
-    """Conta competências únicas válidas; após 11/2019 exige mínimo ou ajuste informado."""
-    total=set()
-    for s in salarios:
-        if not s.valido or s.descartar or s.competencia > ate[:7]: continue
-        if s.competencia >= "2019-11":
-            minimo=salario_minimo_por_competencia.get(s.competencia)
-            if minimo is None or s.valor_centavos < minimo: continue
-        total.add(s.competencia)
-    return len(total)
+def carencia_meses(
+    salarios: Iterable[Salario],
+    salario_minimo_por_competencia: dict[str, int],
+    ate: str,
+) -> int:
+    """Conta competências únicas, somando antes os salários concomitantes do mês.
 
-def somar_salarios_concomitantes(lancamentos: Iterable[tuple[str,int]], teto_por_competencia: dict[str,int]) -> dict[str,int]:
-    soma={}
-    for comp,valor in lancamentos: soma[comp]=soma.get(comp,0)+max(0,int(valor))
-    return {c:min(v,teto_por_competencia[c]) if c in teto_por_competencia else v for c,v in soma.items()}
+    Desde a competência 11/2019, a soma mensal precisa atingir o mínimo
+    informado. A ausência do salário mínimo daquele mês mantém a competência
+    fora da contagem conservadora.
+    """
+    totais: dict[str, int] = {}
+    for salario in salarios:
+        competencia = salario.competencia
+        if (
+            not salario.valido
+            or salario.descartar
+            or competencia > ate[:7]
+            or int(salario.valor_centavos) <= 0
+        ):
+            continue
+        totais[competencia] = totais.get(competencia, 0) + int(salario.valor_centavos)
 
-def media_beneficio(salarios: Iterable[Salario], der: str, percentil: str="100", descartar_manual: bool=True) -> Optional[int]:
-    vals=[]
-    for s in salarios:
-        if not s.valido or (descartar_manual and s.descartar) or s.competencia > der[:7]: continue
-        fator=s.indice_correcao if s.indice_correcao is not None else Decimal(1)
-        vals.append(int((Decimal(s.valor_centavos)*fator).quantize(Decimal("1"),rounding=ROUND_HALF_UP)))
-    if not vals: return None
+    meses_validos: set[str] = set()
+    for competencia, total_centavos in totais.items():
+        if competencia >= "2019-11":
+            minimo = salario_minimo_por_competencia.get(competencia)
+            if minimo is None or total_centavos < int(minimo):
+                continue
+        meses_validos.add(competencia)
+    return len(meses_validos)
+
+
+def somar_salarios_concomitantes(
+    lancamentos: Iterable[tuple[str, int]],
+    teto_por_competencia: Optional[dict[str, int]] = None,
+) -> dict[str, int]:
+    """Soma remunerações por competência e limita ao teto informado para o mês."""
+    totais: dict[str, int] = {}
+    for competencia, valor in lancamentos:
+        totais[competencia] = totais.get(competencia, 0) + max(0, int(valor))
+    tetos = teto_por_competencia or {}
+    return {
+        competencia: min(valor, int(tetos[competencia])) if competencia in tetos else valor
+        for competencia, valor in totais.items()
+    }
+
+
+def media_beneficio(
+    salarios: Iterable[Salario],
+    der: str,
+    percentil: str = "100",
+    descartar_manual: bool = True,
+    teto_por_competencia: Optional[dict[str, int]] = None,
+) -> Optional[int]:
+    """Calcula média mensal após agregar vínculos concomitantes e aplicar teto.
+
+    Considera o PBC a partir de 07/1994. Cada competência forma apenas uma
+    observação, independentemente do número de vínculos/remunerações.
+    """
+    if percentil not in {"80", "100"}:
+        raise ValueError("Percentil deve ser '80' ou '100'.")
+
+    valores: dict[str, int] = {}
+    fatores: dict[str, Decimal] = {}
+    for salario in salarios:
+        competencia = salario.competencia
+        if (
+            not salario.valido
+            or (descartar_manual and salario.descartar)
+            or competencia < "1994-07"
+            or competencia > der[:7]
+            or int(salario.valor_centavos) <= 0
+        ):
+            continue
+        valores[competencia] = valores.get(competencia, 0) + int(salario.valor_centavos)
+        fator = salario.indice_correcao if salario.indice_correcao is not None else Decimal(1)
+        fator_anterior = fatores.get(competencia)
+        if fator_anterior is not None and fator_anterior != fator:
+            raise ValueError(
+                f"Fatores de correção divergentes para a competência concomitante {competencia}."
+            )
+        fatores[competencia] = fator
+
+    if not valores:
+        return None
+
+    tetos = teto_por_competencia or {}
+    vals: list[int] = []
+    for competencia, total_centavos in valores.items():
+        valor_limitado = min(total_centavos, int(tetos[competencia])) if competencia in tetos else total_centavos
+        fator = fatores[competencia]
+        corrigido = (Decimal(valor_limitado) * fator).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+        vals.append(int(corrigido))
+
     vals.sort(reverse=True)
-    if percentil=="80": vals=vals[:max(1,(len(vals)*80)//100)]
-    return int((Decimal(sum(vals))/len(vals)).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+    if percentil == "80":
+        vals = vals[:max(1, (len(vals) * 80) // 100)]
+    return int(
+        (Decimal(sum(vals)) / Decimal(len(vals))).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+    )
 
 def coeficiente_ec103(tempo_dias: int, sexo: str) -> Decimal:
     anos=Decimal(tempo_dias)/Decimal("365.2425")
