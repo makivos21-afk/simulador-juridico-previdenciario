@@ -364,7 +364,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
 
     def add(nome, ok, media, coef=None, fator=None, obs=None, rmi_enabled=True):
         rmi = None
-        if rmi_enabled and media is not None:
+        if rmi_enabled and bool(ok) and media is not None:
             valor = Decimal(media)
             if coef is not None:
                 valor *= coef
