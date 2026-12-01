@@ -65,7 +65,7 @@ def test_catalogo_jurisprudencial_distingue_tema_vinculante_de_acordao_persuasiv
     db = _db(tmp_path)
     initialize_base_juridica(db)
     precedents = listar_jurisprudencia(db)
-    assert len(precedents) == 2
+    assert len(precedents) == 3
     stf = next(item for item in precedents if item["identificador"] == "1125")
     stj = next(item for item in precedents if item["tribunal"] == "STJ")
     assert stf["nivel_forca"] == "VINCULANTE_REPERCUSSAO_GERAL"
@@ -73,3 +73,39 @@ def test_catalogo_jurisprudencial_distingue_tema_vinculante_de_acordao_persuasiv
     assert "intercalado com atividade laborativa" in stf["tese"]
     assert stj["nivel_forca"] == "PERSUASIVO_CASO_CONCRETO"
     assert "facultativo isolado" in stj["tema"]
+
+
+
+def test_adi6309_registra_inconstitucionalidade_e_embargos_pendentes_sem_ativar_regra(tmp_path):
+    db = _db(tmp_path)
+    initialize_base_juridica(db)
+    precedents = listar_jurisprudencia(db)
+    adi = next(item for item in precedents if item["identificador"] == "ADI 6.309")
+    assert adi["data_julgamento"] == "2026-06-03"
+    assert adi["data_publicacao"] == "2026-10-02"
+    assert adi["data_transito"] is None
+    assert adi["nivel_forca"] == "CONTROLE_CONCENTRADO_COM_ED_PENDENTES"
+    assert "art. 19" in adi["tese"]
+    assert "embargos" in adi["situacao"].lower()
+
+    special = next(
+        item for item in listar_regras_juridicas(db)
+        if item["codigo"] == "RGPS_ESPECIAL_PERMANENTE_ART19_PAR1"
+    )
+    params = json.loads(special["parametros_json"])
+    assert params["idade_minima_status"] == "DECLARADA_INCONSTITUCIONAL_ADI_6309_EMBARGOS_PENDENTES"
+    assert special["status_validacao"] == "PENDENTE_HOMOLOGACAO"
+    assert special["usar_no_motor"] == 0
+
+
+def test_regra_de_transicao_especial_art21_permanece_separada_da_adi6309(tmp_path):
+    db = _db(tmp_path)
+    initialize_base_juridica(db)
+    transition = next(
+        item for item in listar_regras_juridicas(db)
+        if item["codigo"] == "RGPS_ESPECIAL_TRANSICAO_PONTOS_ART21"
+    )
+    params = json.loads(transition["parametros_json"])
+    assert params["pontos_minimos"] == {"15": 66, "20": 76, "25": 86}
+    assert transition["status_validacao"] == "PENDENTE_HOMOLOGACAO"
+    assert transition["usar_no_motor"] == 0
