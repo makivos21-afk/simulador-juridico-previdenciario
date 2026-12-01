@@ -35,3 +35,18 @@
 ## Segurança de cálculo
 
 Não presumir complementação, não usar competência abaixo do mínimo como regularizada, não superar o teto do RGPS e não liberar RMI com índice ou teto ausente. A aplicação deve explicar qual competência bloqueou o cálculo.
+
+
+---
+
+## Complemento — alíquotas e simulação nominal a 20%
+
+A grade de competências registra agora alíquota (em pontos-base), categoria de recolhimento e plano contributivo. A tela permite editar os campos e exibe a alíquota/categoria diretamente na tabela.
+
+O botão **Simular complemento até 20%** calcula apenas a diferença aritmética, sobre o salário de contribuição registrado:
+- 11% para 20%: diferença nominal de 9% da base.
+- 5% para 20%: diferença nominal de 15% da base.
+
+O resultado não inclui juros, multa, atualização, vencimento ou encargos e não confirma direito ao plano simplificado/baixa renda/MEI. Categoria, código de pagamento, competência, atividade, inscrição e legislação da época precisam ser revisados. Nenhuma guia é emitida nem contribuição regularizada automaticamente.
+
+Campos do banco: `aliquota_bps`, `categoria_contribuicao` e `plano_contribuicao`, adicionados por migração SQLite aditiva (schema 6).
