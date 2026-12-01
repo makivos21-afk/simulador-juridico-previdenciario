@@ -5,7 +5,8 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 ## Implementado no código
 
 - Banco SQLite local, migrações aditivas e cadastro de clientes.
-- Leitura de PDF CNIS pesquisável, preservação do original e SHA-256.
+- Leitura de PDF CNIS pesquisável e digitalizado, com extração por página e OCR local em português (RapidOCR/ONNX Runtime); preservação do PDF original e SHA-256.
+- Em PDFs mistos, o OCR é aplicado às páginas com pouco texto extraível. Linhas abaixo de 90% de confiança técnica não alimentam a extração estruturada e ficam registradas para auditoria; itens oriundos de OCR têm confiança máxima MÉDIA e permanecem pendentes de revisão. A pontuação do OCR não certifica exatidão.
 - O leitor preserva competências de tabelas de remunerações/contribuições sem valor legível, diferencia o título da seção do rótulo da coluna e não confunde contribuição recolhida isolada com salário de contribuição; registros sem salário ficam com confiança baixa e revisão pendente.
 - A tela de competências destaca em amarelo registros ainda não revisados ou sem salário legível e apresenta o rótulo "SALÁRIO AUSENTE", mesmo quando a opção C (manter) está marcada.
 - Extração de vínculos e competências com situação pendente de revisão.
@@ -21,7 +22,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Histórico versionado de planejamentos: grava fotografias imutáveis das prévias por cliente, com identificação da versão do motor e alertas; a fotografia não replica nome, CPF ou arquivos do segurado. O histórico é local e separado dos documentos originais.
 - O relatório PDF preliminar informa as faixas e contagens efetivamente cadastradas para INPC, salário mínimo, teto RGPS e fatores MPS por referência, sem inferir completude apenas por datas inicial/final. Distingue o INPC estatístico dos fatores MPS e mantém a RMI bloqueada no PDF até homologação jurídica e matemática.
 - Backup completo, validador e restauração assistida com cópia de segurança e rollback.
-- Workflow Python no GitHub Actions; validação atual da integração de competências CNIS: **142 testes aprovados e 2 avisos**, com compilação dos módulos, no commit `1bb4d5337be43b917d07d129ddf5a7de04d6a335`.
+- Workflow Python no GitHub Actions; suíte atual: **148 testes aprovados e 2 avisos**, com compilação dos módulos e teste real de inicialização/inferência do RapidOCR em imagem sintética, no commit `81518705d5c8871531915530b3b4d1e25547ba71`.
 - Script de build Windows com PyInstaller e Inno Setup; configuração do instalador com registro de desinstalação, atalhos e preservação de dados por padrão.
 - Workflows de empacotamento Windows e macOS, ainda pendentes de execução/homologação em máquinas limpas.
 - Importador XLSX para fatores oficiais do MPS, art. 33 do Decreto 3.048/1999, com leitura da página oficial, validação de competência/fator, continuidade desde 07/1994, checksum, versionamento por mês de referência e bloqueio de lacunas.
@@ -31,9 +32,9 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 
 ## Validação conhecida
 
-A suíte Python 3.12 foi executada com sucesso no commit `1bb4d5337be43b917d07d129ddf5a7de04d6a335`: **142 testes aprovados e 2 avisos**. O workflow compilou os módulos Python e concluiu os testes. A validação inclui histórico versionado de planejamentos, preservação de competências CNIS sem salário legível, separação entre contribuição recolhida e salário de contribuição, classificação de seção, apresentação dos status e teste de integração que confirma que salário ausente ou pendente não aumenta a carência. A prévia e o histórico mostram os totais de competências pendentes, sem salário identificado e excluídas. Ainda não equivale a homologação jurídica ou teste visual em máquina Windows/macOS.
+A suíte Python 3.12 foi executada com sucesso no commit `81518705d5c8871531915530b3b4d1e25547ba71`: **148 testes aprovados e 2 avisos**. O workflow compilou os módulos e testou a inicialização e inferência do modelo OCR local em imagem sintética, além de testes de PDFs pesquisáveis/digitalizados, filtro de confiança, registro das páginas OCR e trilha de auditoria no banco. Ainda faltam amostras reais de CNIS anonimizadas e validação visual dos leiautes; o teste sintético não equivale a homologação de extração de dados previdenciários.
 
-Instalador Windows 0.5.0-dev: geração confirmada no GitHub Actions na execução 46748081192, baseada no commit `19fed011402c3b3d5f6f6112cb572499b03fd5e9`; artefato `instalador-windows` publicado com 93.714.696 bytes. Esse pacote antecede a última melhoria de contagem das competências CNIS. O pacote atualizado para o commit `1bb4d5337be43b917d07d129ddf5a7de04d6a335` está em compilação na execução 46749878994. Nenhum dos pacotes foi homologado por instalação real em Windows limpo, atualização, registro em Aplicativos Instalados e desinstalação com preservação/exclusão de dados.
+Instalador Windows 0.5.0-dev: o pacote anterior da execução 46749878994 é anterior ao OCR e não deve ser usado como versão atualizada. O pacote com OCR local e modelos/runtime incluídos está em compilação na execução 46754597554, baseada no commit `81518705d5c8871531915530b3b4d1e25547ba71`. Ainda não há homologação por instalação real em Windows limpo, atualização, registro em Aplicativos Instalados e desinstalação com preservação/exclusão de dados. O pacote macOS dessa revisão também precisa concluir a compilação.
 
 ## Ainda não homologado ou incompleto
 
@@ -50,7 +51,7 @@ Instalador Windows 0.5.0-dev: geração confirmada no GitHub Actions na execuç�
 - A importação dos fatores MPS confere também se o nome do arquivo corresponde exatamente ao mês de referência solicitado e se a série alcança o mês imediatamente anterior à DIB/referência. Planilhas contínuas, mas truncadas, ou arquivos de outro mês são recusados; testes automatizados cobrem os dois bloqueios.
 - **Limitação expressa do PBC:** a aplicação registra e calcula o marco temporal escolhido, mas não infere automaticamente DII/DAT nem aplica médias específicas para cada hipótese de incapacidade, acidente ou direito adquirido. Nesses marcos alternativos, a média corrigida/RMI permanece bloqueada; a prévia ainda apresenta tempo e carência com ressalvas.
 - Tábua integral de mortalidade do IBGE, quando necessária ao cálculo.
-- Validação do leitor em vários leiautes reais de CNIS e eventual OCR.
+- Homologação do OCR com CNIS anonimizados de diversos leiautes e qualidades de digitalização; conferência de competências, datas, salários, vínculos e indicadores contra o PDF original.
 - Teste da restauração com volumes grandes, arquivos reais anonimizados e interrupções controladas.
 - Teste visual/funcional do app, instalação, atualização e desinstalação em Windows limpo.
 - Geração e teste de pacote macOS em equipamento compatível.
