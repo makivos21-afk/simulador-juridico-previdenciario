@@ -543,10 +543,63 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         start = comp_match.start()
         end = competencies[index + 1].start() if index + 1 < len(competencies) else min(len(text), comp_match.end() + 240)
         chunk = text[comp_match.end():end]
-        # Ignora datas soltas de última remuneração/cabeçalho sem valor monetário.
+
+        # A competência deve ser preservada quando a linha pertence claramente
+        # a uma tabela de remunerações/contribuições, mesmo sem valor legível.
+        # O registro fica sem salário, com confiança baixa e revisão pendente.
+        context_start = max(0, start - 450)
+        context = _fold(text[context_start:start])
+        is_contribution_table = (
+            "CONTRIBUICOES" in context
+            or "DATA PGTO" in context
+            or "SALARIO CONTRIB" in context
+        )
+        is_remuneration_table = "REMUNERACOES" in context
         amounts = _money_matches(chunk)
+
         if not amounts:
+            line_start = text.rfind("\\n", 0, start) + 1
+            line_end = text.find("\\n", start)
+            if line_end < 0:
+                line_end = len(text)
+            row_line = text[line_start:line_end]
+            row_match = COMPETENCIA_RE.search(row_line)
+            prefix = row_line[:row_match.start()].strip() if row_match else ""
+            looks_like_competence_row = bool(
+                row_match
+                and (
+                    not prefix
+                    or re.fullmatch(r"\\d{1,3}", prefix)
+                )
+            )
+            if not looks_like_competence_row or not (is_contribution_table or is_remuneration_table):
+                continue
+
+            seq = _current_sequence_before(text, start)
+            if seq not in known_sequences:
+                seq = None
+            tipo = "CONTRIBUICAO" if is_contribution_table else "REMUNERACAO"
+            indicators = _extract_indicators(chunk)
+            competencia = f"{comp_match.group(2)}-{comp_match.group(1)}"
+            key = (seq, competencia, None, None, None, tuple(indicators), tipo)
+            if key in seen:
+                continue
+            seen.add(key)
+            parsed.append(
+                Remuneracao(
+                    sequencia_vinculo=seq,
+                    competencia=competencia,
+                    data_pagamento=None,
+                    valor_contribuicao_centavos=None,
+                    salario_contribuicao_centavos=None,
+                    indicadores=indicators,
+                    tipo_lancamento=tipo,
+                    texto_original=f"{comp_match.group(0)} {row_line[:180]}".strip(),
+                    confianca="BAIXA",
+                )
+            )
             continue
+
         # Evita capturar números de benefício ou valores que aparecem depois de um novo cabeçalho.
         if len(amounts) > 3:
             amounts = amounts[:3]
@@ -555,12 +608,6 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         payment = _parse_date_br(payment_match.group(0)) if payment_match else None
         values = [item[1] for item in amounts]
         raw_money = [item[0] for item in amounts]
-
-        # Tabela "Contribuições": Data Pgto. + valor da contribuição + salário de contribuição.
-        # Tabela "Remunerações": competência + salário/remuneração.
-        context_start = max(0, start - 250)
-        context = _fold(text[context_start:start])
-        is_contribution_table = "CONTRIBUICOES" in context or "DATA PGTO" in context or "SALARIO CONTRIB" in context
         is_competence_row_with_payment = bool(payment_match and len(values) >= 2)
         if is_contribution_table or is_competence_row_with_payment:
             tipo = "CONTRIBUICAO"
@@ -634,6 +681,17 @@ def read_cnis(pdf_path: str | Path) -> CNISResult:
         warnings.append(
             "Nenhuma remuneração/contribuição foi reconhecida automaticamente. Verifique se foi emitido "
             "o extrato que contém remunerações ou contribuições."
+        )
+    missing_salary_competencies = [
+        item.competencia for item in remuneracoes
+        if item.salario_contribuicao_centavos is None
+    ]
+    if missing_salary_competencies:
+        examples = ", ".join(missing_salary_competencies[:8])
+        suffix = "…" if len(missing_salary_competencies) > 8 else ""
+        warnings.append(
+            f"{len(missing_salary_competencies)} competência(s) foram preservadas sem salário legível "
+            f"e exigem conferência no documento original: {examples}{suffix}."
         )
     if len(vinculos) > 1 and any(item.sequencia_vinculo is None for item in remuneracoes):
         warnings.append(
@@ -847,9 +905,6 @@ def save_to_database(
             contribution_cents = remuneration.valor_contribuicao_centavos
             salary_missing = salary_cents is None
             if salary_cents is not None and salary_cents < 0:
-                skipped_remunerations += 1
-                continue
-            if salary_missing and contribution_cents is None:
                 skipped_remunerations += 1
                 continue
             # SQLite mantém valor_centavos como NOT NULL por compatibilidade. O
