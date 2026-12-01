@@ -298,9 +298,12 @@ def _create_ocr_engine() -> Any:
 
 def _format_ocr_output(result: Any, page_number: int) -> tuple[str, list[dict[str, Any]]]:
     """Ordena as linhas reconhecidas e separa textos abaixo do limite de confiança."""
-    texts = list(getattr(result, "txts", None) or [])
-    scores = list(getattr(result, "scores", None) or [])
-    boxes = list(getattr(result, "boxes", None) or [])
+    raw_texts = getattr(result, "txts", None)
+    raw_scores = getattr(result, "scores", None)
+    raw_boxes = getattr(result, "boxes", None)
+    texts = list(raw_texts) if raw_texts is not None else []
+    scores = list(raw_scores) if raw_scores is not None else []
+    boxes = list(raw_boxes) if raw_boxes is not None else []
     records: list[dict[str, Any]] = []
     for index, raw_text in enumerate(texts):
         line = _normalize_space(str(raw_text or ""))
@@ -378,7 +381,6 @@ def _extract_pdf_text_details(
 
     warnings: list[str] = []
     page_texts: list[str] = []
-    page_objects: list[Any] = []
     page_count = 0
     try:
         import fitz
@@ -387,7 +389,6 @@ def _extract_pdf_text_details(
                 raise CNISReaderError("O PDF está protegido por senha. Desbloqueie-o antes da importação.")
             page_count = len(document)
             for page in document:
-                page_objects.append(page)
                 page_text = page.get_text("text", sort=True) or ""
                 if not page_text.strip():
                     blocks = page.get_text("blocks") or []
@@ -425,17 +426,16 @@ def _extract_pdf_text_details(
     ]
     ocr_failure: Optional[str] = None
     if needs_ocr:
-        if not page_objects:
-            ocr_failure = "PyMuPDF é necessário para renderizar páginas digitalizadas."
-        else:
-            try:
+        try:
+            import fitz
+            with fitz.open(path) as ocr_document:
                 engine = _create_ocr_engine()
                 for index in needs_ocr:
-                    if index >= len(page_objects):
+                    if index >= len(ocr_document):
                         continue
                     page_number = index + 1
                     try:
-                        ocr_text, rejected = _run_page_ocr(page_objects[index], engine, page_number)
+                        ocr_text, rejected = _run_page_ocr(ocr_document[index], engine, page_number)
                     except CNISReaderError as exc:
                         warnings.append(str(exc))
                         continue
@@ -447,9 +447,12 @@ def _extract_pdf_text_details(
                         )
                     else:
                         warnings.append(f"O OCR não identificou texto confiável na página {page_number}.")
-            except CNISReaderError as exc:
-                ocr_failure = str(exc)
-                warnings.append(ocr_failure)
+        except CNISReaderError as exc:
+            ocr_failure = str(exc)
+            warnings.append(ocr_failure)
+        except Exception as exc:
+            ocr_failure = f"Falha ao renderizar páginas para OCR: {exc}"
+            warnings.append(ocr_failure)
 
     primary_text = "\n\n".join(page_texts).strip()
     if not primary_text or len(re.sub(r"\s", "", primary_text)) < 50:
