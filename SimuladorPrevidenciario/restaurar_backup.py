@@ -7,6 +7,7 @@ recolocar os arquivos anteriores.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -53,7 +54,7 @@ def restaurar_backup(
     backup_path: Path | None = None
 
     with zipfile.ZipFile(source, "r") as archive:
-        manifest = __import__("json").loads(archive.read("manifesto.json").decode("utf-8"))
+        manifest = json.loads(archive.read("manifesto.json").decode("utf-8"))
         db_member = manifest["arquivo_banco"]
         document_rows = manifest.get("documentos", [])
 
@@ -117,11 +118,13 @@ def restaurar_backup(
                 if not integrity or integrity[0] != "ok":
                     raise BackupValidationError("O banco restaurado não passou na verificação de integridade.")
                 connection.commit()
+                # Consolida eventuais páginas WAL no arquivo principal antes de movê-lo.
+                connection.execute("PRAGMA journal_mode=DELETE")
             finally:
                 connection.close()
 
             if criar_backup_seguranca and db_path.is_file():
-                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
                 safety_dir = data_root / "backups"
                 safety_dir.mkdir(parents=True, exist_ok=True)
                 backup_path = safety_dir / f"antes_restauracao_{stamp}.zip"
