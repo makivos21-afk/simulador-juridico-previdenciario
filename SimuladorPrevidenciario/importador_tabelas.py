@@ -32,6 +32,13 @@ def _decimal(value: Any, label: str) -> Decimal:
         raise ValueError(f"Valor inválido em {label}: {value!r}.") from exc
 
 
+def _integer(value: Any, label: str) -> int:
+    number = _decimal(value, label)
+    if number != number.to_integral_value():
+        raise ValueError(f"{label} deve ser um número inteiro.")
+    return int(number)
+
+
 def _competence(value: str) -> str:
     raw = str(value).strip()
     if not re.fullmatch(r"\d{4}-\d{2}", raw):
@@ -171,9 +178,9 @@ def importar_tabela_csv(
     else:
         seen_keys: set[tuple[int, str, int]] = set()
         for row in rows:
-            year = int(_decimal(row.get("ano_tabu"), "ano_tabu"))
+            year = _integer(row.get("ano_tabu"), "ano_tabu")
             sex = row.get("sexo", "").upper()
-            age = int(_decimal(row.get("idade"), "idade"))
+            age = _integer(row.get("idade"), "idade")
             expectation = _decimal(row.get("expectativa_vida"), "expectativa_vida")
             if year < 1900 or sex not in {"M", "F"} or age < 0 or age > 130 or expectation < 0:
                 raise ValueError(f"Registro de tábua inválido na linha {row['_linha']}.")
@@ -187,7 +194,7 @@ def importar_tabela_csv(
                 "idade": age,
                 "expectativa_vida": float(expectation),
                 "prob_morte_por_mil": float(_decimal(row["prob_morte_por_mil"], "prob_morte_por_mil")) if row.get("prob_morte_por_mil") else None,
-                "sobreviventes": int(_decimal(row["sobreviventes"], "sobreviventes")) if row.get("sobreviventes") else None,
+                "sobreviventes": _integer(row["sobreviventes"], "sobreviventes") if row.get("sobreviventes") else None,
             })
         years = {item["ano_tabu"] for item in prepared}
         ages_by_sex = {
