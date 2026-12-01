@@ -263,6 +263,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
             "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (client_id,)
         ).fetchall()]
         minimum_rows = conn.execute("SELECT competencia, valor_centavos FROM salario_minimo").fetchall()
+        ceiling_rows = conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
 
     first_dates: list[str] = []
     confirmed_first_dates: list[str] = []
@@ -372,6 +373,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append("Nenhuma remuneração revisada e com salário de contribuição identificado está disponível para a prévia de carência.")
 
     minimums = {r["competencia"]: int(r["valor_centavos"]) for r in minimum_rows}
+    ceilings = {r["competencia"]: int(r["valor_centavos"]) for r in ceiling_rows}
     segurado = Segurado(client["data_nascimento"], client["sexo"], confirmed_first_affiliation)
     age = idade_em(client["data_nascimento"], referencia)
     days = dias_contribuicao(periods, referencia)
@@ -392,7 +394,15 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     annual_rule = database.get_transition_rule(date.fromisoformat(referencia).year, client["sexo"])
     if annual_rule is None:
         warnings.append("Não há requisito anual cadastrado para o ano da data de referência; foi usada a progressão matemática parametrizada na versão atual.")
-    rules = avaliar_regras(segurado, periods, salaries, referencia, minimums, regra_anual=annual_rule)
+    rules = avaliar_regras(
+        segurado,
+        periods,
+        salaries,
+        referencia,
+        minimums,
+        regra_anual=annual_rule,
+        teto_por_competencia=ceilings,
+    )
 
     return {
         "cliente": client,
