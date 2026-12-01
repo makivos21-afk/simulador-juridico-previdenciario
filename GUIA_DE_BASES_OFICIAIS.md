@@ -45,7 +45,24 @@ O aplicativo armazena valores em centavos e exige uma linha por competência men
 
 Os índices de correção monetária usados na média dos salários de contribuição não devem ser confundidos com o número-índice do INPC isoladamente. É necessário apurar o fator aplicável a cada competência, com metodologia, mês de referência, ato que divulga a tabela e regra de arredondamento da competência/DER.
 
-O motor ainda não calcula esses fatores históricos integralmente. Mesmo após importar a série do INPC, a RMI permanecerá bloqueada até que a rotina de fator de atualização mensal seja construída, testada contra tabelas oficiais de atualização dos salários de contribuição e homologada.
+O aplicativo agora possui um conjunto separado para importar fatores oficiais de atualização por competência e mês de referência. Isso é diferente da série de número-índice do INPC: use a tabela oficial de atualização dos salários de contribuição divulgada para a DER/referência correspondente, observando metodologia, arredondamento e eventuais retificações.
+
+### CSV de fatores de correção por competência e referência
+
+```csv
+competencia;fator_correcao
+1994-07;fator oficial publicado
+1994-08;fator oficial publicado
+```
+
+Na janela **Importar tabela oficial CSV**, escolha `FATOR_CORRECAO_SALARIOS` e preencha:
+- período inicial e final em `AAAA-MM`;
+- mês de referência da tabela (normalmente a competência da DER), também em `AAAA-MM`;
+- órgão, título da publicação, URL oficial, versão e data de publicação.
+
+O importador exige uma linha por competência contínua no período declarado, registra checksum SHA-256 e mantém os fatores separados por competência e mês de referência. Uma revisão para o mesmo mês de referência não substitui registros existentes sem confirmação expressa.
+
+A prévia do cliente procura os fatores pela competência salarial e pelo mês da DER cadastrada. Ela informa as competências sem fator. **Os fatores oficiais ainda não foram importados para o banco de produção do projeto.** A RMI continua bloqueada: além desses fatores, ainda é necessário assegurar os tetos por competência, ajustes após 11/2019, regras de cálculo e homologação jurídica.
 
 ## 4. Processo de importação
 
