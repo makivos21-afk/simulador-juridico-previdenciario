@@ -394,6 +394,22 @@ def initialize_base_juridica(database: Database) -> None:
                 "url": "https://scon.stj.jus.br/SCON/GetInteiroTeorDoAcordao?dt_publicacao=28%2F08%2F2024&num_registro=202304442199#page=1",
                 "obs": "Precedente de órgão fracionário; não equiparar a tema repetitivo ou repercussão geral. A aplicação depende da identidade fática.",
             },
+            {
+                "codigo_fonte": "STJ_RESP_2189707_RJ_2025",
+                "tribunal": "STJ",
+                "tipo_precedente": "ACORDAO_TURMA",
+                "identificador": "REsp 2.189.707/RJ",
+                "processo": "REsp 2.189.707/RJ (2024/0325384-7)",
+                "tema": "Benefício por incapacidade intercalado e recolhimento facultativo",
+                "tese": "Em julgamento publicado em 28/10/2025, a Segunda Turma aplicou o Tema 1.125 do STF e a orientação do Tema 704 do STJ, mantendo a exigência de intercalamento e afastando, no caso concreto, a suficiência de recolhimento isolado como segurado facultativo sem atividade laborativa demonstrada.",
+                "data_julgamento": "2025-10-24",
+                "data_publicacao": "2025-10-28",
+                "data_transito": None,
+                "nivel_forca": "PERSUASIVO_CASO_CONCRETO",
+                "situacao": "ACORDAO_PUBLICADO",
+                "url": "https://scon.stj.jus.br/SCON/GetInteiroTeorDoAcordao?dt_publicacao=28%2F10%2F2025&num_registro=202403253847#page=1",
+                "obs": "Decisão de órgão fracionário, não repetitivo. A conclusão é ligada ao quadro fático julgado e não autoriza excluir automaticamente todo recolhimento facultativo concomitante; exige exame do CNIS, atividade e documentos do caso concreto.",
+            },
         ]
         for precedent in precedents:
             source_code = precedent["codigo_fonte"]
