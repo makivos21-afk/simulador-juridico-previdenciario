@@ -117,6 +117,7 @@ class CNISResult:
     avisos: list[str] = field(default_factory=list)
     texto_extraido: str = ""
     paginas_ocr: list[int] = field(default_factory=list)
+    paginas_ocr_solicitadas: list[int] = field(default_factory=list)
     linhas_ocr_rejeitadas: list[dict[str, Any]] = field(default_factory=list)
     versao_leitor: str = APP_VERSION
 
@@ -402,7 +403,7 @@ def _page_image_coverage(page: Any) -> float:
 
 def _extract_pdf_text_details(
     pdf_path: str | Path,
-) -> tuple[str, int, list[str], list[int], list[dict[str, Any]]]:
+) -> tuple[str, int, list[str], list[int], list[int], list[dict[str, Any]]]:
     path = Path(pdf_path).expanduser().resolve()
     if not path.exists() or not path.is_file():
         raise CNISReaderError(f"Arquivo não encontrado: {path}")
@@ -465,6 +466,7 @@ def _extract_pdf_text_details(
             )
         )
     ]
+    requested_ocr_pages = [index + 1 for index in needs_ocr]
     ocr_failure: Optional[str] = None
     if needs_ocr:
         try:
@@ -521,12 +523,12 @@ def _extract_pdf_text_details(
             f"{len(rejected_lines)} linha(s) de OCR abaixo de {OCR_MIN_CONFIDENCE:.0%} "
             "foram preservadas no relatório de auditoria e não foram usadas na extração estruturada."
         )
-    return normalized, page_count, warnings, ocr_pages, rejected_lines
+    return normalized, page_count, warnings, ocr_pages, requested_ocr_pages, rejected_lines
 
 
 def extract_pdf_text(pdf_path: str | Path) -> tuple[str, int, list[str]]:
     """Compatibilidade: retorna texto, quantidade de páginas e avisos."""
-    text, pages, warnings, _ocr_pages, _rejected = _extract_pdf_text_details(pdf_path)
+    text, pages, warnings, _ocr_pages, _requested, _rejected = _extract_pdf_text_details(pdf_path)
     return text, pages, warnings
 
 # ---------------------------------------------------------------------------
@@ -865,7 +867,7 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
 # ---------------------------------------------------------------------------
 def read_cnis(pdf_path: str | Path) -> CNISResult:
     path = Path(pdf_path).expanduser().resolve()
-    text, pages, extraction_warnings, ocr_pages, ocr_rejected = _extract_pdf_text_details(path)
+    text, pages, extraction_warnings, ocr_pages, ocr_requested_pages, ocr_rejected = _extract_pdf_text_details(path)
     sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
     insured = _extract_insured(text)
     types = _detect_extract_types(text)
@@ -930,6 +932,7 @@ def read_cnis(pdf_path: str | Path) -> CNISResult:
         avisos=warnings,
         texto_extraido=text,
         paginas_ocr=ocr_pages,
+        paginas_ocr_solicitadas=ocr_requested_pages,
         linhas_ocr_rejeitadas=ocr_rejected,
     )
 
@@ -1173,6 +1176,7 @@ def save_to_database(
                 "remuneracoes_inseridas": inserted_remunerations,
                 "remuneracoes_ignoradas": skipped_remunerations,
                 "paginas_ocr": result.paginas_ocr,
+                "paginas_ocr_solicitadas": result.paginas_ocr_solicitadas,
                 "linhas_ocr_rejeitadas_quantidade": len(result.linhas_ocr_rejeitadas),
             }, ensure_ascii=False), now),
         )
@@ -1186,6 +1190,7 @@ def save_to_database(
         "remuneracoes_inseridas": inserted_remunerations,
         "remuneracoes_ignoradas": skipped_remunerations,
         "paginas_ocr": result.paginas_ocr,
+        "paginas_ocr_solicitadas": result.paginas_ocr_solicitadas,
         "linhas_ocr_rejeitadas": len(result.linhas_ocr_rejeitadas),
         "status": "PENDENTE_CONFERENCIA",
     }
