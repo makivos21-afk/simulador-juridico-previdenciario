@@ -451,7 +451,7 @@ class PrevidenciarioApp:
             return
 
         try:
-            from restauracao_backup import validar_backup, BackupValidationError
+            from restauracao_backup import validar_backup, restaurar_backup, BackupValidationError
             check = validar_backup(path)
             if not check.get("valido"):
                 raise BackupValidationError(
