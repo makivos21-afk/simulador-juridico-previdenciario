@@ -523,10 +523,18 @@ def test_importacao_ocr_registra_origem_e_auditoria_no_banco(tmp_path: Path) -> 
         history = conn.execute(
             "SELECT depois_json FROM historico_alteracoes WHERE tabela='documentos_cnis'",
         ).fetchone()
+        document = conn.execute(
+            "SELECT dados_extraidos_json FROM documentos_cnis WHERE cliente_id=?",
+            (client_id,),
+        ).fetchone()
     assert remuneration["origem"] == "CNIS_PDF_OCR"
     assert remuneration["status_validacao"] == "PENDENTE_CONFERENCIA"
     remuneration_audit = json.loads(remuneration["observacoes"])
-    assert remuneration_audit["paginas_ocr"] == [2]
-    assert remuneration_audit["linhas_ocr_rejeitadas"][0]["confianca"] == 0.71
+    assert remuneration_audit["origem_ocr"] is True
+    assert "linhas_ocr_rejeitadas" not in remuneration_audit
+    document_audit = json.loads(document["dados_extraidos_json"])
+    assert document_audit["paginas_ocr"] == [2]
+    assert document_audit["linhas_ocr_rejeitadas"][0]["confianca"] == 0.71
     history_audit = json.loads(history["depois_json"])
     assert history_audit["paginas_ocr"] == [2]
+    assert history_audit["linhas_ocr_rejeitadas_quantidade"] == 1
