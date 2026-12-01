@@ -15,7 +15,7 @@ O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está c
 - Revisão manual de vínculos, competências, salários, alíquota, categoria/plano contributivo e indicadores.\n- Simulação exclusivamente aritmética de diferença nominal de 5%/11% para 20%, sem juros/multa e sem validação automática da elegibilidade.
 - Soma de remunerações concomitantes por competência para carência e média, com bloqueio conservador quando faltam dados mínimos.
 - Prévia conservadora de idade, tempo, carência e regras urbanas gerais.
-- Catálogo normativo/jurisprudencial versionado, incluindo ADI 6.309 do STF com embargos pendentes, e importador CSV controlado de bases oficiais.
+- Catálogo normativo/jurisprudencial versionado, incluindo ADI 6.309 do STF com embargos pendentes, e importador CSV controlado de bases oficiais.\n- Fatores oficiais de correção por competência e mês da DER: estrutura de banco, importador e leitura integrados, mas nenhuma série completa foi importada.
 - Relatório PDF preliminar.
 - Backup completo, validação e restauração assistida com cópia de segurança e tentativa de rollback.
 - Triagem de benefícios por incapacidade, inclusive destaque de recolhimentos facultativos concomitantes.
@@ -40,3 +40,4 @@ A pasta SimuladorPrevidenciario/installer contém o script de build Windows e o 
 ## Documentação
 
 Consulte STATUS_DO_PROJETO.md para o quadro de implementação, validação e pendências. Consulte SimuladorPrevidenciario/README.md para instruções de desenvolvimento.
+\n\nConsulte [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para os formatos de importação e fontes públicas.\n
