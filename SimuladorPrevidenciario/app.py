@@ -21,12 +21,13 @@ import webbrowser
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Optional
 
 from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
 from integracao_calculos import analisar_cliente
+from motor_calculo import VERSAO_MOTOR
 from gerador_pdf import gerar_relatorio_previdenciario
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
@@ -106,6 +107,46 @@ def month_or_raise(value: str) -> str:
     if month < 1 or month > 12:
         raise ValueError("Mês de competência inválido.")
     return raw
+
+
+def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
+    """Cria fotografia auditável da prévia sem duplicar CPF, nome ou outros dados pessoais."""
+    rules = []
+    for rule in result.get("regras", []):
+        rules.append({
+            "regra": str(rule.regra),
+            "elegivel": bool(rule.elegivel),
+            "data_implemento": rule.data_implemento,
+            "tempo_dias": int(rule.tempo_dias),
+            "idade_anos": int(rule.idade_anos),
+            "pontos": str(rule.pontos),
+            "media_centavos": rule.media_centavos,
+            "coeficiente": str(rule.coeficiente) if rule.coeficiente is not None else None,
+            "fator_previdenciario": str(rule.fator_previdenciario) if rule.fator_previdenciario is not None else None,
+            "rmi_centavos": rule.rmi_centavos,
+            "observacoes": list(rule.observacoes or []),
+        })
+    idade = result.get("idade") or (None, None, None)
+    return {
+        "formato_snapshot": 1,
+        "data_referencia": result.get("data_referencia"),
+        "primeira_filiacao": result.get("primeira_filiacao"),
+        "primeira_filiacao_confirmada": result.get("primeira_filiacao_confirmada"),
+        "idade": list(idade),
+        "tempo_dias": int(result.get("tempo_dias") or 0),
+        "tempo_anos_decimal": str(result.get("tempo_anos_decimal") or "0"),
+        "carencia_meses": int(result.get("carencia_meses") or 0),
+        "vinculos_selecionados": int(result.get("vinculos_selecionados") or 0),
+        "vinculos_pendentes": int(result.get("vinculos_pendentes") or 0),
+        "remuneracoes_revisadas": int(result.get("remuneracoes_revisadas") or 0),
+        "mes_referencia_fatores": result.get("mes_referencia_fatores"),
+        "fim_pbc": result.get("fim_pbc"),
+        "pbc_marco": result.get("pbc_marco"),
+        "pbc_marco_confirmado": bool(result.get("pbc_marco_confirmado")),
+        "rmi_disponivel": bool(result.get("rmi_disponivel", False)),
+        "avisos": list(result.get("avisos") or []),
+        "regras": rules,
+    }
 
 
 def percentage_to_basis_points(value: str) -> Optional[int]:
@@ -1876,6 +1917,8 @@ class PrevidenciarioApp:
         toolbar = tk.Frame(page, bg=BG)
         toolbar.pack(fill="x", pady=(0, 12))
         ttk.Button(toolbar, text="Atualizar prévia", command=self._run_calculation_preview).pack(side="left")
+        ttk.Button(toolbar, text="Salvar versão", command=self._save_calculation_snapshot).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Histórico", command=self._show_calculation_history).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Triagem de benefícios por incapacidade", command=self._show_benefit_intercalation).pack(side="left", padx=(8, 0))
         if self.selected_client:
@@ -1984,6 +2027,138 @@ class PrevidenciarioApp:
         self.calc_detail.delete("1.0", "end")
         self.calc_detail.insert("1.0", "Selecione uma regra para consultar seus critérios e observações.")
         self.calc_detail.configure(state="disabled")
+
+    def _save_calculation_snapshot(self) -> None:
+        result = getattr(self, "last_calculation_result", None)
+        if not result or not self.selected_client_id or not self.selected_client:
+            messagebox.showinfo(
+                "Atualize a prévia",
+                "Selecione um cliente e atualize a prévia antes de salvar uma versão.",
+                parent=self.root,
+            )
+            return
+
+        default_name = f"Planejamento - {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+        name = simpledialog.askstring(
+            "Salvar planejamento",
+            "Nome desta versão do planejamento:",
+            initialvalue=default_name,
+            parent=self.root,
+        )
+        if name is None:
+            return
+        try:
+            snapshot = montar_snapshot_calculo(result)
+            calculation_id = self.db.save_calculation(
+                client_id=self.selected_client_id,
+                nome_calculo=name,
+                der=self.selected_client.get("der"),
+                data_referencia=result["data_referencia"],
+                versao_motor=VERSAO_MOTOR,
+                resultado=snapshot,
+            )
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror("Não foi possível salvar", str(exc), parent=self.root)
+            return
+
+        messagebox.showinfo(
+            "Planejamento salvo",
+            f"A versão foi registrada no histórico local (registro {calculation_id}).",
+            parent=self.root,
+        )
+
+    def _show_calculation_history(self) -> None:
+        if not self.selected_client_id or not self.selected_client:
+            messagebox.showinfo("Selecione um cliente", "Selecione um cliente para consultar o histórico.", parent=self.root)
+            return
+        try:
+            records = self.db.list_calculations(self.selected_client_id)
+        except (ValueError, sqlite3.Error, json.JSONDecodeError) as exc:
+            messagebox.showerror("Não foi possível abrir o histórico", str(exc), parent=self.root)
+            return
+        if not records:
+            messagebox.showinfo("Histórico vazio", "Ainda não há versões salvas para este cliente.", parent=self.root)
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Histórico de planejamentos")
+        window.geometry("980x620")
+        window.minsize(780, 480)
+        window.configure(bg=BG)
+        tk.Label(
+            window, text=f"Versões salvas — {self.selected_client['nome']}",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 8))
+        tk.Label(
+            window,
+            text="Cada registro preserva a fotografia da prévia e a versão do motor usada naquele momento. Os dados cadastrais e documentos não são copiados para o histórico.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=930, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 10))
+
+        table_frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        table_frame.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        columns = ("id", "nome", "referencia", "der", "motor", "criado")
+        tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=9)
+        for key, label, width in [
+            ("id", "ID", 55), ("nome", "Nome da versão", 270),
+            ("referencia", "Data de referência", 125), ("der", "DER", 105),
+            ("motor", "Motor", 100), ("criado", "Salvo em", 175),
+        ]:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=65, anchor="w")
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scrollbar.pack(side="right", fill="y", padx=(0, 8), pady=8)
+
+        by_id = {str(item["id"]): item for item in records}
+        for item in records:
+            tree.insert(
+                "", "end", iid=str(item["id"]),
+                values=(
+                    item["id"], item["nome_calculo"], item["data_referencia"],
+                    item["der"] or "—", item["versao_motor"], item["criado_em"],
+                ),
+            )
+
+        detail = tk.Text(window, height=10, wrap="word", bg=PANEL, fg=TEXT, relief="solid", bd=1, font=("Segoe UI", 9))
+        detail.pack(fill="x", padx=18, pady=(0, 16))
+        detail.insert("1.0", "Selecione uma versão para consultar a fotografia salva.")
+        detail.configure(state="disabled")
+
+        def show_saved_version(_event: Any = None) -> None:
+            selection = tree.selection()
+            if not selection:
+                return
+            item = by_id.get(selection[0])
+            if not item:
+                return
+            snapshot = item["resultado"]
+            age = snapshot.get("idade") or [None, None, None]
+            lines = [
+                f"Versão: {item['nome_calculo']}",
+                f"Data de referência: {item['data_referencia']} | DER: {item['der'] or 'não informada'}",
+                f"Motor: {item['versao_motor']} | Salvo em: {item['criado_em']}",
+                f"Tempo: {snapshot.get('tempo_dias', 0)} dias ({snapshot.get('tempo_anos_decimal', '0')} anos)",
+                f"Idade: {age[0]}a {age[1]}m {age[2]}d | Carência: {snapshot.get('carencia_meses', 0)} meses",
+                f"Vínculos selecionados: {snapshot.get('vinculos_selecionados', 0)} | Pendentes: {snapshot.get('vinculos_pendentes', 0)}",
+                "",
+                "REGRAS:",
+            ]
+            for rule in snapshot.get("regras", []):
+                status = "requisitos identificados" if rule.get("elegivel") else "não identificados"
+                lines.append(f"• {rule.get('regra')}: {status}; pontos {rule.get('pontos', '—')}; RMI: não calculada.")
+                for warning in rule.get("observacoes", []):
+                    lines.append(f"  - {warning}")
+            if snapshot.get("avisos"):
+                lines.extend(["", "PENDÊNCIAS GERAIS:"] + [f"• {warning}" for warning in snapshot["avisos"]])
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            detail.insert("1.0", "\n".join(lines))
+            detail.configure(state="disabled")
+
+        tree.bind("<<TreeviewSelect>>", show_saved_version)
+        tree.bind("<Double-1>", show_saved_version)
 
     def _show_benefit_intercalation(self) -> None:
         result = getattr(self, "last_calculation_result", None)
