@@ -49,12 +49,14 @@ if (-not $Iscc) {
 }
 
 $VersionArgument = '/DAppVersion="' + $env:APP_VERSION + '"'
+$SafeVersion = $env:APP_VERSION -replace '[^A-Za-z0-9_-]', '_'
+$VersionFileArgument = '/DAppVersionFile="' + $SafeVersion + '"'
 $InstallerScript = Join-Path $PSScriptRoot "windows.iss"
 Write-Host "Compilando instalador Inno Setup..."
-& $Iscc $VersionArgument $InstallerScript
+& $Iscc $VersionArgument $VersionFileArgument $InstallerScript
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup falhou com código $LASTEXITCODE." }
 
-$ExpectedInstaller = Join-Path $ProjectRoot "release-assets\Instalador_Simulador_Juridico_Previdenciario_$($env:APP_VERSION).exe"
+$ExpectedInstaller = Join-Path $ProjectRoot "release-assets\Instalador_Simulador_Juridico_Previdenciario_$SafeVersion.exe"
 if (-not (Test-Path $ExpectedInstaller)) {
     throw "O instalador esperado não foi criado: $ExpectedInstaller"
 }
