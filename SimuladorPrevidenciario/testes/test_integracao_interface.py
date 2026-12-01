@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo
+from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -473,3 +473,25 @@ def test_leitor_nao_confunde_contribuicao_paga_com_salario_contribuicao() -> Non
     assert item.valor_contribuicao_centavos == 20000
     assert item.salario_contribuicao_centavos is None
     assert item.confianca == "BAIXA"
+
+
+def test_rotulo_da_competencia_expoe_salario_ausente() -> None:
+    assert remuneration_validation_label("PENDENTE_CONFERENCIA", True) == (
+        "PENDENTE_CONFERENCIA — SALÁRIO AUSENTE"
+    )
+    assert remuneration_validation_label("REVISADO", False) == "REVISADO"
+
+
+def test_leitor_prioriza_secao_remuneracoes_sobre_rotulo_de_coluna_salario_contribuicao() -> None:
+    raw_text = (
+        "DETALHAMENTO DE REMUNERAÇÕES - SEQ. 1\n"
+        "Competência Salário de Contribuição\n"
+        "01/2020 1.500,00\n"
+        "02/2020\n"
+    )
+    items = _parse_remunerations(raw_text, {1})
+    by_month = {item.competencia: item for item in items}
+
+    assert by_month["2020-01"].tipo_lancamento == "REMUNERACAO"
+    assert by_month["2020-02"].tipo_lancamento == "REMUNERACAO"
+    assert by_month["2020-02"].salario_contribuicao_centavos is None
