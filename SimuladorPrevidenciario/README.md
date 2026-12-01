@@ -36,14 +36,14 @@ O workflow package-release.yml prepara artefatos Windows e macOS por execução 
 
 ## O que ainda impede uma versão previdenciária definitiva
 
-- RMI e correção monetária histórica completa por competência.
+- RMI e correção monetária histórica ainda não homologadas; o importador MPS carrega uma referência mensal por vez e ainda não há conjunto completo de referências históricas no banco.
 - Fator previdenciário com tábua IBGE integral e parâmetros legais por DER.
 - Validação completa de direito adquirido, regra 85/95 histórica e todas as transições.
 - Professor, aposentadoria especial, PcD, rural/híbrida e benefícios por incapacidade como módulos completos de cálculo.
 - Complementação e agrupamento de contribuições abaixo do mínimo.
 - Descarte de salários com revalidação de carência, coeficiente e melhor benefício.
 - Complementação/agrupamento abaixo do mínimo, descarte com revalidação de carência e coeficiente, DIB, cálculo de atrasados e atualização de valores devidos.
-- Importação e conferência de séries oficiais históricas completas.
+- Importação do INPC e conferência integral dos fatores MPS por mês de referência; as séries de teto e salário mínimo já têm cobertura declarada no banco.
 - Validação do leitor em diferentes leiautes reais e pesquisáveis de CNIS; OCR ainda não está implementado.
 - Testes de interface e instalação/desinstalação em Windows/macOS, incluindo cenários de falha e atualização.
 
