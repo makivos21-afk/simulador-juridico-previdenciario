@@ -93,6 +93,23 @@ def remuneration_validation_label(status: str, salary_missing: bool) -> str:
     return f"{label} — SALÁRIO AUSENTE" if salary_missing else label
 
 
+def cnis_ocr_status_label(pages: list[int], warnings: list[str]) -> str:
+    """Não confunde OCR desnecessário com uma tentativa de OCR que falhou."""
+    if pages:
+        return "OCR local executado nas páginas: " + ", ".join(str(number) for number in pages)
+    warning_text = " ".join(str(item) for item in (warnings or [])).casefold()
+    failure_markers = (
+        "ocr local não está instalado",
+        "não foi possível inicializar o ocr",
+        "falha no ocr da página",
+        "renderizar páginas para ocr",
+        "mecanismo ocr local",
+    )
+    if any(marker in warning_text for marker in failure_markers):
+        return "OCR local solicitado, mas não concluído; confira os avisos da leitura."
+    return "OCR local: não necessário; texto extraível do PDF."
+
+
 def iso_date_or_none(value: str, label: str, required: bool = False) -> Optional[str]:
     raw = value.strip()
     if not raw:
@@ -1293,22 +1310,18 @@ class PrevidenciarioApp:
         insured = data.get("segurado", {})
         ocr_pages = data.get("paginas_ocr", []) or []
         ocr_rejected = data.get("linhas_ocr_rejeitadas", []) or []
+        ocr_summary = cnis_ocr_status_label(ocr_pages, data.get("avisos", []))
         if ocr_pages:
-            ocr_summary = (
-                "OCR local: páginas " + ", ".join(str(number) for number in ocr_pages)
-                + f"\nLinhas abaixo de 90% de confiança técnica: {len(ocr_rejected)}"
-            )
+            ocr_summary += f"\\nLinhas abaixo de 90% de confiança técnica: {len(ocr_rejected)}"
             if ocr_rejected:
                 rejected_details = [
                     f"  Página {item.get('pagina', '?')}: {item.get('texto', '')} "
                     f"(confiança {float(item.get('confianca', 0)):.0%})"
                     for item in ocr_rejected[:80]
                 ]
-                ocr_summary += "\n" + "\n".join(rejected_details)
+                ocr_summary += "\\n" + "\\n".join(rejected_details)
                 if len(ocr_rejected) > 80:
-                    ocr_summary += f"\n  ... e mais {len(ocr_rejected) - 80} linha(s)"
-        else:
-            ocr_summary = "OCR local: não necessário; texto extraível do PDF."
+                    ocr_summary += f"\\n  ... e mais {len(ocr_rejected) - 80} linha(s)"
         text = (
             f"Arquivo: {row['nome_arquivo']}\nCaminho: {row['caminho_arquivo']}\nSHA-256: {row['sha256']}\n"
             f"Importado em: {row['importado_em']}\nPáginas: {data.get('paginas', '—')}\n"
