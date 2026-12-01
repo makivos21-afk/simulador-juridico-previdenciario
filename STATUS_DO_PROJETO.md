@@ -6,7 +6,8 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 
 - Banco SQLite local, migrações aditivas e cadastro de clientes.
 - Leitura de PDF CNIS pesquisável, preservação do original e SHA-256.
-- O leitor preserva competências de tabelas de remunerações/contribuições sem valor legível e não confunde contribuição recolhida isolada com salário de contribuição; registros sem salário ficam com confiança baixa e revisão pendente.
+- O leitor preserva competências de tabelas de remunerações/contribuições sem valor legível, diferencia o título da seção do rótulo da coluna e não confunde contribuição recolhida isolada com salário de contribuição; registros sem salário ficam com confiança baixa e revisão pendente.
+- A tela de competências destaca em amarelo registros ainda não revisados ou sem salário legível e apresenta o rótulo "SALÁRIO AUSENTE", mesmo quando a opção C (manter) está marcada.
 - Extração de vínculos e competências com situação pendente de revisão.
 - Interface desktop para clientes, vínculos, competências, documentos, fontes e prévia de planejamento.
 - Seleção conservadora de vínculos C e remunerações revisadas.
@@ -20,7 +21,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Histórico versionado de planejamentos: grava fotografias imutáveis das prévias por cliente, com identificação da versão do motor e alertas; a fotografia não replica nome, CPF ou arquivos do segurado. O histórico é local e separado dos documentos originais.
 - O relatório PDF preliminar informa as faixas e contagens efetivamente cadastradas para INPC, salário mínimo, teto RGPS e fatores MPS por referência, sem inferir completude apenas por datas inicial/final. Distingue o INPC estatístico dos fatores MPS e mantém a RMI bloqueada no PDF até homologação jurídica e matemática.
 - Backup completo, validador e restauração assistida com cópia de segurança e rollback.
-- Workflow Python no GitHub Actions; validação atual da preservação de competências CNIS: **139 testes aprovados e 2 avisos**, com compilação dos módulos, no commit `e895b22eed1be1b2293af6d4c8403dddf2fabe42`.
+- Workflow Python no GitHub Actions; validação atual da preservação e apresentação de competências CNIS: **141 testes aprovados e 2 avisos**, com compilação dos módulos, no commit `19fed011402c3b3d5f6f6112cb572499b03fd5e9`.
 - Script de build Windows com PyInstaller e Inno Setup; configuração do instalador com registro de desinstalação, atalhos e preservação de dados por padrão.
 - Workflows de empacotamento Windows e macOS, ainda pendentes de execução/homologação em máquinas limpas.
 - Importador XLSX para fatores oficiais do MPS, art. 33 do Decreto 3.048/1999, com leitura da página oficial, validação de competência/fator, continuidade desde 07/1994, checksum, versionamento por mês de referência e bloqueio de lacunas.
@@ -30,7 +31,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 
 ## Validação conhecida
 
-A suíte Python 3.12 foi executada com sucesso no commit `e895b22eed1be1b2293af6d4c8403dddf2fabe42`: **139 testes aprovados e 2 avisos**. O workflow compilou os módulos Python e concluiu os testes. A validação inclui o histórico versionado de planejamentos e a preservação de competências CNIS sem salário legível, além da separação entre valor de contribuição paga e salário de contribuição. Ainda não equivale a homologação jurídica ou teste visual em máquina Windows/macOS.
+A suíte Python 3.12 foi executada com sucesso no commit `19fed011402c3b3d5f6f6112cb572499b03fd5e9`: **141 testes aprovados e 2 avisos**. O workflow compilou os módulos Python e concluiu os testes. A validação inclui histórico versionado de planejamentos, preservação de competências CNIS sem salário legível, separação entre contribuição recolhida e salário de contribuição, classificação de seção e apresentação do status de salário ausente na interface. Ainda não equivale a homologação jurídica ou teste visual em máquina Windows/macOS.
 
 Instalador Windows 0.5.0-dev: geração confirmada no GitHub Actions, execução 46729082578, commit de origem 1e38653700d8c60ecb7e5873b6b6061760b36467. O executável gerado tem SHA-256 `2af00b488938d77e46b83fb45ebaf3730ded3fc235de4b2dd389a22a01222121`. A compilação passou, mas o instalador ainda NÃO foi homologado por instalação real em Windows limpo, atualização, registro em Aplicativos Instalados e desinstalação com preservação/exclusão de dados. O job macOS ainda não concluiu.
 
