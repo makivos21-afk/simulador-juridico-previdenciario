@@ -1617,7 +1617,22 @@ class PrevidenciarioApp:
                 f"Espécie original: {item.get('especie_original') or 'não identificada'}\n"
                 f"Situação: {item.get('situacao') or 'não informada'}\n"
                 f"{item.get('observacao') or ''}\n"
-                "Nenhum dia ou mês foi incorporado automaticamente ao cálculo."
+                + (
+                    "Vínculos facultativos concomitantes: "
+                    + ", ".join(
+                        f"ID {entry.get('vinculo_id')} ({entry.get('data_inicio')} a {entry.get('data_fim')})"
+                        for entry in item.get("vinculos_facultativos_concomitantes", [])
+                    )
+                    + "\\n"
+                    if item.get("vinculos_facultativos_concomitantes")
+                    else ""
+                )
+                + (
+                    "Candidato à carência: exige conferência da data do requerimento e da documentação."
+                    if item.get("carencia_requer_conferencia_data_requerimento")
+                    else "Carência: não sugerida automaticamente por esta triagem."
+                )
+                + "\\nNenhum dia ou mês foi incorporado automaticamente ao cálculo."
             )
             detail.configure(state="normal")
             detail.delete("1.0", "end")
