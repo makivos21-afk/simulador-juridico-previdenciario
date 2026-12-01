@@ -65,7 +65,7 @@ def test_catalogo_jurisprudencial_distingue_tema_vinculante_de_acordao_persuasiv
     db = _db(tmp_path)
     initialize_base_juridica(db)
     precedents = listar_jurisprudencia(db)
-    assert len(precedents) == 3
+    assert len(precedents) == 4
     stf = next(item for item in precedents if item["identificador"] == "1125")
     stj = next(item for item in precedents if item["tribunal"] == "STJ")
     assert stf["nivel_forca"] == "VINCULANTE_REPERCUSSAO_GERAL"
@@ -73,6 +73,10 @@ def test_catalogo_jurisprudencial_distingue_tema_vinculante_de_acordao_persuasiv
     assert "intercalado com atividade laborativa" in stf["tese"]
     assert stj["nivel_forca"] == "PERSUASIVO_CASO_CONCRETO"
     assert "facultativo isolado" in stj["tema"]
+    stj_recent = next(item for item in precedents if item["identificador"] == "REsp 2.189.707/RJ")
+    assert stj_recent["nivel_forca"] == "PERSUASIVO_CASO_CONCRETO"
+    assert stj_recent["data_publicacao"] == "2025-10-28"
+    assert "exige exame do CNIS" in stj_recent["observacoes"]
 
 
 
