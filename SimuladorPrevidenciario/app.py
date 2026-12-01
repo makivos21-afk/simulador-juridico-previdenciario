@@ -589,7 +589,7 @@ class PrevidenciarioApp:
                     "DIREITO_ADQUIRIDO_DICB",
                 ],
                 "default": "DER",
-                "hint": "Para benefício por incapacidade, avalie DII ou DAT (se empregado e DII anterior à DAT). Para direito adquirido, selecione a data legal correspondente.",
+                "hint": "Benefício por incapacidade: use DII; se segurado empregado e DII anterior à DAT, use DAT (IN 128/2022, art. 222, § 4º). Auxílio-acidente sem auxílio temporário anterior: use a data do acidente (§ 5º). A aplicação não infere esses eventos: confira as datas nos documentos. Para direito adquirido, selecione a data legal correspondente.",
             },
             {
                 "key": "pbc_data",
