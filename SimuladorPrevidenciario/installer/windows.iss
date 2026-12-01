@@ -58,15 +58,15 @@ begin
 
   if DirExists(DataDir) then
   begin
-    if MsgBox(
+    if SuppressibleMsgBox(
       'Deseja apagar também o banco de clientes, os CNIS, documentos e backups locais? ' +
       'Selecione NÃO para preservar seus dados (recomendado).',
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
     begin
       DeleteUserData :=
-        MsgBox(
+        SuppressibleMsgBox(
           'CONFIRMAÇÃO FINAL: todos os dados locais do Simulador serão apagados e não poderão ser recuperados pelo desinstalador. Deseja apagar mesmo assim?',
-          mbCriticalError, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+          mbCriticalError, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
     end;
   end;
 end;
