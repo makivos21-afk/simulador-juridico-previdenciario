@@ -184,7 +184,7 @@ def test_nao_substitui_fatores_existentes_sem_confirmacao(tmp_path):
         data_referencia="2026-12",
     )
     importar_tabela_csv(db, path, **meta)
-    with pytest.raises(ValueError, match=r"fator\\(es\\) já existem"):
+    with pytest.raises(ValueError, match=r"fator\(es\) já existem"):
         importar_tabela_csv(db, path, **_meta(
             tipo="FATOR_CORRECAO_SALARIOS",
             codigo_conjunto="TESTE_FATORES_REVISAO_V2",
