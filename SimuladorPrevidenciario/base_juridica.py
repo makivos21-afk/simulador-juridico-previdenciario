@@ -6,6 +6,7 @@ explícita.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -175,6 +176,43 @@ RULES = [
         "params": {"tempo_especial_anos": [15, 20, 25], "idade_minima": {"15": 55, "20": 58, "25": 60},
                    "exposicao_efetiva_comprovada": True, "carencia_meses": 180,
                    "aplicabilidade": "FILIACAO_APOS_EC103_A_VALIDAR"},
+    },,
+
+    {
+        "codigo": "RGPS_AUXILIO_INCAPACIDADE_INTERCALADO_TEMA1125", "norma": "PLANALTO_LEI_8213_1991",
+        "nome": "Benefício por incapacidade intercalado — tempo e carência", "modalidade": "BENEFICIO_INCAPACIDADE",
+        "dispositivo": "Lei 8.213/1991, art. 55, II; STF, Tema 1.125 (RE 1.298.832)",
+        "descricao": "O período de auxílio-doença intercalado com atividade laborativa pode ser computado para carência, conforme tese de repercussão geral. O art. 55, II, disciplina o tempo intercalado de auxílio-doença ou aposentadoria por invalidez.",
+        "params": {"especies_cnis_para_triagem": [31, 32, 91, 92],
+                   "carencia": "STF_TEMA_1125: auxilio-doenca intercalado com atividade laborativa",
+                   "tempo_contribuicao": "art55_II: auxilio-doenca ou aposentadoria_por_incapacidade_permanente intercalados",
+                   "exige_intercalamento": True,
+                   "concomitancia_com_facultativo_isolado": "ANALISE_INDIVIDUAL_NAO_AUTOMATIZAR",
+                   "evitar_contagem_dupla_de_periodos": True,
+                   "precedente_persuasivo_de_cautela": "STJ AgInt no REsp 2.113.564/RS, julgado em 15/08/2024"},
+    },
+    {
+        "codigo": "RGPS_APOSENTADORIA_RURAL_SEGURADO_ESPECIAL_ART39_48", "norma": "PLANALTO_LEI_8213_1991",
+        "nome": "Aposentadoria rural por idade — segurado especial", "modalidade": "RURAL",
+        "dispositivo": "Lei 8.213/1991, arts. 11, VII, 39, I, e 48, §§ 1º e 2º",
+        "descricao": "Regra para trabalhador rural enquadrado nas categorias legais, com idade reduzida e comprovação do exercício de atividade rural pelo número de meses equivalente à carência, ainda que de forma descontínua.",
+        "params": {"idade_minima": {"F": 55, "M": 60}, "carencia_meses_referencia": 180,
+                   "periodo_rural_equivalente_carencia": True,
+                   "atividade_rural_imediatamente_anterior_ao_requerimento": True,
+                   "atividade_rural_pode_ser_descontinua": True,
+                   "renda_base_segurado_especial_sem_contribuicao_facultativa": "1_salario_minimo",
+                   "prova_rural_e_enquadramento": "DOCUMENTAL_E_CADASTRAL_A_VALIDAR"},
+    },
+    {
+        "codigo": "RGPS_APOSENTADORIA_HIBRIDA_ART48_PAR3_4", "norma": "PLANALTO_LEI_8213_1991",
+        "nome": "Aposentadoria híbrida — soma de períodos rurais e urbanos", "modalidade": "RURAL_HIBRIDA",
+        "dispositivo": "Lei 8.213/1991, art. 48, §§ 3º e 4º",
+        "descricao": "Permite considerar períodos de atividade rural em conjunto com períodos de contribuição de outras categorias, observada a idade legal aplicável à DER e o regime intertemporal.",
+        "params": {"somar_periodos_rurais_e_outras_categorias": True,
+                   "salario_contribuicao_periodo_especial": "limite_minimo_do_salario_de_contribuicao",
+                   "idade_minima": "DETERMINAR_PELA_DER_E_NORMA_INTERTEMPORAL",
+                   "carencia": "RECALCULAR_COM_TODAS_AS_CATEGORIAS_E_REGRAS_DE_PROVA",
+                   "nao_hardcode_idade_historica": True},
     },
 ]
 
@@ -228,6 +266,27 @@ CREATE TABLE IF NOT EXISTS regras_previdenciarias (
 );
 CREATE INDEX IF NOT EXISTS idx_regras_modalidade_vigencia
     ON regras_previdenciarias(modalidade, vigencia_inicio, vigencia_fim);
+
+CREATE TABLE IF NOT EXISTS jurisprudencia_previdenciaria (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tribunal TEXT NOT NULL,
+    tipo_precedente TEXT NOT NULL,
+    identificador TEXT NOT NULL,
+    processo TEXT,
+    tema TEXT,
+    tese TEXT NOT NULL,
+    data_julgamento TEXT,
+    data_publicacao TEXT,
+    data_transito TEXT,
+    nivel_forca TEXT NOT NULL,
+    situacao TEXT NOT NULL,
+    url_oficial TEXT NOT NULL,
+    fonte_id INTEGER NOT NULL,
+    checksum TEXT NOT NULL,
+    observacoes TEXT,
+    UNIQUE(tribunal, tipo_precedente, identificador, processo),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
+);
 """
 
 
@@ -279,6 +338,69 @@ def initialize_base_juridica(database: Database) -> None:
             )
 
 
+
+    precedents = [
+        {
+            "codigo_fonte": "STF_TEMA_1125_RE1298832",
+            "tribunal": "STF",
+            "tipo_precedente": "TEMA_REPERCUSSAO_GERAL",
+            "identificador": "1125",
+            "processo": "RE 1.298.832",
+            "tema": "Auxílio-doença intercalado e carência",
+            "tese": "É constitucional o cômputo, para fins de carência, do período no qual o segurado esteve em gozo do benefício de auxílio-doença, desde que intercalado com atividade laborativa.",
+            "data_julgamento": "2021-02-18",
+            "data_publicacao": "2021-02-25",
+            "data_transito": "2023-09-20",
+            "nivel_forca": "VINCULANTE_REPERCUSSAO_GERAL",
+            "situacao": "TRANSITO_EM_JULGADO",
+            "url": "https://portal.stf.jus.br/jurisprudenciaRepercussao/verAndamentoProcesso.asp?classeProcesso=RE&incidente=6049574&numeroProcesso=1298832&numeroTema=1125",
+            "obs": "A tese exige intercalamento com atividade laborativa. Não transformar recolhimento facultativo isolado concomitante em intercalamento automático.",
+        },
+        {
+            "codigo_fonte": "STJ_AGINT_RESP_2113564_RS_2024",
+            "tribunal": "STJ",
+            "tipo_precedente": "ACORDAO_TURMA",
+            "identificador": "AgInt no REsp 2.113.564/RS",
+            "processo": "REsp 2.113.564/RS (2023/0444219-9)",
+            "tema": "Benefício por incapacidade e recolhimento facultativo isolado",
+            "tese": "No caso julgado, a Turma manteve a exigência de intercalamento com atividade laborativa e afastou o cômputo diante de recolhimento facultativo isolado sem atividade laborativa no período.",
+            "data_julgamento": "2024-08-15",
+            "data_publicacao": "2024-08-28",
+            "data_transito": None,
+            "nivel_forca": "PERSUASIVO_CASO_CONCRETO",
+            "situacao": "ACORDAO_PUBLICADO",
+            "url": "https://scon.stj.jus.br/SCON/GetInteiroTeorDoAcordao?dt_publicacao=28%2F08%2F2024&num_registro=202304442199#page=1",
+            "obs": "Precedente de órgão fracionário; não equiparar a tema repetitivo ou repercussão geral. A aplicação depende da identidade fática.",
+        },
+    ]
+    for precedent in precedents:
+        source_code = precedent["codigo_fonte"]
+        conn.execute(
+            """INSERT OR IGNORE INTO fontes_dados
+               (codigo, orgao, titulo, url, data_publicacao, data_consulta, oficial, observacoes)
+               VALUES (?, ?, ?, ?, ?, ?, 1, ?)""",
+            (source_code, precedent["tribunal"], precedent["tema"], precedent["url"],
+             precedent["data_publicacao"], now[:10], precedent["obs"]),
+        )
+        source = conn.execute("SELECT id FROM fontes_dados WHERE codigo=?", (source_code,)).fetchone()
+        fields = [
+            precedent["tribunal"], precedent["tipo_precedente"], precedent["identificador"],
+            precedent["processo"], precedent["tema"], precedent["tese"],
+            precedent["data_julgamento"], precedent["data_publicacao"], precedent["data_transito"],
+            precedent["nivel_forca"], precedent["situacao"], precedent["url"],
+            int(source["id"]),
+        ]
+        checksum = hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+        conn.execute(
+            """INSERT OR IGNORE INTO jurisprudencia_previdenciaria
+               (tribunal, tipo_precedente, identificador, processo, tema, tese,
+                data_julgamento, data_publicacao, data_transito, nivel_forca, situacao,
+                url_oficial, fonte_id, checksum, observacoes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (*fields, checksum, precedent["obs"]),
+        )
+
+
 def listar_regras_juridicas(database: Database, modalidade: str | None = None) -> list[dict[str, Any]]:
     with database.connection() as conn:
         if modalidade:
@@ -295,6 +417,18 @@ def listar_regras_juridicas(database: Database, modalidade: str | None = None) -
                    JOIN normas_previdenciarias n ON n.id=r.norma_id
                    ORDER BY r.modalidade, r.codigo, r.versao"""
             ).fetchall()
+        return [dict(row) for row in rows]
+
+
+
+def listar_jurisprudencia(database: Database) -> list[dict[str, Any]]:
+    with database.connection() as conn:
+        rows = conn.execute(
+            """SELECT j.*, f.titulo AS fonte_titulo
+               FROM jurisprudencia_previdenciaria j
+               JOIN fontes_dados f ON f.id=j.fonte_id
+               ORDER BY j.tribunal, j.identificador"""
+        ).fetchall()
         return [dict(row) for row in rows]
 
 
