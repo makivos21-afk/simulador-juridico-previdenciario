@@ -47,3 +47,10 @@ Consulte STATUS_DO_PROJETO.md para o quadro de implementação, validação e pe
 
 
 Consulte [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para os formatos de importação e fontes públicas.
+
+
+## Pacote oficial de dados
+
+- Pacote offline de séries oficiais gerado por GitHub Actions: INPC, salário mínimo e teto RGPS, com manifesto e SHA-256.
+
+Cobertura do pacote gerado em 01/12/2026: INPC de 1994-07 a 2026-10; salário mínimo e teto RGPS de 1994-07 a 2026-12. O pacote é separado do instalador e precisa ser importado no aplicativo pela opção **Bases e regras → Atualizar séries oficiais (ZIP)**. A importação cria backup do banco e documentos antes de substituir a base local. Fatores mensais MPS não estão incluídos neste pacote.
