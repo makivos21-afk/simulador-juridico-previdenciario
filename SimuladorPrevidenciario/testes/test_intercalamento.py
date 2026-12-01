@@ -109,3 +109,21 @@ def test_lista_periodos_especiais_e_sinalizadores_sem_soma_automatica():
     assert len(result) == 2
     assert result[0]["classificacoes"] == ["ESPECIAL", "MAGISTERIO"]
     assert result[1]["classificacoes"] == ["RURAL", "PCD"]
+
+
+
+def test_especie_ja_importada_no_json_antigo_pode_ser_revisada():
+    import json
+
+    rows = [
+        _employment("2010-01-01", "2017-12-31"),
+        {
+            **_benefit(None),
+            "especie_beneficio": None,
+            "observacoes": json.dumps({"especie_beneficio": "31 - AUXILIO DOENCA"}),
+        },
+        _employment("2020-01-01", "2024-12-31"),
+    ]
+    finding = triagem_beneficios_incapacidade(rows, "2026-12-01")[0]
+    assert finding["especie"] == "31"
+    assert finding["candidato_carencia_tema_1125"] is True
