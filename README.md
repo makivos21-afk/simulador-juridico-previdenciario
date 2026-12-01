@@ -23,6 +23,7 @@ O código-fonte fica na pasta SimuladorPrevidenciario/. O GitHub Actions está c
 - Prévia passa a separar DER, DIB e fim provisório do PBC (mês anterior à DER). DAT, DII, acidente ou aquisição de direito, que podem alterar o marco, ainda precisam de análise específica (IN 128/2022, art. 222).
 - A tela Bases e regras permite baixar e aplicar automaticamente as séries gerais do IBGE/SIDRA e Banco Central (INPC, salário mínimo e teto RGPS), com validação e backup local. O INPC continua separado dos fatores MPS específicos da DIB.
 - Relatório PDF preliminar.
+- Histórico local de versões dos planejamentos: salva cada prévia com data de referência, versão do motor, regras, tempo, idade, carência e alertas; não duplica nome, CPF ou documentos no JSON da fotografia.
 - Backup completo, validação e restauração assistida com cópia de segurança e tentativa de rollback.
 - Triagem de benefícios por incapacidade, inclusive destaque de recolhimentos facultativos concomitantes.
 
