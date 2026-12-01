@@ -1,0 +1,83 @@
+import csv
+
+from database import Database
+from importador_tabelas import importar_tabela_csv
+from integracao_calculos import analisar_cliente
+
+
+def _client_with_one_salary(tmp_path):
+    database = Database(tmp_path / "fatores.sqlite3")
+    database.initialize(seed=False)
+    client_id = database.add_client(
+        nome="Segurado de teste",
+        cpf="529.982.247-25",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with database.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                tipo_filiado, incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Empregador teste', '1980-01-01', '2026-12-01',
+                       'EMPREGADO', 1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = cursor.lastrowid
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos, origem,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '1994-07', 100000, 'MANUAL',
+                       'REVISADO', 0, 0, ?, ?)""",
+            (client_id, link_id, now, now),
+        )
+    return database, client_id
+
+
+def _import_factor(database, tmp_path, factor="1,234567"):
+    csv_path = tmp_path / "fatores.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["competencia", "fator_correcao"], delimiter=";")
+        writer.writeheader()
+        writer.writerow({"competencia": "1994-07", "fator_correcao": factor})
+    return importar_tabela_csv(
+        database,
+        csv_path,
+        tipo="FATOR_CORRECAO_SALARIOS",
+        codigo_conjunto="FATORES_TESTE",
+        versao="2026-12-v1",
+        descricao="Fatores oficiais usados em teste",
+        periodo_inicio="1994-07",
+        periodo_fim="1994-07",
+        data_referencia="2026-12",
+        orgao="Órgão oficial de teste",
+        titulo_fonte="Tabela de fatores de teste",
+        url_fonte="https://www.gov.br/teste/fatores",
+        oficial=True,
+    )
+
+
+def test_analise_cliente_carrega_fator_por_competencia_e_der(tmp_path):
+    database, client_id = _client_with_one_salary(tmp_path)
+    _import_factor(database, tmp_path)
+
+    result = analisar_cliente(database, client_id)
+
+    assert result["mes_referencia_fatores"] == "2026-12"
+    assert result["fatores_correcao_disponiveis"] == 1
+    assert result["fatores_correcao_ausentes"] == []
+
+
+def test_analise_cliente_avisa_quando_fator_historico_nao_existe(tmp_path):
+    database, client_id = _client_with_one_salary(tmp_path)
+
+    result = analisar_cliente(database, client_id)
+
+    assert result["mes_referencia_fatores"] == "2026-12"
+    assert result["fatores_correcao_disponiveis"] == 0
+    assert result["fatores_correcao_ausentes"] == ["1994-07"]
+    assert any("Faltam fatores oficiais de atualização" in warning for warning in result["avisos"])
