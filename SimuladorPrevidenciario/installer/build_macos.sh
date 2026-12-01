@@ -2,8 +2,9 @@
 set -euo pipefail
 
 APP_NAME="Simulador Jurídico Previdenciário"
+APP_VERSION="${APP_VERSION:-0.5.0-dev}"
 APP_BUNDLE="dist/${APP_NAME}.app"
-DMG_PATH="release-assets/Simulador_Juridico_Previdenciario_macOS.dmg"
+DMG_PATH="release-assets/Simulador_Juridico_Previdenciario_${APP_VERSION}_macOS.dmg"
 
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
