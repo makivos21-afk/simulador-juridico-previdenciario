@@ -135,9 +135,10 @@ def importar_tabela_csv(
     official_host = (
         host == "gov.br" or host.endswith(".gov.br")
         or host == "ibge.gov.br" or host.endswith(".ibge.gov.br")
+        or host == "bcb.gov.br" or host.endswith(".bcb.gov.br")
     )
     if parsed_url.scheme.lower() != "https" or not official_host:
-        raise ValueError("A fonte deve usar HTTPS e domínio oficial gov.br ou ibge.gov.br.")
+        raise ValueError("A fonte deve usar HTTPS e domínio oficial gov.br, ibge.gov.br ou bcb.gov.br.")
     if data_publicacao:
         try:
             datetime.fromisoformat(data_publicacao)
