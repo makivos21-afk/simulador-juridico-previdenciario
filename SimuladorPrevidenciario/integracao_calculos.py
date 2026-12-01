@@ -309,13 +309,17 @@ def _resolver_marco_pbc(
 
     if marco.startswith("DIREITO_ADQUIRIDO_"):
         if client.get("der") and client.get("dib") and client["dib"] != client["der"]:
+            confirmed = False
             warnings.append(
                 "Direito adquirido: o art. 222, § 2º, da IN 128/2022 fixa a DIB na DER. "
-                "A DIB cadastrada difere da DER; confira e corrija o cadastro antes de usar os fatores."
+                "A DIB cadastrada difere da DER; o PBC e a média corrigida ficam bloqueados "
+                "até a conferência e correção do cadastro."
             )
         elif not client.get("der"):
+            confirmed = False
             warnings.append(
-                "Direito adquirido: confirme a DER, pois o art. 222, § 2º, mantém a DIB na DER."
+                "Direito adquirido: a DER não está cadastrada. Como o art. 222, § 2º, mantém a DIB na DER, "
+                "o PBC e a média corrigida ficam bloqueados até informar e conferir a DER."
             )
 
     return marco, str(event_date) if event_date else None, pbc_fim, confirmed, warnings
@@ -335,7 +339,6 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append(
             f"DER não cadastrada. A prévia foi calculada até {referencia}, data atual do computador; isso não equivale a uma DER protocolada."
         )
-    client["_data_referencia_explicita"] = bool(data_referencia)
     pbc_marco, pbc_data_evento, pbc_fim, pbc_marco_confirmado, pbc_warnings = (
         _resolver_marco_pbc(client, referencia)
     )
