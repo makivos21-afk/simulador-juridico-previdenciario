@@ -123,3 +123,18 @@ def test_engine_ocr_configura_reconhecimento_em_portugues(monkeypatch) -> None:
     assert calls["params"]["Rec.lang_type"] == "pt"
     assert calls["params"]["Det.lang_type"] == "multi"
     assert calls["params"]["Rec.model_type"] == "small-model"
+
+def test_rapidocr_local_carrega_modelos_e_executa_inferencia() -> None:
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("RGB", (1400, 320), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=64)
+    draw.text((35, 90), "EXTRATO CNIS 01/2020", fill="black", font=font)
+
+    engine = leitor_cnis._create_ocr_engine()
+    result = engine(image)
+
+    assert result is not None
+    assert hasattr(result, "txts")
+    assert hasattr(result, "scores")
