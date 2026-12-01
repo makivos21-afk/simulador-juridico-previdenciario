@@ -291,7 +291,7 @@ def test_media_corrigida_fica_bloqueada_sem_marco_pbc_confirmado():
     assert all(result.media_centavos is None for result in results)
     assert all(result.rmi_centavos is None for result in results)
     assert all(
-        any("marco legal de término do PBC não está confirmado" in warning
+        any("marco selecionado não possui cálculo de média" in warning
             for warning in result.observacoes)
         for result in results
     )
