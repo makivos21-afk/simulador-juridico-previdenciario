@@ -222,16 +222,24 @@ def listar_planilhas_mps(html: str, pagina: str = PAGINA_MPS) -> dict[str, str]:
     return dict(sorted(links.items()))
 
 
-def _baixar(url: str, timeout: int = 40) -> bytes:
+def _is_official_gov_url(url: str) -> bool:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not (host == "gov.br" or host.endswith(".gov.br")):
+    return parsed.scheme.lower() == "https" and (host == "gov.br" or host.endswith(".gov.br"))
+
+
+def _baixar(url: str, timeout: int = 40) -> bytes:
+    if not _is_official_gov_url(url):
         raise ValueError("O download foi bloqueado: a fonte não pertence a domínio oficial HTTPS.")
     request = Request(url, headers={"User-Agent": "SimuladorJuridicoPrevidenciario/0.5"})
     try:
         with urlopen(request, timeout=timeout) as response:
+            if not _is_official_gov_url(response.geturl()):
+                raise ValueError("O portal oficial redirecionou o download para um domínio não autorizado.")
             content_type = (response.headers.get("Content-Type") or "").lower()
             data = response.read(MAX_XLSX_BYTES + 1)
+    except ValueError:
+        raise
     except Exception as exc:
         raise RuntimeError(f"Não foi possível baixar a planilha oficial do MPS: {exc}") from exc
     if len(data) > MAX_XLSX_BYTES:
@@ -245,7 +253,11 @@ def consultar_links_mps(timeout: int = 40) -> dict[str, str]:
     request = Request(PAGINA_MPS, headers={"User-Agent": "SimuladorJuridicoPrevidenciario/0.5"})
     try:
         with urlopen(request, timeout=timeout) as response:
+            if not _is_official_gov_url(response.geturl()):
+                raise ValueError("O portal oficial redirecionou para um domínio não autorizado.")
             data = response.read(5 * 1024 * 1024)
+    except ValueError:
+        raise
     except Exception as exc:
         raise RuntimeError(f"Não foi possível consultar a página oficial do MPS: {exc}") from exc
     links = listar_planilhas_mps(data.decode("utf-8", errors="replace"))
