@@ -421,6 +421,17 @@ def listar_regras_juridicas(database: Database, modalidade: str | None = None) -
 
 
 
+def listar_normas_juridicas(database: Database) -> list[dict[str, Any]]:
+    with database.connection() as conn:
+        rows = conn.execute(
+            """SELECT n.*, f.url AS url_fonte
+               FROM normas_previdenciarias n
+               JOIN fontes_dados f ON f.id=n.fonte_id
+               ORDER BY n.tipo_norma, n.ano, n.numero, n.versao_texto"""
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
 def listar_jurisprudencia(database: Database) -> list[dict[str, Any]]:
     with database.connection() as conn:
         rows = conn.execute(
