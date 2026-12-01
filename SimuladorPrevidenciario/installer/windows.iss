@@ -1,14 +1,19 @@
+#ifndef AppVersion
+  #define AppVersion "0.5.0-dev"
+#endif
+
 #define AppName "Simulador Jurídico Previdenciário"
-#define AppVersion "0.5.0-dev"
 #define AppExe "SimuladorJuridicoPrevidenciario.exe"
 
 [Setup]
 AppId={{2D8BC890-72D5-4FB1-9F30-5F9A6C7A8D21}
 AppName={#AppName}
 AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
 AppPublisher=Simulador Jurídico Previdenciário
-DefaultDirName={localappdata}\Programs\Simulador Jurídico Previdenciário
+DefaultDirName={autopf}\Simulador Jurídico Previdenciário
 DefaultGroupName={#AppName}
+UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 OutputDir=..\release-assets
 OutputBaseFilename=Instalador_Simulador_Juridico_Previdenciario_{#AppVersion}
@@ -33,29 +38,47 @@ Name: "desktopicon"; Description: "Criar atalho na Área de Trabalho"; GroupDesc
 Source: "..\dist\SimuladorJuridicoPrevidenciario\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Abrir {#AppName}"; Flags: postinstall nowait skipifsilent
 
 [Code]
+var
+  DeleteUserData: Boolean;
+
+function InitializeUninstall(): Boolean;
+var
+  DataDir: String;
+begin
+  Result := True;
+  DeleteUserData := False;
+  DataDir := ExpandConstant('{localappdata}\SimuladorPrevidenciario');
+
+  if DirExists(DataDir) then
+  begin
+    if MsgBox(
+      'Deseja apagar também o banco de clientes, os CNIS, documentos e backups locais? ' +
+      'Selecione NÃO para preservar seus dados (recomendado).',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      DeleteUserData :=
+        MsgBox(
+          'CONFIRMAÇÃO FINAL: todos os dados locais do Simulador serão apagados e não poderão ser recuperados pelo desinstalador. Deseja apagar mesmo assim?',
+          mbCriticalError, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    end;
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
 begin
-  if CurUninstallStep = usUninstall then
+  if (CurUninstallStep = usUninstall) and DeleteUserData then
   begin
     DataDir := ExpandConstant('{localappdata}\SimuladorPrevidenciario');
     if DirExists(DataDir) then
-    begin
-      if MsgBox(
-        'Deseja apagar também o banco de clientes, os CNIS, documentos e backups locais? ' +
-        'Selecione NÃO para preservar seus dados (recomendado).',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-      begin
-        DelTree(DataDir, True, True, True);
-      end;
-    end;
+      DelTree(DataDir, True, True, True);
   end;
 end;
