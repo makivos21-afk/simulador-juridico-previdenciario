@@ -912,10 +912,6 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
             f"Vínculos CNIS usados automaticamente nesta prévia: {len(automatic_link_ids)}; "
             f"vínculos importados bloqueados por baixa confiança, indicador ou inconsistência: {automatic_links_blocked}."
         )
-        warnings.append(
-            f"Remunerações CNIS usadas automaticamente nesta prévia: {automatic_salaries_included}; "
-            f"remunerações importadas bloqueadas ou sem salário legível: {automatic_salaries_blocked}."
-        )
 
     first_affiliation = min(first_dates) if first_dates else None
     earliest_confirmed_link = (
@@ -1051,6 +1047,11 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append(f"{missing_salary_values} competência(s) sem salário de contribuição identificado não foram usadas na carência ou média.")
     if not salaries:
         warnings.append("Nenhuma remuneração revisada e com salário de contribuição identificado está disponível para a prévia de carência.")
+    if modo_automatico:
+        warnings.append(
+            f"Remunerações CNIS usadas automaticamente nesta prévia: {automatic_salaries_included}; "
+            f"remunerações importadas bloqueadas ou sem salário legível: {automatic_salaries_blocked}."
+        )
 
     pbc_competencies = sorted({
         item.competencia for item in salaries

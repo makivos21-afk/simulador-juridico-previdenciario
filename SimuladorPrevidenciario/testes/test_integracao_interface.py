@@ -654,8 +654,8 @@ def test_relatorio_pdf_exibe_memoria_mensal_da_media(monkeypatch, tmp_path: Path
     )
     original_analyze = gerador_pdf.analisar_cliente
 
-    def analyze_with_memory(database, selected_id):
-        result = original_analyze(database, selected_id)
+    def analyze_with_memory(database, selected_id, *, modo_automatico=False):
+        result = original_analyze(database, selected_id, modo_automatico=modo_automatico)
         result["memoria_media_100"] = {
             "percentil": "100",
             "status": "CALCULAVEL_PARA_CONFERENCIA",
