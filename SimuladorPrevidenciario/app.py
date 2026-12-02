@@ -711,13 +711,15 @@ class PrevidenciarioApp:
                 "values": [
                     "NAO_INFORMADO",
                     "APOSENTADORIA_PROGRAMADA",
+                    "APOSENTADORIA_POR_IDADE",
+                    "APOSENTADORIA_POR_TEMPO_CONTRIBUICAO",
                     "APOSENTADORIA_ESPECIAL",
                     "APOSENTADORIA_RURAL",
                     "APOSENTADORIA_INCAPACIDADE_PERMANENTE",
                     "OUTRA_APOSENTADORIA",
                 ],
                 "default": "NAO_INFORMADO",
-                "hint": "Necessário para avaliar a exceção do divisor mínimo de 108 meses. O aplicativo não presume a espécie.",
+                "hint": "Necessário para avaliar os divisores legais. Para fatos anteriores à EC 103, escolha a espécie histórica específica quando comprovada. O aplicativo não presume a espécie.",
             },
             {
                 "key": "data_fato_gerador",
@@ -2712,6 +2714,7 @@ class PrevidenciarioApp:
         calculation_result = getattr(self, "last_calculation_result", {}) or {}
         trace = calculation_result.get(trace_key) or {}
         divisor_info = calculation_result.get("divisor_minimo_108") or {}
+        historico_60 = calculation_result.get("divisor_historico_60") or {}
         lines.extend([
             "",
             "DIVISOR MÍNIMO DE 108 MESES",
@@ -2721,6 +2724,15 @@ class PrevidenciarioApp:
             f"Divisor mínimo: {divisor_info.get('divisor_minimo_meses') or 'não aplicável/não confirmado'}",
             str(divisor_info.get('observacao') or ""),
             f"Fundamento: {divisor_info.get('fundamento') or '—'}",
+            "",
+            "DIVISOR HISTÓRICO DE 60% — LEI 9.876/1999",
+            f"Status: {historico_60.get('status', 'NÃO AVALIADO')}",
+            f"DIB considerada: {historico_60.get('data_dib') or 'não informada'}",
+            f"Período julho/1994 até DIB: {historico_60.get('periodo_decorrido_meses') or '—'} meses",
+            f"60% teórico do período: {historico_60.get('piso_teorico_60_porcento_meses') or '—'} meses",
+            f"Divisor final: {historico_60.get('divisor_final_meses') or 'não definido'}",
+            str(historico_60.get('observacao') or ''),
+            f"Fundamento: {historico_60.get('fundamento') or '—'}",
             "",
             f"MEMÓRIA DA MÉDIA — PERCENTIL {trace.get('percentil', '—')}%",
             f"Status da média: {trace.get('status', 'não disponível')}",
