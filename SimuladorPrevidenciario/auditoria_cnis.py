@@ -289,6 +289,8 @@ def auditar_registros_cnis(
         link_id = int(salary["vinculo_id"]) if salary.get("vinculo_id") is not None else None
         link = links_by_id.get(link_id) if link_id is not None else None
         raw_salary_sequence = salary.get("sequencia_cnis")
+        if raw_salary_sequence is None:
+            raw_salary_sequence = _payload(salary).get("sequencia_cnis")
         sequence = _sequence_number(raw_salary_sequence)
         if raw_salary_sequence is not None and sequence is None:
             findings.append(_finding(
@@ -322,6 +324,14 @@ def auditar_registros_cnis(
                     sequence=raw_sequence_number,
                     competence=str(salary.get("competencia") or "") or None,
                 ))
+        elif link_id is None and sequence is not None and len(links_by_sequence.get(sequence, [])) > 1:
+            findings.append(_finding(
+                "SEQUENCIA_REMUNERACAO_ASSOCIACAO_AMBIGUA", "BLOQUEIA_PREVIA",
+                "Remuneração com associação ambígua",
+                "A remuneração informa uma sequência que aparece em mais de um vínculo. O sistema preservou a sequência, mas não escolheu qual vínculo corresponde à competência. Confira o extrato original e associe manualmente após a conferência.",
+                remuneration_id=salary_id, sequence=sequence,
+                competence=str(salary.get("competencia") or "") or None,
+            ))
         elif link_id is None and raw_salary_sequence is not None and sequence is not None and sequence not in links_by_sequence:
             findings.append(_finding(
                 "SEQUENCIA_REMUNERACAO_SEM_VINCULO", "CONFERIR",

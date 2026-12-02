@@ -679,18 +679,37 @@ def _json_observation(row: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-from auditoria_cnis import INDICADORES_CNIS
+from auditoria_cnis import INDICADORES_CNIS, auditar_registros_cnis
 
 AUTO_BLOCK_CODES = {
     "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
     "COMPETENCIA_FORA_DO_PERIODO_DO_VINCULO",
     "SEQUENCIA_CNIS_REPETIDA",
     "DATA_VINCULO_INVALIDA",
+    "DATA_FIM_VINCULO_INVALIDA",
+    "SEQUENCIA_CNIS_INVALIDA",
+    "SEQUENCIA_REMUNERACAO_INVALIDA",
+    "SEQUENCIA_REMUNERACAO_DIVERGENTE",
+    "REMUNERACAO_VINCULO_NAO_ENCONTRADO",
 }
 AUTO_BLOCK_INDICATORS = {
     code for code, metadata in INDICADORES_CNIS.items()
     if metadata.get("bloqueia_previa")
 }
+
+
+def _cnis_sequence(row: dict[str, Any]) -> int | None:
+    """Obtém a sequência CNIS estruturada; usa o JSON histórico como fallback."""
+    value = row.get("sequencia_cnis")
+    if value is None:
+        value = _json_observation(row).get("sequencia_cnis")
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
 
 
 def _auto_cnis_record_allowed(row: dict[str, Any], *, link: bool = False) -> bool:
@@ -833,6 +852,35 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     correction_factors = {
         r["competencia"]: Decimal(str(r["fator_correcao"])) for r in correction_rows
     }
+    minimums_for_audit = {
+        r["competencia"]: int(r["valor_centavos"]) for r in minimum_rows
+    }
+    ceilings_for_audit = {
+        r["competencia"]: int(r["valor_centavos"]) for r in ceiling_rows
+    }
+    cnis_audit = auditar_registros_cnis(
+        all_links, all_salaries,
+        salario_minimo=minimums_for_audit,
+        teto_rgps=ceilings_for_audit,
+    )
+    audit_blocking_severities = {
+        "BLOQUEIA_PREVIA", "PENDENCIA_OFICIAL", "REVISAO_OBRIGATORIA",
+    }
+    audit_blocked_link_ids: set[int] = set()
+    audit_blocked_salary_ids: set[int] = set()
+    audit_blocked_sequences: set[int] = set()
+    for finding in cnis_audit:
+        if finding.get("severidade") not in audit_blocking_severities:
+            continue
+        if finding.get("remuneracao_id") is not None:
+            audit_blocked_salary_ids.add(int(finding["remuneracao_id"]))
+        elif finding.get("vinculo_id") is not None:
+            audit_blocked_link_ids.add(int(finding["vinculo_id"]))
+        if finding.get("codigo") == "SEQUENCIA_CNIS_REPETIDA" and finding.get("sequencia_cnis") is not None:
+            try:
+                audit_blocked_sequences.add(int(finding["sequencia_cnis"]))
+            except (TypeError, ValueError):
+                pass
     first_dates: list[str] = []
     confirmed_first_dates: list[str] = []
     selected_link_ids: set[int] = set()
@@ -844,6 +892,16 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     automatic_link_ids: set[int] = set()
     automatic_links_blocked = 0
     for row in all_links:
+        row_id = int(row.get("id") or 0)
+        row_sequence = _cnis_sequence(row)
+        audit_blocked = modo_automatico and (
+            row_id in audit_blocked_link_ids
+            or (row_sequence is not None and row_sequence in audit_blocked_sequences)
+        )
+        if audit_blocked:
+            if _json_observation(row).get("documento_cnis_id"):
+                automatic_links_blocked += 1
+            continue
         is_imported_pending = (
             modo_automatico
             and str(row.get("status_revisao") or "") != "REVISADO"
@@ -988,6 +1046,17 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     automatic_salaries_included = 0
     automatic_salaries_blocked = 0
     for row in all_salaries:
+        salary_link_id = int(row["vinculo_id"]) if row.get("vinculo_id") is not None else None
+        salary_sequence = _cnis_sequence(row)
+        audit_blocked = modo_automatico and (
+            int(row.get("id") or 0) in audit_blocked_salary_ids
+            or (salary_link_id is not None and salary_link_id in audit_blocked_link_ids)
+            or (salary_sequence is not None and salary_sequence in audit_blocked_sequences)
+        )
+        if audit_blocked:
+            if not row.get("descartar") and _json_observation(row).get("documento_cnis_id"):
+                automatic_salaries_blocked += 1
+            continue
         is_auto_salary = (
             modo_automatico
             and row.get("status_validacao") != "REVISADO"

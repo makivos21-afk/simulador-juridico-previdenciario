@@ -1218,6 +1218,8 @@ def export_json(result: CNISResult, destination: str | Path, include_raw_text: b
 def _ensure_db_columns(conn: Any) -> None:
     """Migração aditiva e segura para guardar campos existentes no CNIS novo."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(remuneracoes)").fetchall()}
+    if "sequencia_cnis" not in columns:
+        conn.execute("ALTER TABLE remuneracoes ADD COLUMN sequencia_cnis INTEGER")
     if "data_pagamento" not in columns:
         conn.execute("ALTER TABLE remuneracoes ADD COLUMN data_pagamento TEXT")
     if "valor_contribuicao_centavos" not in columns:
@@ -1405,6 +1407,7 @@ def save_to_database(
             obs = json.dumps(
                 {
                     "documento_cnis_id": document_id,
+                    "sequencia_cnis": remuneration.sequencia_vinculo,
                     "texto_original": remuneration.texto_original,
                     "confianca_extracao": remuneration.confianca,
                     "avisos_validacao": list(remuneration.avisos_validacao or []),
@@ -1428,8 +1431,8 @@ def save_to_database(
                    (cliente_id, vinculo_id, competencia, valor_centavos, indicador_cnis,
                     origem, status_validacao, descartar, salario_contribuicao_ausente,
                     observacoes, criado_em, atualizado_em, data_pagamento,
-                    valor_contribuicao_centavos, tipo_lancamento)
-                   VALUES (?, ?, ?, ?, ?, ?, 'PENDENTE_CONFERENCIA', 0, ?, ?, ?, ?, ?, ?, ?)""",
+                    valor_contribuicao_centavos, tipo_lancamento, sequencia_cnis)
+                   VALUES (?, ?, ?, ?, ?, ?, 'PENDENTE_CONFERENCIA', 0, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     int(cliente_id),
                     link_id,
@@ -1444,6 +1447,7 @@ def save_to_database(
                     remuneration.data_pagamento,
                     remuneration.valor_contribuicao_centavos,
                     remuneration.tipo_lancamento,
+                    remuneration.sequencia_vinculo,
                 ),
             )
             inserted_remunerations += 1

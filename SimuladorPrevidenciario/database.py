@@ -492,6 +492,7 @@ CREATE TABLE IF NOT EXISTS remuneracoes (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     cliente_id          INTEGER NOT NULL,
     vinculo_id          INTEGER,
+    sequencia_cnis      INTEGER,
     competencia         TEXT NOT NULL,
     valor_centavos      INTEGER NOT NULL CHECK (valor_centavos >= 0),
     indicador_cnis      TEXT,
@@ -644,6 +645,7 @@ class Database:
         """
         additions = {
             "remuneracoes": {
+                "sequencia_cnis": "INTEGER",
                 "data_pagamento": "TEXT",
                 "valor_contribuicao_centavos": "INTEGER",
                 "tipo_lancamento": "TEXT NOT NULL DEFAULT 'REMUNERACAO'",

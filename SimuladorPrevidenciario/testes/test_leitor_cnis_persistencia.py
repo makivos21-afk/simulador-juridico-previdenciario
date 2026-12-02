@@ -118,10 +118,12 @@ def test_importacao_cnis_preserva_pdf_e_deixa_todos_os_registros_pendentes(tmp_p
     assert links[0]["status_revisao"] == "PENDENTE_CONFERENCIA"
     assert len(salaries) == 2
     assert salaries[0]["vinculo_id"] == links[0]["id"]
+    assert salaries[0]["sequencia_cnis"] == 4
     assert salaries[0]["valor_centavos"] == 250000
     assert salaries[0]["status_validacao"] == "PENDENTE_CONFERENCIA"
     assert salaries[0]["origem"] == "CNIS_PDF_OCR"
     assert salaries[1]["vinculo_id"] == links[0]["id"]
+    assert salaries[1]["sequencia_cnis"] == 4
     assert salaries[1]["valor_centavos"] == 0
     assert salaries[1]["salario_contribuicao_ausente"] == 1
     assert salaries[1]["valor_contribuicao_centavos"] == 20000
@@ -206,9 +208,55 @@ def test_importacao_nao_associa_remuneracao_a_sequencia_cnis_ambigua(tmp_path: P
     saved = leitor_cnis.save_to_database(result, client_id, db)
     with db.connection() as conn:
         salary = conn.execute(
-            "SELECT vinculo_id, observacoes FROM remuneracoes WHERE cliente_id=?", (client_id,)
+            "SELECT vinculo_id, sequencia_cnis, observacoes FROM remuneracoes WHERE cliente_id=?", (client_id,)
         ).fetchone()
     assert saved["inconsistencias_quantidade"] == 1
     assert salary is not None
     assert salary["vinculo_id"] is None
+    assert salary["sequencia_cnis"] == 4
+    assert '"sequencia_cnis": 4' in salary["observacoes"]
     assert "SEQUENCIA_CNIS_REPETIDA" in salary["observacoes"]
+    from auditoria_cnis import auditar_registros_cnis
+    with db.connection() as conn:
+        links = [dict(row) for row in conn.execute(
+            "SELECT * FROM vinculos WHERE cliente_id=?", (client_id,)
+        ).fetchall()]
+        salaries = [dict(row) for row in conn.execute(
+            "SELECT * FROM remuneracoes WHERE cliente_id=?", (client_id,)
+        ).fetchall()]
+    findings = auditar_registros_cnis(links, salaries)
+    assert any(
+        item["codigo"] == "SEQUENCIA_REMUNERACAO_ASSOCIACAO_AMBIGUA"
+        for item in findings
+    )
+
+
+
+def test_migracao_aditiva_cria_coluna_sequencia_cnis_sem_perder_registro(tmp_path: Path) -> None:
+    import sqlite3
+
+    legacy_path = tmp_path / "banco-legado.sqlite3"
+    conn = sqlite3.connect(legacy_path)
+    conn.execute(
+        """CREATE TABLE remuneracoes (
+               id INTEGER PRIMARY KEY,
+               cliente_id INTEGER NOT NULL,
+               vinculo_id INTEGER,
+               competencia TEXT NOT NULL,
+               valor_centavos INTEGER NOT NULL,
+               observacoes TEXT
+           )"""
+    )
+    conn.execute(
+        "INSERT INTO remuneracoes VALUES (1, 7, NULL, '2021-04', 123456, '{}')"
+    )
+    leitor_cnis._ensure_db_columns(conn)
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(remuneracoes)")}
+    row = conn.execute(
+        "SELECT id, cliente_id, competencia, valor_centavos, sequencia_cnis FROM remuneracoes WHERE id=1"
+    ).fetchone()
+    conn.commit()
+    conn.close()
+
+    assert "sequencia_cnis" in columns
+    assert row == (1, 7, "2021-04", 123456, None)

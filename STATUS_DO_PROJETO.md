@@ -203,3 +203,13 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - A detecção de salários conflitantes e duplicidades considera a associação por ID de vínculo ou, quando ausente, a sequência CNIS. Registros sem qualquer identificador não são agrupados artificialmente.
 - A competência da remuneração só é comparada com datas válidas do vínculo, evitando falsos alertas criados por datas malformadas.
 - Testes novos cobrem os casos acima e a preservação de registros. A prévia automática continua bloqueando associações inconsistentes; RMI permanece não homologada e indisponível.
+
+
+## Sequência CNIS estruturada e bloqueios preventivos — 02/12/2026 (0.9.2-dev)
+
+- A sequência de origem de cada remuneração agora é armazenada em coluna própria `remuneracoes.sequencia_cnis`, além da cópia no JSON de origem. Isso inclui remunerações sem vínculo único; o importador só associa `vinculo_id` quando a sequência corresponde a um único vínculo no documento.
+- A migração é aditiva e compatível com bancos anteriores; nenhum registro existente é apagado. Registros antigos podem permanecer sem a sequência estruturada quando o extrato anterior não a armazenava.
+- A auditoria utiliza a sequência estruturada e, como fallback, o campo JSON quando disponível.
+- A prévia automática agora consulta a auditoria antes de incluir registros. Sequências repetidas bloqueiam todos os vínculos daquela sequência; remunerações com sequência divergente, sequência inválida ou vínculo inexistente ficam fora da prévia automática.
+- Os bloqueios são apenas em memória: não mudam o status de revisão, não excluem e não corrigem dados do CNIS.
+- Testes novos cobrem a migração, importação de sequência única/ambígua, bloqueio da sequência repetida e bloqueio isolado de remuneração divergente. A RMI permanece não homologada e indisponível.

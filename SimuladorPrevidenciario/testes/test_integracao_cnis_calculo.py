@@ -384,3 +384,113 @@ def test_previa_automatica_bloqueia_baixa_confianca_e_indicador_pendencia(tmp_pa
     assert result["vinculos_cnis_automaticos"] == 0
     assert result["vinculos_cnis_bloqueados"] == 2
     assert result["vinculos_selecionados"] == 0
+
+
+
+def test_previa_automatica_bloqueia_sequencia_cnis_repetida(tmp_path: Path) -> None:
+    db = Database(tmp_path / "previsao-sequencia-repetida.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente fictício sequência repetida",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="F",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        ids = []
+        for start, end in [("2020-01-01", "2021-12-31"), ("2022-01-01", "2023-12-31")]:
+            cur = conn.execute(
+                """INSERT INTO vinculos
+                   (cliente_id, categoria, empregador, data_inicio, data_fim,
+                    sequencia_cnis, confianca_extracao, incluir_calculo,
+                    status_revisao, observacoes, criado_em, atualizado_em)
+                   VALUES (?, 'COMUM', 'Empregador sintético', ?, ?, 44,
+                           'ALTA', 0, 'PENDENTE_CONFERENCIA', ?, ?, ?)""",
+                (client_id, start, end,
+                 '{"documento_cnis_id":31,"confianca_extracao":"ALTA","indicadores":[]}',
+                 now, now),
+            )
+            ids.append(int(cur.lastrowid))
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, sequencia_cnis, competencia, valor_centavos,
+                origem, status_validacao, descartar, salario_contribuicao_ausente,
+                observacoes, criado_em, atualizado_em, tipo_lancamento)
+               VALUES (?, ?, 44, '2020-02', 180000, 'CNIS_PDF',
+                       'PENDENTE_CONFERENCIA', 0, 0, ?, ?, ?, 'REMUNERACAO')""",
+            (client_id, ids[0],
+             '{"documento_cnis_id":31,"sequencia_cnis":44,"confianca_extracao":"ALTA","indicadores":[],"codigos_alerta_validacao":[]}',
+             now, now),
+        )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01", modo_automatico=True,
+    )
+
+    assert result["vinculos_selecionados"] == 0
+    assert result["vinculos_cnis_automaticos"] == 0
+    assert result["remuneracoes_cnis_automaticas"] == 0
+    assert any("bloqueados" in warning for warning in result["avisos"])
+    with db.connection() as conn:
+        rows = conn.execute(
+            "SELECT incluir_calculo, status_revisao FROM vinculos WHERE cliente_id=?",
+            (client_id,),
+        ).fetchall()
+        salary = conn.execute(
+            "SELECT sequencia_cnis, status_validacao FROM remuneracoes WHERE cliente_id=?",
+            (client_id,),
+        ).fetchone()
+    assert all(tuple(row) == (0, "PENDENTE_CONFERENCIA") for row in rows)
+    assert tuple(salary) == (44, "PENDENTE_CONFERENCIA")
+
+
+def test_previa_automatica_bloqueia_salario_com_sequencia_divergente(tmp_path: Path) -> None:
+    db = Database(tmp_path / "previsao-sequencia-divergente.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente fictício sequência divergente",
+        cpf="10987654321",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        cur = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                sequencia_cnis, confianca_extracao, incluir_calculo,
+                status_revisao, observacoes, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Empregador sintético', '2020-01-01', '2022-12-31',
+                       10, 'ALTA', 0, 'PENDENTE_CONFERENCIA', ?, ?, ?)""",
+            (client_id,
+             '{"documento_cnis_id":32,"confianca_extracao":"ALTA","indicadores":[]}',
+             now, now),
+        )
+        link_id = int(cur.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, sequencia_cnis, competencia, valor_centavos,
+                origem, status_validacao, descartar, salario_contribuicao_ausente,
+                observacoes, criado_em, atualizado_em, tipo_lancamento)
+               VALUES (?, ?, 99, '2020-02', 180000, 'CNIS_PDF',
+                       'PENDENTE_CONFERENCIA', 0, 0, ?, ?, ?, 'REMUNERACAO')""",
+            (client_id, link_id,
+             '{"documento_cnis_id":32,"sequencia_cnis":99,"confianca_extracao":"ALTA","indicadores":[],"codigos_alerta_validacao":[]}',
+             now, now),
+        )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01", modo_automatico=True,
+    )
+
+    assert result["vinculos_cnis_automaticos"] == 1
+    assert result["remuneracoes_cnis_automaticas"] == 0
+    with db.connection() as conn:
+        row = conn.execute(
+            "SELECT sequencia_cnis, status_validacao FROM remuneracoes WHERE cliente_id=?",
+            (client_id,),
+        ).fetchone()
+    assert tuple(row) == (99, "PENDENTE_CONFERENCIA")
