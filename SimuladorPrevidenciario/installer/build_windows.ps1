@@ -54,7 +54,7 @@ if (-not $Iscc) {
     throw "Inno Setup 6 não foi encontrado. Instale-o na máquina de compilação."
 }
 
-$VersionArgument = '/DAppVersion="' + $env:APP_VERSION + '"'
+$VersionArgument = "/DAppVersion=$env:APP_VERSION"
 $InstallerScript = Join-Path $PSScriptRoot "windows.iss"
 Write-Host "Compilando instalador Inno Setup..."
 $OutputDirectory = Join-Path $ProjectRoot "release-assets"
