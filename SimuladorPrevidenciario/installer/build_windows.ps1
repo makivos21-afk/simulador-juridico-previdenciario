@@ -45,7 +45,7 @@ python -m PyInstaller @PyInstallerArgs
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller falhou. O instalador não será gerado." }
 
 # O OCR é executado localmente; os três modelos ONNX precisam estar no pacote.
-$OcrModelsDirectory = Join-Path $ProjectRoot "dist\\SimuladorJuridicoPrevidenciario\\_internal\\rapidocr\\models"
+$OcrModelsDirectory = Join-Path $ProjectRoot "dist\SimuladorJuridicoPrevidenciario\_internal\rapidocr\models"
 $RequiredOcrModels = @(
     "PP-OCRv6_det_small.onnx",
     "PP-OCRv6_rec_small.onnx",
