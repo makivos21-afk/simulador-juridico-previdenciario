@@ -2720,6 +2720,7 @@ class PrevidenciarioApp:
             f"Fato gerador: {divisor_info.get('data_fato_gerador') or 'não informado'}",
             f"Divisor mínimo: {divisor_info.get('divisor_minimo_meses') or 'não aplicável/não confirmado'}",
             str(divisor_info.get('observacao') or ""),
+            f"Fundamento: {divisor_info.get('fundamento') or '—'}",
             "",
             f"MEMÓRIA DA MÉDIA — PERCENTIL {trace.get('percentil', '—')}%",
             f"Status da média: {trace.get('status', 'não disponível')}",
