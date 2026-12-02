@@ -47,7 +47,7 @@ Instalador Windows 0.5.0-dev do commit `031d97f2313048f97dbfdfda1dea6a7df4d2774e
 ## Ainda não homologado ou incompleto
 
 - RMI e correção monetária histórica completa por competência. A integração com a interface agora suprime qualquer RMI numérica interna do motor enquanto a homologação jurídica, matemática e documental não estiver concluída; a proteção também impede salvar valores em snapshots quando `rmi_disponivel` não for explicitamente verdadeiro.
-- Fator previdenciário ligado à tábua oficial integral e aos parâmetros legais por DER.
+- Fator previdenciário ligado à tábua oficial integral e aos parâmetros legais por DER. Os acréscimos legais de tempo para mulheres e professores (art. 29, § 9º, da Lei 8.213/1991) foram isolados e testados em função própria; a aplicação efetiva continua pendente da tábua IBGE aplicável e de homologação por hipótese.
 - Direito adquirido completo, 85/95 histórico, pedágio de 50% com fator previdenciário e transições com todas as exceções; a transição etária do art. 18 e a regra permanente do art. 19 agora estão separadas na prévia urbana geral, mas ainda exigem homologação matemática e documental integral.
 - Professor, aposentadoria especial, PcD, rural/híbrida e incapacidade como módulos completos de cálculo; a ADI 6.309 e os embargos pendentes exigem acompanhamento específico para o regime especial.
 - Complementação/agrupamento abaixo do mínimo com atualização, juros/multa e validação legal; descarte com revalidação; DIB e atrasados. A soma mensal de remunerações concomitantes para carência/média está implementada de forma preliminar, ainda sem homologação do cálculo integral.
