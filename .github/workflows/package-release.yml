@@ -46,78 +46,10 @@ jobs:
       - name: Conferir versão do aplicativo
         shell: pwsh
         run: |
-          if ("${{ github.ref_type }}" -ne "tag") {
-            $source = Select-String -Path "SimuladorPrevidenciario/app.py" -Pattern '^APP_VERSION = "([^"]+)"        run: choco install innosetup --yes --no-progress
-      - name: Compilar instalador Windows
-        shell: pwsh
-        working-directory: SimuladorPrevidenciario
-        run: ./installer/build_windows.ps1
-      - name: Testar instalação e desinstalação Windows
-        shell: pwsh
-        working-directory: SimuladorPrevidenciario
-        run: ./installer/test_windows_install.ps1
-      - name: Publicar artefato Windows
-        uses: actions/upload-artifact@v4
-        with:
-          name: instalador-windows
-          path: SimuladorPrevidenciario/release-assets/*.exe
-          if-no-files-found: error
-
-  macos:
-    # Runner macOS fica reservado para tags de versão e execução manual.
-    # Pushes de desenvolvimento publicam o instalador Windows sem aguardar a fila Mac.
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    steps:
-      - name: Obter código
-        uses: actions/checkout@v4
-      - name: Preparar Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Definir versão do pacote
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          else
-            version="0.8.0-dev"
-          fi
-          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
-      - name: Compilar e testar aplicativo macOS
-        working-directory: SimuladorPrevidenciario
-        run: |
-          chmod +x installer/build_macos.sh
-          ./installer/build_macos.sh
-      - name: Publicar artefato macOS
-        uses: actions/upload-artifact@v4
-        with:
-          name: pacote-macos
-          path: SimuladorPrevidenciario/release-assets/*.dmg
-          if-no-files-found: error
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Baixar instalador Windows
-        uses: actions/download-artifact@v4
-        with:
-          name: instalador-windows
-          path: release-assets
-      - name: Baixar pacote macOS
-        uses: actions/download-artifact@v4
-        with:
-          name: pacote-macos
-          path: release-assets
-      - name: Publicar versão no GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-assets/*
-          generate_release_notes: true
-
-            if (-not $source -or $source.Matches.Groups[1].Value -ne $env:APP_VERSION) {
+          if ($env:GITHUB_REF_TYPE -ne "tag") {
+            $sourceLine = Get-Content "SimuladorPrevidenciario/app.py" | Where-Object { $_.StartsWith("APP_VERSION = ") }
+            $sourceVersion = $sourceLine.Split([char]34)[1]
+            if (-not $sourceVersion -or $sourceVersion -ne $env:APP_VERSION) {
               throw "A versão do instalador não coincide com APP_VERSION do aplicativo."
             }
           }
