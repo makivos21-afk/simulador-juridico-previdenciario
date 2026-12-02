@@ -1,4 +1,4 @@
-name: Python tests and module compilation
+name: Python tests, compilation and modality triage
 
 on:
   push:
