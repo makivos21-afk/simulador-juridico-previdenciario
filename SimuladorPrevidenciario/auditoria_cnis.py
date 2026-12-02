@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
+import csv
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 SOURCE_INDICATORS = ("https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",)
@@ -664,3 +666,69 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
             int(item.get("vinculo_id") or 0),
         ),
     )
+
+
+CSV_AUDIT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("Gravidade", "severidade"),
+    ("Código", "codigo"),
+    ("Ocorrência", "titulo"),
+    ("Descrição", "descricao"),
+    ("ID do vínculo", "vinculo_id"),
+    ("ID da remuneração", "remuneracao_id"),
+    ("Sequência CNIS", "sequencia_cnis"),
+    ("Competência", "competencia"),
+    ("Indicador", "indicador"),
+    ("Origem", "origem"),
+    ("ID do documento", "documento_id"),
+    ("Arquivo de origem", "arquivo_origem"),
+    ("Página(s) de origem", "paginas_origem"),
+    ("Trecho de origem", "trecho_origem"),
+)
+
+
+def _csv_audit_cell(value: Any) -> str:
+    """Converte valores para texto e neutraliza fórmulas ao abrir o CSV no Excel."""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple, set)):
+        text = ", ".join(str(item) for item in value if item is not None)
+    elif isinstance(value, dict):
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    else:
+        text = str(value)
+    if text.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def exportar_auditoria_cnis_csv(
+    findings: list[dict[str, Any]],
+    destino: str | Path,
+) -> Path:
+    """Exporta os achados da auditoria para CSV local, compatível com Excel.
+
+    O arquivo usa UTF-8 com BOM e ponto e vírgula como separador, comuns em
+    instalações regionais do Excel em português. Nenhum registro é alterado.
+    """
+    if not isinstance(findings, list):
+        raise TypeError("A lista de achados da auditoria é inválida.")
+    if any(not isinstance(item, dict) for item in findings):
+        raise TypeError("Cada achado da auditoria deve ser um objeto de dados.")
+
+    path = Path(destino).expanduser()
+    fieldnames = [label for label, _key in CSV_AUDIT_COLUMNS]
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=fieldnames,
+            delimiter=";",
+            quoting=csv.QUOTE_MINIMAL,
+            extrasaction="ignore",
+        )
+        writer.writeheader()
+        for finding in findings:
+            row: dict[str, str] = {}
+            for label, key in CSV_AUDIT_COLUMNS:
+                row[label] = _csv_audit_cell(finding.get(key))
+            writer.writerow(row)
+    return path

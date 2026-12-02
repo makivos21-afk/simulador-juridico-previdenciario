@@ -26,7 +26,7 @@ from typing import Any, Optional
 
 from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
-from auditoria_cnis import auditar_cnis_cliente
+from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
 from motor_calculo import VERSAO_MOTOR
@@ -48,7 +48,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.9.3-dev"
+APP_VERSION = "0.9.4-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -243,10 +243,10 @@ def cnis_validation_findings_text(findings: list[dict[str, Any]], limit: int = 8
         if context:
             prefix += f" — {context}"
         description = str(item.get("descricao") or "Conferir o registro no documento original.")
-        lines.append(prefix + "\\n  " + description)
+        lines.append(prefix + "\n  " + description)
     if len(items) > limit:
         lines.append(f"... e mais {len(items) - limit} alerta(s).")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def iso_date_or_none(value: str, label: str, required: bool = False) -> Optional[str]:
@@ -1100,6 +1100,36 @@ class PrevidenciarioApp:
             return
         self._show_cnis_audit_window(findings)
 
+    def _export_cnis_audit_csv(
+        self,
+        findings: list[dict[str, Any]],
+        *,
+        parent: Optional[tk.Misc] = None,
+    ) -> None:
+        destination = filedialog.asksaveasfilename(
+            parent=parent or self.root,
+            title="Exportar auditoria do CNIS",
+            initialfile="auditoria_cnis.csv",
+            defaultextension=".csv",
+            filetypes=[("Planilha CSV para Excel", "*.csv"), ("Todos os arquivos", "*.*")],
+        )
+        if not destination:
+            return
+        try:
+            saved_path = exportar_auditoria_cnis_csv(findings, destination)
+        except (OSError, TypeError, ValueError) as exc:
+            messagebox.showerror(
+                "Falha ao exportar auditoria",
+                f"O relatório CSV não foi salvo.\n\n{type(exc).__name__}: {exc}",
+                parent=parent or self.root,
+            )
+            return
+        messagebox.showinfo(
+            "Auditoria exportada",
+            f"Foram exportados {len(findings)} achados.\n\nArquivo: {saved_path}",
+            parent=parent or self.root,
+        )
+
     def _show_cnis_audit_window(self, findings: list[dict[str, Any]]) -> None:
         window = tk.Toplevel(self.root)
         window.title("Auditoria automática do CNIS")
@@ -1212,9 +1242,13 @@ class PrevidenciarioApp:
         actions = tk.Frame(window, bg=BG)
         actions.pack(fill="x", padx=18, pady=(0, 14))
         ttk.Button(
+            actions, text="Exportar CSV",
+            command=lambda: self._export_cnis_audit_csv(findings, parent=window),
+        ).pack(side="left")
+        ttk.Button(
             actions, text="Atualizar auditoria",
             command=lambda: (window.destroy(), self._audit_selected_client_cnis()),
-        ).pack(side="left")
+        ).pack(side="left", padx=(8, 0))
         ttk.Button(actions, text="Fechar", command=window.destroy).pack(side="right")
 
     def _selected_vinculo(self) -> Optional[dict[str, Any]]:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from database import Database
-from auditoria_cnis import auditar_cnis_cliente, auditar_registros_cnis
+from auditoria_cnis import auditar_cnis_cliente, auditar_registros_cnis, exportar_auditoria_cnis_csv
 
 
 def test_auditoria_separa_indicadores_oficiais_pendencia_e_alerta():
@@ -259,3 +259,73 @@ def test_auditoria_ocr_informa_paginas_e_trecho_recusado(tmp_path):
     assert rejected["arquivo_origem"] == "CNIS-ocr-teste.pdf"
     assert rejected["paginas_origem"] == [3, 5]
     assert "01/2004 1.23?" in rejected["trecho_origem"]
+
+
+
+def test_exportacao_auditoria_csv_excel_preserva_rastreabilidade_e_nao_altera_achados(tmp_path):
+    import csv
+    import io
+    import json
+
+    findings = [{
+        "severidade": "BLOQUEIA_PREVIA",
+        "codigo": "OCR_LINHAS_REJEITADAS",
+        "titulo": "=HYPERLINK(\"https://exemplo.invalid\",\"abrir\")",
+        "descricao": "Primeira linha; com separador\ne segunda linha",
+        "vinculo_id": 12,
+        "remuneracao_id": 34,
+        "sequencia_cnis": 5,
+        "competencia": "2020-03",
+        "indicador": "PEXT",
+        "origem": "documento_cnis:9",
+        "documento_id": 9,
+        "arquivo_origem": "CNIS fictício.pdf",
+        "paginas_origem": [2, 5],
+        "trecho_origem": 'Trecho com ; ponto e vírgula e "aspas"',
+    }]
+    before = json.loads(json.dumps(findings, ensure_ascii=False))
+    destination = tmp_path / "auditoria_cnis.csv"
+
+    result = exportar_auditoria_cnis_csv(findings, destination)
+
+    assert result == destination
+    raw = destination.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    rows = list(csv.DictReader(
+        io.StringIO(raw.decode("utf-8-sig"), newline=""),
+        delimiter=";",
+    ))
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["Gravidade"] == "BLOQUEIA_PREVIA"
+    assert row["Código"] == "OCR_LINHAS_REJEITADAS"
+    assert row["Ocorrência"].startswith("'=HYPERLINK(")
+    assert row["Descrição"] == "Primeira linha; com separador\ne segunda linha"
+    assert row["ID do vínculo"] == "12"
+    assert row["Competência"] == "2020-03"
+    assert row["Arquivo de origem"] == "CNIS fictício.pdf"
+    assert row["Página(s) de origem"] == "2, 5"
+    assert row["Trecho de origem"] == 'Trecho com ; ponto e vírgula e "aspas"'
+    assert findings == before
+
+
+def test_exportacao_auditoria_csv_vazia_gera_somente_cabecalho(tmp_path):
+    import csv
+
+    destination = tmp_path / "auditoria_vazia.csv"
+    exportar_auditoria_cnis_csv([], destination)
+
+    with destination.open("r", encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.reader(handle, delimiter=";"))
+    assert len(rows) == 1
+    assert "Gravidade" in rows[0]
+    assert "Trecho de origem" in rows[0]
+
+
+def test_exportacao_auditoria_csv_rejeita_estrutura_invalida(tmp_path):
+    import pytest
+
+    destination = tmp_path / "nao-criar.csv"
+    with pytest.raises(TypeError):
+        exportar_auditoria_cnis_csv([None], destination)
+    assert not destination.exists()

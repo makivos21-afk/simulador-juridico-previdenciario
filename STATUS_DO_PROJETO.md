@@ -1,6 +1,14 @@
-# Status geral do projeto — 0.8.1-dev
+# Status geral do projeto — 0.9.4-dev
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+
+## Atualização 0.9.4-dev — exportação da auditoria do CNIS
+
+- A janela de auditoria permite exportar os achados reais para CSV local compatível com Excel (UTF-8 com BOM e separador ponto e vírgula).
+- O relatório contém gravidade, código, ocorrência, descrição, IDs, sequência CNIS, competência, indicador, origem, documento, arquivo, páginas e trecho de origem.
+- Exportar é somente leitura: não corrige nem altera vínculos, remunerações ou resultados da auditoria. Valores textuais que poderiam ser interpretados como fórmulas pelo Excel recebem proteção no CSV.
+- O CSV não inclui dados cadastrais gerais do segurado; exporta somente os campos que compõem os achados da auditoria.
+
 
 - A versão 0.6.2-dev detecta datas impossíveis nos blocos de vínculo CNIS. Datas inválidas no início não desaparecem sem explicação e datas finais inválidas não são tratadas silenciosamente como vínculo em aberto: o leitor registra sequência, campo afetado e texto da data para conferência. Não corrige datas nem inclui vínculos sem data inicial válida.
 
