@@ -1,8 +1,11 @@
-# Status geral do projeto — 0.5.0-dev
+# Status geral do projeto — 0.5.3-dev
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
 
 ## Implementado no código
+
+- Na versão 0.5.2-dev, a tela de competências permite filtrar todas, competências sem vínculo, com vínculo e pendentes de revisão. Os filtros usam condições SQL predefinidas e não incorporam texto livre do usuário.
+- Na versão 0.5.3-dev, a revisão de uma competência pode ser reaberta: a ação muda apenas o estado para PENDENTE_CONFERENCIA, mantém salário, vínculo, indicadores e demais campos intactos e registra a alteração no histórico auditável. A ação inversa marca como REVISADO; o filtro de pendências continua sinalizando salário ausente mesmo quando a revisão descritiva foi concluída.
 
 - Banco SQLite local, migrações aditivas e cadastro de clientes.
 - Leitura de PDF CNIS pesquisável e digitalizado, com extração por página e OCR local em português (RapidOCR/ONNX Runtime); preservação do PDF original e SHA-256.

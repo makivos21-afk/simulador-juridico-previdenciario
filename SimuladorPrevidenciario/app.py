@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.5.2-dev"
+APP_VERSION = "0.5.3-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -125,6 +125,18 @@ def remuneration_filter_clause(filter_name: str) -> str:
         return clauses[str(filter_name)]
     except KeyError as exc:
         raise ValueError("Filtro de competências inválido.") from exc
+
+
+def remuneration_review_update(status: str, updated_at: str) -> dict[str, str]:
+    """Monta uma transição explícita e reversível do estado de revisão da competência."""
+    allowed = {"REVISADO", "PENDENTE_CONFERENCIA"}
+    normalized = str(status or "").strip()
+    timestamp = str(updated_at or "").strip()
+    if normalized not in allowed:
+        raise ValueError("Situação de revisão da competência inválida.")
+    if not timestamp:
+        raise ValueError("Informe a data e hora da alteração de revisão.")
+    return {"status_validacao": normalized, "atualizado_em": timestamp}
 
 
 def codigo_marco_pbc(selecao: Any) -> str:
@@ -1149,6 +1161,7 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Editar", command=self._edit_remuneracao).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_remuneracao).pack(side="left")
         ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="Reabrir revisão", command=self._reopen_remuneracao_review).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Simular complemento até 20%", command=self._simulate_contribution_completion).pack(side="left")
         filterbar = tk.Frame(page, bg=BG)
         filterbar.pack(fill="x", pady=(0, 8))
@@ -1369,7 +1382,26 @@ class PrevidenciarioApp:
         row = self._selected_remuneracao()
         if not row:
             return
-        self._update_audited("remuneracoes", int(row["id"]), {"status_validacao": "REVISADO", "atualizado_em": Database._now()})
+        if row["status_validacao"] == "REVISADO":
+            messagebox.showinfo("Competência já revisada", "Esta competência já está marcada como revisada.", parent=self.root)
+            return
+        update = remuneration_review_update("REVISADO", Database._now())
+        self._update_audited("remuneracoes", int(row["id"]), update)
+        self._refresh_remuneracoes()
+
+    def _reopen_remuneracao_review(self) -> None:
+        row = self._selected_remuneracao()
+        if not row:
+            return
+        if row["status_validacao"] != "REVISADO":
+            messagebox.showinfo(
+                "Revisão já pendente",
+                "Esta competência não está marcada como revisada. Nenhum dado foi alterado.",
+                parent=self.root,
+            )
+            return
+        update = remuneration_review_update("PENDENTE_CONFERENCIA", Database._now())
+        self._update_audited("remuneracoes", int(row["id"]), update)
         self._refresh_remuneracoes()
 
     def _simulate_contribution_completion(self) -> None:

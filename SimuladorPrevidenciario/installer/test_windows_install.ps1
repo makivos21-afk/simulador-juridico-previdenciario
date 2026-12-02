@@ -14,7 +14,7 @@ if (Test-Path $DataRoot) {
 
 $InstallRoot = Join-Path $env:RUNNER_TEMP ("SJP-Install-Smoke-" + [guid]::NewGuid().ToString("N"))
 $AppName = "Simulador Jurídico Previdenciário"
-$CurrentAppVersion = if ($env:APP_VERSION) { $env:APP_VERSION } else { "0.5.2-dev" }
+$CurrentAppVersion = if ($env:APP_VERSION) { $env:APP_VERSION } else { "0.5.3-dev" }
 $AppExe = Join-Path $InstallRoot "SimuladorJuridicoPrevidenciario.exe"
 $Uninstaller = Join-Path $InstallRoot "unins000.exe"
 $Marker = Join-Path $DataRoot "ci-preserve-data-smoke-test.txt"

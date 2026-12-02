@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS
+from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1501,3 +1501,22 @@ def test_filtros_de_competencias_selecionam_apenas_condicoes_sql_permitidas() ->
     assert "salario_contribuicao_ausente" in pending
     with pytest.raises(ValueError, match="Filtro de competências inválido"):
         remuneration_filter_clause("1=1; DROP TABLE clientes")
+
+
+def test_estado_de_revisao_da_competencia_pode_ser_reaberto_com_status_restrito() -> None:
+    assert remuneration_review_update(
+        "REVISADO", "2026-12-02T12:00:00Z"
+    ) == {
+        "status_validacao": "REVISADO",
+        "atualizado_em": "2026-12-02T12:00:00Z",
+    }
+    assert remuneration_review_update(
+        "PENDENTE_CONFERENCIA", "2026-12-02T12:05:00Z"
+    ) == {
+        "status_validacao": "PENDENTE_CONFERENCIA",
+        "atualizado_em": "2026-12-02T12:05:00Z",
+    }
+    with pytest.raises(ValueError, match="Situação de revisão"):
+        remuneration_review_update("APROVADO_AUTOMATICAMENTE", "2026-12-02T12:00:00Z")
+    with pytest.raises(ValueError, match="data e hora"):
+        remuneration_review_update("REVISADO", "")
