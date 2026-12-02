@@ -128,6 +128,17 @@ def _indicator_tokens(row: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
+def _sequence_number(value: Any) -> int | None:
+    """Converte sequência CNIS positiva sem aceitar valores ambíguos."""
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
 def _finding(
     code: str,
     severity: str,
@@ -172,31 +183,47 @@ def auditar_registros_cnis(
     for link in vinculos:
         link_id = int(link["id"]) if link.get("id") is not None else None
         sequence = link.get("sequencia_cnis")
+        raw_start = str(link.get("data_inicio") or "").strip()
+        raw_end = str(link.get("data_fim") or "").strip()
         try:
-            start = date.fromisoformat(str(link.get("data_inicio") or ""))
-            end = date.fromisoformat(str(link["data_fim"])) if link.get("data_fim") else None
+            start = date.fromisoformat(raw_start) if raw_start else None
         except (TypeError, ValueError):
+            start = None
             findings.append(_finding(
-                "DATA_VINCULO_INVALIDA", "REVISAO_OBRIGATORIA", "Data de vínculo inválida",
-                "A data de início ou fim não está em formato válido. O registro foi preservado e não deve ser corrigido por inferência.",
+                "DATA_VINCULO_INVALIDA", "REVISAO_OBRIGATORIA", "Data inicial do vínculo inválida",
+                "A data inicial não está em formato ISO válido. O registro foi preservado e não deve ser corrigido por inferência.",
                 link_id=link_id, sequence=sequence,
             ))
-            start = None
+        try:
+            end = date.fromisoformat(raw_end) if raw_end else None
+        except (TypeError, ValueError):
             end = None
+            findings.append(_finding(
+                "DATA_FIM_VINCULO_INVALIDA", "BLOQUEIA_PREVIA", "Data final do vínculo inválida",
+                "A data final informada não está em formato ISO válido. Não foi tratada como vínculo em aberto, pois isso poderia superestimar o tempo.",
+                link_id=link_id, sequence=sequence,
+            ))
         if start and end and end < start:
             findings.append(_finding(
                 "PERIODO_VINCULO_INVERTIDO", "BLOQUEIA_PREVIA", "Período de vínculo invertido",
                 "A data fim é anterior à data início. Conferir o CNIS/documento de origem; nenhuma data foi trocada automaticamente.",
                 link_id=link_id, sequence=sequence,
             ))
-        if start is None:
+        if start is None and not raw_start:
             findings.append(_finding(
                 "VINCULO_SEM_DATA_INICIO", "BLOQUEIA_PREVIA", "Vínculo sem data inicial utilizável",
                 "O registro não possui data inicial legível e não pode compor a contagem preliminar de tempo.",
                 link_id=link_id, sequence=sequence,
             ))
-        if sequence is not None:
-            links_by_sequence[int(sequence)].append(link)
+        sequence_number = _sequence_number(sequence)
+        if sequence is not None and sequence_number is None:
+            findings.append(_finding(
+                "SEQUENCIA_CNIS_INVALIDA", "BLOQUEIA_PREVIA", "Sequência CNIS inválida",
+                "A sequência do vínculo não é um número inteiro positivo. Não é seguro associar remunerações usando este campo.",
+                link_id=link_id,
+            ))
+        if sequence_number is not None:
+            links_by_sequence[sequence_number].append(link)
         if str(link.get("confianca_extracao") or "").upper() == "BAIXA":
             findings.append(_finding(
                 "VINCULO_BAIXA_CONFIANCA", "BLOQUEIA_PREVIA", "Vínculo com baixa confiança de extração",
@@ -256,14 +283,53 @@ def auditar_registros_cnis(
                 ))
 
     by_competence: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    by_link_competence: dict[tuple[int | None, str, str], list[dict[str, Any]]] = defaultdict(list)
-    for salary in remuneracoes:
+    by_link_competence: dict[tuple[str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for salary_index, salary in enumerate(remuneracoes):
         salary_id = int(salary["id"]) if salary.get("id") is not None else None
         link_id = int(salary["vinculo_id"]) if salary.get("vinculo_id") is not None else None
         link = links_by_id.get(link_id) if link_id is not None else None
-        sequence = salary.get("sequencia_cnis")
+        raw_salary_sequence = salary.get("sequencia_cnis")
+        sequence = _sequence_number(raw_salary_sequence)
+        if raw_salary_sequence is not None and sequence is None:
+            findings.append(_finding(
+                "SEQUENCIA_REMUNERACAO_INVALIDA", "BLOQUEIA_PREVIA",
+                "Sequência inválida na remuneração",
+                "A sequência da remuneração não é um número inteiro positivo. Não foi feita associação automática.",
+                link_id=link_id, remuneration_id=salary_id,
+                competence=str(salary.get("competencia") or "") or None,
+            ))
         if sequence is None and link:
-            sequence = link.get("sequencia_cnis")
+            sequence = _sequence_number(link.get("sequencia_cnis"))
+
+        if link_id is not None and link is None:
+            findings.append(_finding(
+                "REMUNERACAO_VINCULO_NAO_ENCONTRADO", "BLOQUEIA_PREVIA",
+                "Remuneração aponta para vínculo inexistente",
+                "O identificador do vínculo associado à remuneração não foi encontrado entre os vínculos deste cliente. O registro foi preservado e não será associado a outro vínculo por aproximação.",
+                link_id=link_id, remuneration_id=salary_id,
+                sequence=sequence,
+                competence=str(salary.get("competencia") or "") or None,
+            ))
+        elif link is not None and raw_salary_sequence is not None:
+            linked_sequence = _sequence_number(link.get("sequencia_cnis"))
+            raw_sequence_number = _sequence_number(raw_salary_sequence)
+            if linked_sequence is not None and raw_sequence_number is not None and linked_sequence != raw_sequence_number:
+                findings.append(_finding(
+                    "SEQUENCIA_REMUNERACAO_DIVERGENTE", "BLOQUEIA_PREVIA",
+                    "Sequência da remuneração diverge do vínculo associado",
+                    f"A remuneração informa a sequência {raw_sequence_number}, mas o vínculo associado informa {linked_sequence}. Conferir o extrato original antes de utilizar este salário.",
+                    link_id=link_id, remuneration_id=salary_id,
+                    sequence=raw_sequence_number,
+                    competence=str(salary.get("competencia") or "") or None,
+                ))
+        elif link_id is None and raw_salary_sequence is not None and sequence is not None and sequence not in links_by_sequence:
+            findings.append(_finding(
+                "SEQUENCIA_REMUNERACAO_SEM_VINCULO", "CONFERIR",
+                "Sequência da remuneração sem vínculo correspondente",
+                "A remuneração informa uma sequência que não aparece nos vínculos importados. Pode haver trecho ausente no extrato ou registro de outra natureza; confira o PDF sem associar automaticamente.",
+                remuneration_id=salary_id, sequence=sequence,
+                competence=str(salary.get("competencia") or "") or None,
+            ))
         competence = str(salary.get("competencia") or "")
         try:
             valid_competence = bool(re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competence))
@@ -304,8 +370,14 @@ def auditar_registros_cnis(
                 competence=competence,
             ))
         if link:
-            start_month = str(link.get("data_inicio") or "")[:7]
-            end_month = str(link.get("data_fim") or "")[:7]
+            try:
+                start_month = date.fromisoformat(str(link.get("data_inicio") or "")).strftime("%Y-%m")
+            except (TypeError, ValueError):
+                start_month = ""
+            try:
+                end_month = date.fromisoformat(str(link.get("data_fim"))).strftime("%Y-%m") if link.get("data_fim") else ""
+            except (TypeError, ValueError):
+                end_month = ""
             if (start_month and competence < start_month) or (end_month and competence > end_month):
                 findings.append(_finding(
                     "COMPETENCIA_FORA_DO_PERIODO_DO_VINCULO", "BLOQUEIA_PREVIA",
@@ -335,9 +407,18 @@ def auditar_registros_cnis(
                     sequence=sequence, competence=competence, indicator=indicator,
                 ))
         by_competence[competence].append(salary)
-        by_link_competence[(link_id, competence, str(salary.get("tipo_lancamento") or "REMUNERACAO"))].append(salary)
+        launch_type = str(salary.get("tipo_lancamento") or "REMUNERACAO")
+        if link_id is not None:
+            association_kind, association_value = "VINCULO", str(link_id)
+        elif sequence is not None:
+            association_kind, association_value = "SEQUENCIA", str(sequence)
+        else:
+            association_kind = "REGISTRO_SEM_ASSOCIACAO"
+            association_value = str(salary_id if salary_id is not None else salary_index)
+        by_link_competence[(association_kind, association_value, competence, launch_type)].append(salary)
 
-    for (link_id, competence, launch_type), rows in by_link_competence.items():
+    for (association_kind, association_value, competence, launch_type), rows in by_link_competence.items():
+        link_id = int(association_value) if association_kind == "VINCULO" else None
         values = {
             int(row["valor_centavos"])
             for row in rows

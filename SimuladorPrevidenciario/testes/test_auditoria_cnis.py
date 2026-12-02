@@ -99,3 +99,75 @@ def test_auditoria_cliente_recupera_falhas_do_ocr_e_indicadores(tmp_path):
     assert "INDICADOR_CNIS_IREM_INDPEND" in codes
     assert "OCR_LINHAS_REJEITADAS" in codes
     assert "OCR_PAGINAS_NAO_PROCESSADAS" in codes
+
+
+
+def test_auditoria_nao_confunde_data_fim_invalida_com_inicio_ausente():
+    links = [{
+        "id": 41, "categoria": "COMUM",
+        "data_inicio": "2010-05-10", "data_fim": "31/12/2020",
+        "sequencia_cnis": 41,
+    }]
+    findings = auditar_registros_cnis(links, [])
+    codes = {item["codigo"] for item in findings}
+    assert "DATA_FIM_VINCULO_INVALIDA" in codes
+    assert "VINCULO_SEM_DATA_INICIO" not in codes
+    assert "PERIODO_VINCULO_INVERTIDO" not in codes
+
+
+def test_auditoria_detecta_remuneracao_orfa_e_sequencia_divergente():
+    links = [{
+        "id": 1, "categoria": "COMUM",
+        "data_inicio": "2020-01-01", "data_fim": "2022-12-31",
+        "sequencia_cnis": 10,
+    }]
+    salaries = [
+        {
+            "id": 1, "vinculo_id": 999, "sequencia_cnis": 99,
+            "competencia": "2021-01", "valor_centavos": 150000,
+        },
+        {
+            "id": 2, "vinculo_id": 1, "sequencia_cnis": 20,
+            "competencia": "2021-02", "valor_centavos": 160000,
+        },
+    ]
+    findings = auditar_registros_cnis(links, salaries)
+    by_code = {item["codigo"] for item in findings}
+    assert "REMUNERACAO_VINCULO_NAO_ENCONTRADO" in by_code
+    assert "SEQUENCIA_REMUNERACAO_DIVERGENTE" in by_code
+
+
+def test_auditoria_nao_cria_conflito_entre_sequencias_sem_vinculo_id():
+    salaries = [
+        {
+            "id": 11, "vinculo_id": None, "sequencia_cnis": 1,
+            "competencia": "2021-01", "valor_centavos": 100000,
+        },
+        {
+            "id": 12, "vinculo_id": None, "sequencia_cnis": 2,
+            "competencia": "2021-01", "valor_centavos": 200000,
+        },
+    ]
+    findings = auditar_registros_cnis([], salaries)
+    assert not any(
+        item["codigo"] == "SALARIOS_CONFLITANTES_NA_COMPETENCIA"
+        for item in findings
+    )
+    assert not any(
+        item["codigo"] == "POSSIVEL_REMUNERACAO_DUPLICADA"
+        for item in findings
+    )
+
+
+def test_auditoria_sinaliza_sequencia_sem_vinculo_sem_associar_por_aproximacao():
+    salaries = [{
+        "id": 21, "vinculo_id": None, "sequencia_cnis": 77,
+        "competencia": "2022-03", "valor_centavos": 180000,
+    }]
+    findings = auditar_registros_cnis([], salaries)
+    finding = next(
+        item for item in findings
+        if item["codigo"] == "SEQUENCIA_REMUNERACAO_SEM_VINCULO"
+    )
+    assert finding["severidade"] == "CONFERIR"
+    assert finding["remuneracao_id"] == 21

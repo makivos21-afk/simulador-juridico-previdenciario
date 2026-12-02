@@ -193,3 +193,13 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - A prévia automática preliminar pode usar, em memória, registros CNIS de confiança ALTA/MÉDIA sem indicadores ou inconsistências bloqueantes. Os dados continuam pendentes no banco; o status de revisão não é alterado. Registros de baixa confiança, sem salário, com indicador impeditivo ou inconsistência relevante permanecem fora da prévia automática.
 - A primeira filiação continua sem confirmação automática a partir de registros pendentes; a RMI permanece bloqueada. A auditoria e a prévia são auxiliares para revisão profissional, não prova de erro nem decisão do INSS.
 - Fundamentos e catálogo consultados: art. 29-A da Lei 8.213/1991; Anexo V da Portaria DIRBEN/INSS 990/2022, com alterações disponíveis no portal oficial do INSS. As descrições locais são parciais e identificam códigos ainda não catalogados.
+
+
+## Auditoria de integridade das associações CNIS — 02/12/2026 (0.9.1-dev)
+
+- As datas inicial e final do vínculo são validadas separadamente. Uma data final ilegível não transforma o vínculo em aberto nem gera, por engano, aviso de início ausente.
+- A checagem de remuneração agora identifica referência a vínculo inexistente, divergência entre sequência da remuneração e sequência do vínculo, sequência inválida e sequência sem vínculo correspondente.
+- O relatório não associa remuneração órfã a outro vínculo por semelhança ou proximidade. Casos sem vínculo são apenas sinalizados para conferência, quando há sequência CNIS disponível.
+- A detecção de salários conflitantes e duplicidades considera a associação por ID de vínculo ou, quando ausente, a sequência CNIS. Registros sem qualquer identificador não são agrupados artificialmente.
+- A competência da remuneração só é comparada com datas válidas do vínculo, evitando falsos alertas criados por datas malformadas.
+- Testes novos cobrem os casos acima e a preservação de registros. A prévia automática continua bloqueando associações inconsistentes; RMI permanece não homologada e indisponível.
