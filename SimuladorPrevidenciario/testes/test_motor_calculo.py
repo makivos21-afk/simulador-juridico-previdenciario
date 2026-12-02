@@ -787,3 +787,97 @@ def test_tema_1499_stf_impede_conclusao_definitiva_sobre_divisor_ec103():
     assert result["divisor_minimo_meses"] is None
     assert "RE 1.624.991" in result["fundamento"]
     assert "suspensão nacional" in result["observacao"]
+
+def _salarios_carencia_180_meses():
+    return [
+        Salario(f"{year:04d}-{month:02d}", 150000)
+        for year in range(2000, 2015)
+        for month in range(1, 13)
+    ]
+
+
+def _regra_por_nome(resultados, nome):
+    return next(item for item in resultados if item.regra == nome)
+
+
+def test_pedagio_50_aceita_mulher_acima_de_28_anos_sem_exigir_idade_minima():
+    der = "2023-12-31"
+    segurado = Segurado("1967-01-01", "F", "1991-05-13")
+    periodos = [Periodo("1991-05-13", der)]
+    resultados = avaliar_regras(
+        segurado, periodos, _salarios_carencia_180_meses(), der
+    )
+    regra = _regra_por_nome(resultados, "Transição — pedágio de 50%")
+
+    assert regra.elegivel is True
+    assert regra.idade_anos < 57
+    assert any("50%" in item for item in regra.observacoes)
+    assert any("Fator previdenciário não é calculado" in item for item in regra.observacoes)
+    assert regra.rmi_centavos is None
+
+
+def test_pedagio_50_rejeita_mulher_abaixo_de_28_anos_mesmo_com_tempo_futuro_suficiente():
+    der = "2026-12-01"
+    segurado = Segurado("1960-01-01", "F", "1992-05-13")
+    periodos = [Periodo("1992-05-13", der)]
+    resultados = avaliar_regras(
+        segurado, periodos, _salarios_carencia_180_meses(), der
+    )
+    regra = _regra_por_nome(resultados, "Transição — pedágio de 50%")
+
+    assert regra.elegivel is False
+    assert any("Tempo faltante em 12/11/2019" in item for item in regra.observacoes)
+
+
+def test_pedagio_50_rejeita_homem_abaixo_de_33_anos_na_data_da_reforma():
+    der = "2026-12-01"
+    segurado = Segurado("1960-01-01", "M", "1987-05-13")
+    periodos = [Periodo("1987-05-13", der)]
+    resultados = avaliar_regras(
+        segurado, periodos, _salarios_carencia_180_meses(), der
+    )
+    regra = _regra_por_nome(resultados, "Transição — pedágio de 50%")
+
+    assert regra.elegivel is False
+
+
+def test_pedagio_100_exige_idade_minima_de_57_anos_para_mulher():
+    der = "2023-11-13"
+    salaries = _salarios_carencia_180_meses()
+    periods = [Periodo("1991-11-13", der)]
+
+    elegivel = avaliar_regras(
+        Segurado("1966-11-13", "F", "1991-11-13"),
+        periods, salaries, der,
+    )
+    abaixo_idade = avaliar_regras(
+        Segurado("1966-11-14", "F", "1991-11-13"),
+        periods, salaries, der,
+    )
+    regra_elegivel = _regra_por_nome(elegivel, "Transição — pedágio de 100%")
+    regra_abaixo = _regra_por_nome(abaixo_idade, "Transição — pedágio de 100%")
+
+    assert regra_elegivel.elegivel is True
+    assert regra_elegivel.idade_anos == 57
+    assert regra_abaixo.elegivel is False
+    assert regra_elegivel.rmi_centavos is None
+
+
+def test_pedagio_100_exige_60_anos_para_homem_e_todo_o_tempo_faltante_em_dobro():
+    der = "2021-11-13"
+    salaries = _salarios_carencia_180_meses()
+    period = [Periodo("1985-11-13", der)]
+    eligible = avaliar_regras(
+        Segurado("1960-01-01", "M", "1985-11-13"),
+        period, salaries, der,
+    )
+    below_age = avaliar_regras(
+        Segurado("1961-11-14", "M", "1985-11-13"),
+        period, salaries, der,
+    )
+    rule_ok = _regra_por_nome(eligible, "Transição — pedágio de 100%")
+    rule_age = _regra_por_nome(below_age, "Transição — pedágio de 100%")
+
+    assert rule_ok.elegivel is True
+    assert rule_ok.idade_anos >= 60
+    assert rule_age.elegivel is False
