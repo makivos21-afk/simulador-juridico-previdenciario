@@ -713,7 +713,11 @@ def _parse_vinculos(text: str) -> list[Vinculo]:
 # Remunerações e contribuições
 # ---------------------------------------------------------------------------
 def _current_sequence_before(text: str, position: int) -> Optional[int]:
-    prefix = text[max(0, position - 700):position]
+    # Procura o último cabeçalho explícito em todo o texto anterior.
+    # Tabelas CNIS extensas podem ultrapassar 700 caracteres entre o cabeçalho
+    # do vínculo e suas últimas competências; limitar a janela perdia a sequência
+    # e deixava remunerações sem associação auditável.
+    prefix = text[:position]
     patterns = [
         r"(?i)(?:DETALHAMENTO\s+DE\s+REMUNERA[CÇ][OÕ]ES|CONTRIBUI[CÇ][OÕ]ES|REMUNERA[CÇ][OÕ]ES|RELA[CÇ][AÃ]O\s+PREVIDENCI[AÁ]RIA)\s*(?:[-–:]\s*)?SEQ\.?\s*(\d+)",
         r"(?i)SEQ\.?\s*(\d+)\s*(?:\n|\s)*(?:REMUNERA[CÇ][OÕ]ES|CONTRIBUI[CÇ][OÕ]ES)",
@@ -743,18 +747,35 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         # A competência deve ser preservada quando a linha pertence claramente
         # a uma tabela de remunerações/contribuições, mesmo sem valor legível.
         # O registro fica sem salário, com confiança baixa e revisão pendente.
-        context_start = max(0, start - 450)
-        context = _fold(text[context_start:start])
-        # A última seção identificada prevalece. O rótulo "Salário de
-        # Contribuição" pode aparecer como coluna dentro de "Remunerações";
-        # sozinho, ele não deve reclassificar a tabela inteira.
-        last_contribution_heading = context.rfind("CONTRIBUICOES")
-        last_remuneration_heading = context.rfind("REMUNERACOES")
+        # Mantém o contexto desde o último título de seção, e não apenas
+        # os 450 caracteres anteriores. Em extratos longos, o cabeçalho das
+        # colunas pode ficar muitas competências atrás da linha atual.
+        folded_prefix = _fold(text[:start])
+        last_contribution_heading = folded_prefix.rfind("CONTRIBUICOES")
+        last_remuneration_heading = folded_prefix.rfind("REMUNERACOES")
+        section_start = max(last_contribution_heading, last_remuneration_heading)
+        context = (
+            folded_prefix[section_start:]
+            if section_start >= 0
+            else folded_prefix[-450:]
+        )
+        # Alguns leiautes apresentam a tabela como "Detalhamento de
+        # Remunerações", mas as colunas são de contribuição. A combinação
+        # Data Pgto + Valor da Contribuição identifica esse caso mesmo quando
+        # uma das duas quantias não foi extraída; o valor isolado não pode
+        # ser promovido a salário de contribuição.
+        contribution_columns = (
+            "DATA PGTO" in context
+            and bool(re.search(r"\bVALOR\s+(?:DA\s+)?CONTRIB", context))
+        )
         has_section_heading = max(last_contribution_heading, last_remuneration_heading) >= 0
         is_contribution_table = (
-            last_contribution_heading > last_remuneration_heading
-            if has_section_heading
-            else ("DATA PGTO" in context or "SALARIO CONTRIB" in context)
+            contribution_columns
+            or (
+                last_contribution_heading > last_remuneration_heading
+                if has_section_heading
+                else ("DATA PGTO" in context or "SALARIO CONTRIB" in context)
+            )
         )
         is_remuneration_table = (
             last_remuneration_heading > last_contribution_heading
