@@ -2,6 +2,13 @@
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
 
+## Atualização 0.9.5-dev — relatório Excel estruturado da auditoria
+
+- A janela de auditoria passa a oferecer exportação XLSX, além do CSV, com aba de resumo por gravidade e aba detalhada dos achados.
+- A planilha detalhada possui filtros, cabeçalho congelado, colunas dimensionadas, quebra de linha, destaque visual de severidade e impressão em paisagem.
+- O relatório preserva código, descrição, vínculo, remuneração, sequência, competência, indicador, origem, documento, arquivo, páginas e trecho original quando disponíveis.
+- Os valores textuais são neutralizados contra interpretação como fórmulas; a exportação é local e não altera os registros originais.
+
 ## Atualização 0.9.4-dev — exportação da auditoria do CNIS
 
 - A janela de auditoria permite exportar os achados reais para CSV local compatível com Excel (UTF-8 com BOM e separador ponto e vírgula).

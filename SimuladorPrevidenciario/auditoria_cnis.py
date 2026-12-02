@@ -732,3 +732,153 @@ def exportar_auditoria_cnis_csv(
                 row[label] = _csv_audit_cell(finding.get(key))
             writer.writerow(row)
     return path
+
+
+def exportar_auditoria_cnis_xlsx(
+    findings: list[dict[str, Any]],
+    destino: str | Path,
+) -> Path:
+    """Gera relatório Excel local com resumo, filtros e rastreabilidade."""
+    if not isinstance(findings, list):
+        raise TypeError("A lista de achados da auditoria é inválida.")
+    if any(not isinstance(item, dict) for item in findings):
+        raise TypeError("Cada achado da auditoria deve ser um objeto de dados.")
+
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+        from openpyxl.worksheet.table import Table, TableStyleInfo
+        from openpyxl.utils import get_column_letter
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError("A biblioteca openpyxl é necessária para exportar o Excel.") from exc
+
+    path = Path(destino).expanduser()
+    workbook = Workbook()
+    summary = workbook.active
+    summary.title = "Resumo"
+    sheet = workbook.create_sheet("Auditoria CNIS")
+
+    navy = "1F4E78"
+    header_fill = PatternFill("solid", fgColor=navy)
+    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    thin_grey = Side(style="thin", color="D9E2F3")
+    severity_fills = {
+        "BLOQUEIA_PREVIA": PatternFill("solid", fgColor="FCE4D6"),
+        "PENDENCIA_OFICIAL": PatternFill("solid", fgColor="FFF2CC"),
+        "REVISAO_OBRIGATORIA": PatternFill("solid", fgColor="FFF2CC"),
+        "CONFERIR": PatternFill("solid", fgColor="DDEBF7"),
+        "INFORMATIVO": PatternFill("solid", fgColor="E2F0D9"),
+    }
+    headers = [label for label, _key in CSV_AUDIT_COLUMNS]
+    sheet.append(headers)
+    sheet.sheet_view.showGridLines = False
+    sheet.freeze_panes = "A2"
+    sheet.sheet_properties.tabColor = "4472C4"
+    widths = [21, 34, 42, 62, 16, 19, 17, 16, 20, 25, 18, 34, 19, 62]
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    for cell in sheet[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = Border(bottom=Side(style="medium", color="17365D"))
+    sheet.row_dimensions[1].height = 32
+
+    severity_counts: dict[str, int] = {
+        "BLOQUEIA_PREVIA": 0,
+        "PENDENCIA_OFICIAL": 0,
+        "REVISAO_OBRIGATORIA": 0,
+        "CONFERIR": 0,
+        "INFORMATIVO": 0,
+    }
+    for finding in findings:
+        severity = str(finding.get("severidade") or "CONFERIR")
+        severity_counts[severity] = severity_counts.get(severity, 0) + 1
+        # Todas as células são texto, nunca fórmulas vindas do CNIS.
+        row_values = [_csv_audit_cell(finding.get(key)) for _label, key in CSV_AUDIT_COLUMNS]
+        sheet.append(row_values)
+        row_number = sheet.max_row
+        row_fill = severity_fills.get(severity)
+        max_lines = 1
+        for cell in sheet[row_number]:
+            cell.number_format = "@"
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            cell.border = Border(bottom=thin_grey)
+            if row_fill:
+                cell.fill = row_fill
+            max_lines = max(max_lines, str(cell.value or "").count("\n") + 1)
+        sheet.row_dimensions[row_number].height = min(max(30, max_lines * 18), 120)
+
+    if findings:
+        table = Table(
+            displayName="TabelaAuditoriaCNIS",
+            ref=f"A1:{get_column_letter(len(headers))}{sheet.max_row}",
+        )
+        table.tableStyleInfo = TableStyleInfo(
+            name="TableStyleMedium2",
+            showFirstColumn=False,
+            showLastColumn=False,
+            showRowStripes=True,
+            showColumnStripes=False,
+        )
+        sheet.add_table(table)
+        sheet.auto_filter.ref = table.ref
+    else:
+        sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}1"
+        sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=len(headers))
+        empty = sheet.cell(2, 1, "Nenhum achado foi registrado nesta execução da auditoria.")
+        empty.font = Font(italic=True, color="666666")
+        empty.alignment = Alignment(wrap_text=True, vertical="center")
+        sheet.row_dimensions[2].height = 30
+
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.print_title_rows = "1:1"
+
+    summary.sheet_view.showGridLines = False
+    summary.sheet_properties.tabColor = "70AD47"
+    summary.merge_cells("A1:B1")
+    summary["A1"] = "Resumo da auditoria automática do CNIS"
+    summary["A1"].font = Font(size=16, bold=True, color=navy)
+    summary["A1"].alignment = Alignment(vertical="center")
+    summary.row_dimensions[1].height = 30
+    summary.merge_cells("A2:B2")
+    summary["A2"] = (
+        "Relatório de conferência. Os achados não corrigem dados nem constituem "
+        "reconhecimento definitivo de períodos ou direitos."
+    )
+    summary["A2"].font = Font(italic=True, color="595959")
+    summary["A2"].alignment = Alignment(wrap_text=True, vertical="top")
+    summary.row_dimensions[2].height = 34
+    summary["A4"] = "Total de achados"
+    summary["B4"] = len(findings)
+    summary["A4"].font = Font(bold=True)
+    summary["B4"].font = Font(bold=True, size=12, color=navy)
+    summary["A6"] = "Gravidade"
+    summary["B6"] = "Quantidade"
+    for cell in summary[6]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center")
+    severity_labels = (
+        ("BLOQUEIA_PREVIA", "Bloqueia prévia"),
+        ("PENDENCIA_OFICIAL", "Pendência oficial"),
+        ("REVISAO_OBRIGATORIA", "Revisão obrigatória"),
+        ("CONFERIR", "Conferir"),
+        ("INFORMATIVO", "Informativo"),
+    )
+    for row, (code, label) in enumerate(severity_labels, start=7):
+        summary.cell(row, 1, label)
+        summary.cell(row, 2, severity_counts.get(code, 0))
+        summary.cell(row, 1).fill = severity_fills[code]
+        summary.cell(row, 2).fill = severity_fills[code]
+    summary.column_dimensions["A"].width = 34
+    summary.column_dimensions["B"].width = 18
+    summary.freeze_panes = "A6"
+    workbook.properties.title = "Auditoria automática do CNIS"
+    workbook.properties.subject = "Relatório local de inconsistências e rastreabilidade"
+    workbook.properties.creator = "Simulador Jurídico Previdenciário"
+    workbook.save(path)
+    return path

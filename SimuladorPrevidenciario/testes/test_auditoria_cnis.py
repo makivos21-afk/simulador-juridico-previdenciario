@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from database import Database
-from auditoria_cnis import auditar_cnis_cliente, auditar_registros_cnis, exportar_auditoria_cnis_csv
+from auditoria_cnis import auditar_cnis_cliente, auditar_registros_cnis, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx
 
 
 def test_auditoria_separa_indicadores_oficiais_pendencia_e_alerta():
@@ -328,4 +328,74 @@ def test_exportacao_auditoria_csv_rejeita_estrutura_invalida(tmp_path):
     destination = tmp_path / "nao-criar.csv"
     with pytest.raises(TypeError):
         exportar_auditoria_cnis_csv([None], destination)
+    assert not destination.exists()
+
+
+
+def test_exportacao_auditoria_xlsx_cria_resumo_filtros_e_destaque(tmp_path):
+    from openpyxl import load_workbook
+
+    findings = [
+        {
+            "severidade": "BLOQUEIA_PREVIA",
+            "codigo": "SALARIO_CONTRIBUICAO_AUSENTE",
+            "titulo": "Salário ausente",
+            "descricao": "Conferir documento original",
+            "vinculo_id": 4,
+            "competencia": "2020-03",
+            "arquivo_origem": "CNIS fictício.pdf",
+            "paginas_origem": [2, 5],
+            "trecho_origem": "=HYPERLINK(\"https://exemplo.invalid\",\"abrir\")",
+        },
+        {
+            "severidade": "INFORMATIVO",
+            "codigo": "VINCULOS_CONCOMITANTES",
+            "titulo": "Vínculos concomitantes",
+            "descricao": "A concomitância pode ser legítima.",
+        },
+    ]
+    before = [dict(item) for item in findings]
+    destination = tmp_path / "auditoria.xlsx"
+
+    result = exportar_auditoria_cnis_xlsx(findings, destination)
+
+    assert result == destination
+    workbook = load_workbook(destination, data_only=False)
+    assert workbook.sheetnames == ["Resumo", "Auditoria CNIS"]
+    summary = workbook["Resumo"]
+    assert summary["B4"].value == 2
+    assert summary["B7"].value == 1
+    assert summary["B11"].value == 1
+    sheet = workbook["Auditoria CNIS"]
+    assert sheet.freeze_panes == "A2"
+    assert "TabelaAuditoriaCNIS" in sheet.tables
+    assert sheet.auto_filter.ref == "A1:N3"
+    assert sheet["A2"].value == "BLOQUEIA_PREVIA"
+    assert sheet["A2"].fill.fgColor.rgb.endswith("FCE4D6")
+    assert sheet["N2"].value.startswith("'=HYPERLINK(")
+    assert sheet["N2"].data_type == "s"
+    assert findings == before
+    workbook.close()
+
+
+def test_exportacao_auditoria_xlsx_vazia_cria_resumo_sem_tabela(tmp_path):
+    from openpyxl import load_workbook
+
+    destination = tmp_path / "auditoria_sem_achados.xlsx"
+    exportar_auditoria_cnis_xlsx([], destination)
+
+    workbook = load_workbook(destination, data_only=False)
+    assert workbook["Resumo"]["B4"].value == 0
+    sheet = workbook["Auditoria CNIS"]
+    assert "TabelaAuditoriaCNIS" not in sheet.tables
+    assert "Nenhum achado" in sheet["A2"].value
+    workbook.close()
+
+
+def test_exportacao_auditoria_xlsx_rejeita_estrutura_invalida(tmp_path):
+    import pytest
+
+    destination = tmp_path / "auditoria_invalida.xlsx"
+    with pytest.raises(TypeError):
+        exportar_auditoria_cnis_xlsx([None], destination)
     assert not destination.exists()
