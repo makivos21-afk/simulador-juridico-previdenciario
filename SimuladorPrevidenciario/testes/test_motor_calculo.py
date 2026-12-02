@@ -624,3 +624,22 @@ def test_fator_previdenciario_rgps_exige_dados_validos():
         fator_previdenciario_rgps(
             1000, Decimal("60"), Decimal("0"), "M"
         )
+
+def test_fator_previdenciario_rgps_usa_alicota_legal_fixa_e_decimais_seguros():
+    dias = int(30 * 365.2425)
+    fator_float = fator_previdenciario_rgps(
+        dias, 58.5, 25.0, "F"
+    )
+    fator_decimal = fator_previdenciario_rgps(
+        dias, Decimal("58.5"), Decimal("25.0"), "F"
+    )
+    assert fator_float == fator_decimal
+
+    with pytest.raises(ValueError, match="Idade deve ser"):
+        fator_previdenciario_rgps(
+            dias, Decimal("-1"), Decimal("25"), "M"
+        )
+    with pytest.raises(ValueError, match="finita"):
+        fator_previdenciario_rgps(
+            dias, Decimal("60"), Decimal("Infinity"), "M"
+        )
