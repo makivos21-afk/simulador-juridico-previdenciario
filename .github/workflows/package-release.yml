@@ -1,4 +1,4 @@
-name: Pacotes de instalação
+name: Pacotes e smoke test de instalação
 
 # Evita empilhar instaladores de commits antigos; mantém o pacote mais recente da branch.
 concurrency:
@@ -43,6 +43,16 @@ jobs:
             $version = "0.8.0-dev"
           }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Conferir versão do aplicativo
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -ne "tag") {
+            $sourceLine = Get-Content "SimuladorPrevidenciario/app.py" | Where-Object { $_.StartsWith("APP_VERSION = ") }
+            $sourceVersion = $sourceLine.Split([char]34)[1]
+            if (-not $sourceVersion -or $sourceVersion -ne $env:APP_VERSION) {
+              throw "A versão do instalador não coincide com APP_VERSION do aplicativo."
+            }
+          }
       - name: Instalar Inno Setup 6
         run: choco install innosetup --yes --no-progress
       - name: Compilar instalador Windows
