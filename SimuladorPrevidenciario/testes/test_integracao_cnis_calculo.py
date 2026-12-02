@@ -114,8 +114,11 @@ def test_vinculo_mais_antigo_pendente_impede_confirmar_primeira_filiacao_posteri
         if item.regra == "Regra permanente — aposentadoria urbana por idade (art. 19)"
     )
     assert any(
-        "20 anos" in warning
-        and "não identificada/Posterior" in warning
+        "primeira filiação ao RGPS após 12/11/2019" in warning
+        for warning in permanent.observacoes
+    )
+    assert any(
+        "tempo mínimo: 20 anos" in warning
         for warning in permanent.observacoes
     )
 
