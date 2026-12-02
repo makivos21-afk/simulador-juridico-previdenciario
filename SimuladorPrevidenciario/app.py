@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.5.0-dev"
+APP_VERSION = "0.5.1-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -60,6 +60,46 @@ PBC_MARCO_OPCOES = {
 }
 PBC_MARCO_ROTULOS = {value: label for label, value in PBC_MARCO_OPCOES.items()}
 
+
+SEM_VINCULO_ASSOCIADO = "— Sem vínculo associado —"
+
+
+def build_vinculo_association_options(
+    vinculos: list[dict[str, Any]],
+    selected_vinculo_id: Optional[int] = None,
+) -> tuple[list[str], dict[str, Optional[int]], str]:
+    """Monta opções de vínculo para uma remuneração sem perder associações antigas."""
+    options = [SEM_VINCULO_ASSOCIADO]
+    option_to_id: dict[str, Optional[int]] = {SEM_VINCULO_ASSOCIADO: None}
+    selected = SEM_VINCULO_ASSOCIADO
+    current_id = int(selected_vinculo_id) if selected_vinculo_id is not None else None
+
+    for link in vinculos:
+        link_id = int(link["id"])
+        employer = str(link.get("empregador") or link.get("categoria") or "Vínculo sem identificação").strip()
+        start_raw = str(link.get("data_inicio") or "")
+        end_raw = str(link.get("data_fim") or "")
+        try:
+            start = date.fromisoformat(start_raw).strftime("%d/%m/%Y")
+        except ValueError:
+            start = start_raw or "início não informado"
+        try:
+            end = date.fromisoformat(end_raw).strftime("%d/%m/%Y") if end_raw else "em aberto"
+        except ValueError:
+            end = end_raw
+        label = f"#{link_id} — {employer} ({start} a {end})"
+        options.append(label)
+        option_to_id[label] = link_id
+        if link_id == current_id:
+            selected = label
+
+    if current_id is not None and selected == SEM_VINCULO_ASSOCIADO:
+        missing_label = f"ID {current_id} — vínculo não localizado; corrija a associação"
+        options.append(missing_label)
+        option_to_id[missing_label] = current_id
+        selected = missing_label
+
+    return options, option_to_id, selected
 
 
 def codigo_marco_pbc(selecao: Any) -> str:
@@ -1086,10 +1126,10 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Simular complemento até 20%", command=self._simulate_contribution_completion).pack(side="left")
         self.rem_tree = self._tree(page, [
-            ("id", "ID", 45), ("competencia", "Competência", 100), ("pagamento", "Data Pgto.", 105),
-            ("contribuicao", "Contribuição", 120), ("aliquota", "Alíquota", 75),
-            ("categoria", "Categoria", 130), ("salario", "Salário de contribuição", 150),
-            ("indicadores", "Indicadores", 130), ("tipo", "Tipo", 110), ("ce", "C/E", 50), ("status", "Validação", 130),
+            ("id", "ID", 45), ("competencia", "Competência", 95), ("vinculo", "Vínculo associado", 175),
+            ("pagamento", "Data Pgto.", 100), ("contribuicao", "Contribuição", 115), ("aliquota", "Alíquota", 70),
+            ("categoria", "Categoria", 125), ("salario", "Salário de contribuição", 145),
+            ("indicadores", "Indicadores", 120), ("tipo", "Tipo", 105), ("ce", "C/E", 45), ("status", "Validação", 125),
         ], height=16)
         self.rem_tree.tag_configure("pending", background="#FFF7E6")
         self.rem_tree.tag_configure("included", background="#EAF7F0")
@@ -1103,15 +1143,28 @@ class PrevidenciarioApp:
         if not self.selected_client_id:
             return
         with self.db.connection() as conn:
-            rows = conn.execute("SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (self.selected_client_id,)).fetchall()
+            rows = conn.execute(
+                """SELECT r.*, v.empregador AS associado_empregador, v.categoria AS associado_categoria
+                   FROM remuneracoes r
+                   LEFT JOIN vinculos v ON v.id=r.vinculo_id AND v.cliente_id=r.cliente_id
+                   WHERE r.cliente_id=? ORDER BY r.competencia, r.id""",
+                (self.selected_client_id,),
+            ).fetchall()
         for row in rows:
+            if row["vinculo_id"] is None:
+                linked_label = "Não associado"
+            elif row["associado_empregador"] or row["associado_categoria"]:
+                linked_name = row["associado_empregador"] or row["associado_categoria"]
+                linked_label = f"#{row['vinculo_id']} — {linked_name}"
+            else:
+                linked_label = f"Vínculo #{row['vinculo_id']} não localizado"
             keep = not bool(row["descartar"])
             salary_missing = bool(row["salario_contribuicao_ausente"])
             status_label = remuneration_validation_label(row["status_validacao"], salary_missing)
             is_fully_reviewed = row["status_validacao"] == "REVISADO" and not salary_missing
             row_tag = "included" if keep and is_fully_reviewed else "pending"
             tree.insert("", "end", iid=str(row["id"]), values=(
-                row["id"], row["competencia"], row["data_pagamento"] or "—",
+                row["id"], row["competencia"], linked_label, row["data_pagamento"] or "—",
                 money(row["valor_contribuicao_centavos"]),
                 (f"{int(row['aliquota_bps']) / 100:.2f}%".replace(".", ",") if row["aliquota_bps"] is not None else "—"),
                 row["categoria_contribuicao"] or "—",
@@ -1130,8 +1183,23 @@ class PrevidenciarioApp:
         return dict(row) if row else None
 
     def _remuneracao_dialog(self, initial: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+        if not self.selected_client_id:
+            return None
+        client_id = int(self.selected_client_id)
+        with self.db.connection() as conn:
+            link_rows = conn.execute(
+                """SELECT id, empregador, categoria, data_inicio, data_fim
+                   FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id""",
+                (client_id,),
+            ).fetchall()
+        options, option_to_id, selected_option = build_vinculo_association_options(
+            [dict(row) for row in link_rows],
+            (initial or {}).get("vinculo_id"),
+        )
         fields = [
             {"key": "competencia", "label": "Competência", "hint": "Formato AAAA-MM."},
+            {"key": "vinculo_opcao", "label": "Vínculo associado", "type": "combo", "values": options,
+             "hint": "Associe manualmente somente após conferir a origem desta competência."},
             {"key": "data_pagamento", "label": "Data de pagamento", "hint": "Formato AAAA-MM-DD, se disponível."},
             {"key": "valor_contribuicao", "label": "Valor da contribuição", "hint": "Ex.: 165,00"},
             {"key": "aliquota_percentual", "label": "Alíquota (%)", "hint": "Ex.: 5, 11 ou 20. A alíquota válida depende da categoria e da competência."},
@@ -1143,8 +1211,21 @@ class PrevidenciarioApp:
             {"key": "descartar", "label": "Descartar na simulação", "type": "check", "check_text": "E — excluir da simulação"},
             {"key": "observacoes", "label": "Observações", "type": "text"},
         ]
-        dialog = FormDialog(self.root, "Editar competência" if initial else "Adicionar competência", fields, initial or {"tipo_lancamento": "REMUNERACAO"})
+        form_initial = dict(initial or {"tipo_lancamento": "REMUNERACAO"})
+        form_initial["vinculo_opcao"] = selected_option
+        dialog = FormDialog(self.root, "Editar competência" if initial else "Adicionar competência", fields, form_initial)
         self.root.wait_window(dialog)
+        if not dialog.result:
+            return None
+        selected_label = str(dialog.result.pop("vinculo_opcao", SEM_VINCULO_ASSOCIADO))
+        if selected_label not in option_to_id:
+            messagebox.showerror("Associação inválida", "Selecione um vínculo da lista ou deixe a competência sem associação.", parent=self.root)
+            return None
+        try:
+            dialog.result["vinculo_id"] = self.db.validate_client_vinculo(client_id, option_to_id[selected_label])
+        except ValueError as exc:
+            messagebox.showerror("Associação inválida", str(exc), parent=self.root)
+            return None
         return dialog.result
 
     def _add_remuneracao(self) -> None:
@@ -1164,6 +1245,7 @@ class PrevidenciarioApp:
             contribution = Database.money_to_cents(contribution_raw) if contribution_raw else None
             aliquota_bps = percentage_to_basis_points(str(data.get("aliquota_percentual", "")))
             now = Database._now()
+            vinculo_id = self.db.validate_client_vinculo(self.selected_client_id, data.get("vinculo_id"))
             with self.db.connection() as conn:
                 cursor = conn.execute(
                     """INSERT INTO remuneracoes
@@ -1171,8 +1253,8 @@ class PrevidenciarioApp:
                         status_validacao, descartar, salario_contribuicao_ausente, observacoes,
                         criado_em, atualizado_em, data_pagamento, valor_contribuicao_centavos, tipo_lancamento,
                         aliquota_bps, categoria_contribuicao, plano_contribuicao)
-                       VALUES (?, NULL, ?, ?, ?, 'MANUAL', 'PENDENTE_CONFERENCIA', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (self.selected_client_id, comp, salary, str(data.get("indicador_cnis", "")).strip() or None,
+                       VALUES (?, ?, ?, ?, ?, 'MANUAL', 'PENDENTE_CONFERENCIA', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (self.selected_client_id, vinculo_id, comp, salary, str(data.get("indicador_cnis", "")).strip() or None,
                      int(bool(data.get("descartar"))), str(data.get("observacoes", "")).strip() or None,
                      now, now, payment, contribution, str(data.get("tipo_lancamento", "REMUNERACAO")),
                      aliquota_bps, str(data.get("categoria_contribuicao", "")).strip() or None,
@@ -1213,6 +1295,7 @@ class PrevidenciarioApp:
             aliquota_bps = percentage_to_basis_points(str(data.get("aliquota_percentual", "")))
             update = {
                 "competencia": comp,
+                "vinculo_id": self.db.validate_client_vinculo(self.selected_client_id, data.get("vinculo_id")),
                 "data_pagamento": payment,
                 "valor_centavos": salary,
                 "salario_contribuicao_ausente": int(salary_missing),

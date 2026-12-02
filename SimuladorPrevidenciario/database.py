@@ -1081,6 +1081,26 @@ class Database:
             if cursor.rowcount == 0:
                 raise LookupError("Cliente não encontrado.")
 
+    def validate_client_vinculo(self, client_id: int, vinculo_id: Optional[int]) -> Optional[int]:
+        """Confere que o vínculo escolhido pertence ao cliente antes de associar remuneração."""
+        if vinculo_id is None or str(vinculo_id).strip() == "":
+            return None
+        try:
+            link_id = int(vinculo_id)
+            owner_id = int(client_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Identificador de cliente ou vínculo inválido.") from exc
+        if link_id <= 0 or owner_id <= 0:
+            raise ValueError("Identificador de cliente ou vínculo inválido.")
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM vinculos WHERE id=? AND cliente_id=?",
+                (link_id, owner_id),
+            ).fetchone()
+        if row is None:
+            raise ValueError("O vínculo selecionado não pertence ao cliente atual ou não existe. Escolha um vínculo deste cliente ou deixe sem associação.")
+        return link_id
+
     def save_calculation(
         self,
         client_id: int,

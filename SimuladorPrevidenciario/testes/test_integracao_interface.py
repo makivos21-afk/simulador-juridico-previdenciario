@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label
+from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1438,3 +1438,48 @@ def test_relatorio_pdf_comparacao_rejeita_resultado_persistido_ou_menos_de_dois_
             {"dados_gravados": False, "cenarios": []},
             tmp_path / "invalido-poucos-cenarios.pdf",
         )
+
+
+
+def test_opcoes_de_associacao_manual_preservam_vinculo_atual_e_estado_sem_vinculo() -> None:
+    links = [
+        {"id": 7, "empregador": "EMPRESA A", "categoria": "COMUM", "data_inicio": "2000-01-01", "data_fim": "2005-12-31"},
+        {"id": 8, "empregador": "EMPRESA B", "categoria": "COMUM", "data_inicio": "2006-01-01", "data_fim": None},
+    ]
+    options, mapping, selected = build_vinculo_association_options(links, 8)
+
+    assert options[0] == SEM_VINCULO_ASSOCIADO
+    assert mapping[SEM_VINCULO_ASSOCIADO] is None
+    assert selected in options
+    assert mapping[selected] == 8
+    assert "EMPRESA B" in selected and "em aberto" in selected
+
+    empty_options, empty_mapping, empty_selected = build_vinculo_association_options([], None)
+    assert empty_options == [SEM_VINCULO_ASSOCIADO]
+    assert empty_mapping[empty_selected] is None
+
+
+def test_validacao_de_associacao_impede_vinculo_de_outro_cliente(tmp_path: Path) -> None:
+    db = Database(tmp_path / "associacao-vinculo.sqlite3")
+    db.initialize(seed=False)
+    first_client = db.add_client(
+        nome="Cliente Um", cpf="12345678901", data_nascimento="1965-04-23", sexo="M"
+    )
+    second_client = db.add_client(
+        nome="Cliente Dois", cpf="12345678902", data_nascimento="1966-04-23", sexo="F"
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos (cliente_id, categoria, empregador, data_inicio, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPRESA TESTE', '2000-01-01', ?, ?)""",
+            (first_client, now, now),
+        )
+        link_id = int(cursor.lastrowid)
+
+    assert db.validate_client_vinculo(first_client, link_id) == link_id
+    assert db.validate_client_vinculo(first_client, None) is None
+    with pytest.raises(ValueError, match="não pertence ao cliente atual"):
+        db.validate_client_vinculo(second_client, link_id)
+    with pytest.raises(ValueError, match="não pertence ao cliente atual"):
+        db.validate_client_vinculo(first_client, link_id + 999)

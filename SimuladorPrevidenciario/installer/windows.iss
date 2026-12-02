@@ -2,7 +2,7 @@
   #if GetEnv("APP_VERSION") != ""
     #define AppVersion GetEnv("APP_VERSION")
   #else
-    #define AppVersion "0.5.0-dev"
+    #define AppVersion "0.5.1-dev"
   #endif
 #endif
 

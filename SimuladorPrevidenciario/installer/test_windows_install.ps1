@@ -14,6 +14,7 @@ if (Test-Path $DataRoot) {
 
 $InstallRoot = Join-Path $env:RUNNER_TEMP ("SJP-Install-Smoke-" + [guid]::NewGuid().ToString("N"))
 $AppName = "Simulador Jurídico Previdenciário"
+$CurrentAppVersion = if ($env:APP_VERSION) { $env:APP_VERSION } else { "0.5.1-dev" }
 $AppExe = Join-Path $InstallRoot "SimuladorJuridicoPrevidenciario.exe"
 $Uninstaller = Join-Path $InstallRoot "unins000.exe"
 $Marker = Join-Path $DataRoot "ci-preserve-data-smoke-test.txt"
@@ -156,10 +157,10 @@ try {
     Assert-TestDatabase
     $dbHashBeforeReinstall = (Get-FileHash -LiteralPath $DataDb -Algorithm SHA256).Hash
 
-    Write-Host "Atualizando de 0.4.9 para 0.5.0-dev sobre a instalação existente."
+    Write-Host "Atualizando de 0.4.9 para $CurrentAppVersion sobre a instalação existente."
     $process = Start-Process -FilePath $Installer -ArgumentList $installArgs -Wait -PassThru
     if ($process.ExitCode -ne 0) {
-        throw "A atualização 0.4.9 para 0.5.0-dev terminou com código $($process.ExitCode)."
+        throw "A atualização 0.4.9 para $CurrentAppVersion terminou com código $($process.ExitCode)."
     }
     if (-not (Test-Path $AppExe) -or -not (Test-Path $Uninstaller)) {
         throw "A atualização removeu ou deixou de criar os arquivos principais do programa."
@@ -171,8 +172,8 @@ try {
     $updatedEntry = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
         Where-Object { $_.DisplayName -like "$AppName*" } |
         Select-Object -First 1
-    if (-not $updatedEntry -or $updatedEntry.DisplayVersion -ne "0.5.0-dev") {
-        throw "O registro do Windows não foi atualizado para a versão 0.5.0-dev."
+    if (-not $updatedEntry -or $updatedEntry.DisplayVersion -ne $CurrentAppVersion) {
+        throw "O registro do Windows não foi atualizado para a versão $CurrentAppVersion."
     }
     Assert-TestDatabase
     $dbHashAfterReinstall = (Get-FileHash -LiteralPath $DataDb -Algorithm SHA256).Hash
@@ -221,7 +222,7 @@ try {
         throw "O atalho do Menu Iniciar permaneceu após a desinstalação."
     }
 
-    Write-Host "SUCESSO: atualização 0.4.9 para 0.5.0-dev e desinstalação preservaram o banco SQLite fictício e os dados por padrão."
+    Write-Host "SUCESSO: atualização 0.4.9 para $CurrentAppVersion e desinstalação preservaram o banco SQLite fictício e os dados por padrão."
 }
 finally {
     # O runner é descartável. Remove apenas os artefatos criados por este teste;

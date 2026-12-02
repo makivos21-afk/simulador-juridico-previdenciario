@@ -83,3 +83,9 @@ A versão final de produção só deve ser considerada liberada após: testes at
 - Pacote offline de dados oficiais gerado: INPC 1994-07 a 2026-10; salário mínimo e teto RGPS 1994-07 a 2026-12, com manifesto e checksums.
 
 O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi aplicado ao banco local do computador do usuário. Os fatores de atualização mensal do MPS não estão incluídos e seguem em trilha separada.
+
+
+## Atualização funcional — 02/12/2026
+
+- Revisão manual de remunerações: a tela de competências passa a exibir o vínculo associado e permite ao advogado escolher, corrigir ou remover a associação ao editar/inserir uma competência. A lista contém apenas vínculos do cliente selecionado; a camada de banco valida novamente a titularidade antes de gravar. A alteração integra o histórico auditável de antes/depois. Remunerações sem vínculo reconhecido continuam preservadas sem associação automática indevida.
+- Próxima versão de desenvolvimento do pacote: 0.5.1-dev. O teste de atualização do instalador passou a comparar a versão-base 0.4.9 com a versão corrente informada pelo workflow.
