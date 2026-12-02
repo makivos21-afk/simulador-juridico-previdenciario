@@ -32,6 +32,11 @@ def comparar_cenarios_por_data(
             raise ValueError(f"Data de cenário inválida: {value!r}. Use AAAA-MM-DD.")
         if parsed < date.fromisoformat(client["data_nascimento"]):
             raise ValueError("A data do cenário não pode ser anterior ao nascimento.")
+        if client.get("der") and parsed < date.fromisoformat(client["der"]):
+            raise ValueError(
+                "A data do cenário não pode ser anterior à DER cadastrada. "
+                "Ajuste a DER de referência antes de simular um cenário histórico."
+            )
         normalized.append(iso)
     if len(set(normalized)) != len(normalized):
         raise ValueError("As datas dos cenários devem ser diferentes.")
