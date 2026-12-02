@@ -157,3 +157,14 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - A nova seção usa os mesmos dados e status produzidos pela integração do aplicativo, evitando um relatório divergente da tela.
 - Foi acrescentado teste que gera o PDF, extrai seu texto e confirma a presença dos quatro checklists e do aviso de não reconhecimento automático.
 - A versão do aplicativo e os workflows de pacote passam a usar 0.8.1-dev. A emissão de RMI permanece bloqueada.
+
+
+## Cadastro técnico de atividade especial — 02/12/2026 (0.8.2-dev)
+
+- Adicionado registro de múltiplos documentos técnicos por vínculo: PPP, LTCAT, formulários antigos, laudos judiciais, PGR, PPRA e outros.
+- Para cada documento, o aplicativo organiza identificação, emissor, data e período analisado, agente informado, critério qualitativo/quantitativo, intensidade/concentração, unidade, metodologia, habitualidade/permanência, informação sobre EPI/EPC e responsável técnico.
+- A conferência chamada **METADADOS_CONFERIDOS** significa somente que os campos transcritos foram verificados no documento; não significa exposição comprovada, enquadramento especial, reconhecimento de tempo ou carência.
+- PGR e PPRA aparecem como registros de apoio, não como substitutos automáticos do PPP/LTCAT.
+- Banco atualizado por migração aditiva para o schema 11, sem apagar dados anteriores. Inclusão, alteração e exclusão dos registros deixam trilha de auditoria antes/depois; cada documento pertence a um vínculo e é removido com ele.
+- A etapa é documental e preparatória. Não altera o motor, não soma dias e não libera RMI.
+- Referências oficiais consultadas: [Lei 8.213/1991, arts. 57 e 58](https://www.planalto.gov.br/ccivil_03/leis/l8213compilado.htm); [Decreto 3.048/1999, arts. 65 e 68](https://www.planalto.gov.br/ccivil_03/decreto/d3048compilado.htm); [INSS — Aposentadoria Especial](https://www.gov.br/inss/pt-br/direitos-e-deveres/aposentadorias/aposentadoria-especial-1); [Ministério do Trabalho — FAQ PGR/LTCAT/PPP](https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/inspecao-do-trabalho/pgr/faq-perguntas-e-respostas-gro-e-pgr-da-nr-01.pdf).

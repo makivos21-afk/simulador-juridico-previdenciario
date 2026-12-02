@@ -57,7 +57,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 DATA_ACESSO = "2026-12-01"
 
 
@@ -547,6 +547,36 @@ CREATE TABLE IF NOT EXISTS historico_alteracoes (
     alterado_em         TEXT NOT NULL,
     usuario             TEXT
 );
+
+
+CREATE TABLE IF NOT EXISTS documentos_atividade_especial (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    vinculo_id          INTEGER NOT NULL,
+    tipo_documento      TEXT NOT NULL CHECK (tipo_documento IN ('PPP', 'LTCAT', 'FORMULARIO_ANTIGO', 'LAUDO_JUDICIAL', 'PGR', 'PPRA', 'OUTRO')),
+    identificacao       TEXT NOT NULL,
+    emissor             TEXT,
+    data_emissao        TEXT,
+    periodo_inicio      TEXT,
+    periodo_fim         TEXT,
+    agente_nocivo       TEXT,
+    criterio_avaliacao  TEXT NOT NULL DEFAULT 'NAO_INFORMADO' CHECK (criterio_avaliacao IN ('NAO_INFORMADO', 'QUANTITATIVO', 'QUALITATIVO')),
+    intensidade_concentracao TEXT,
+    unidade_medida      TEXT,
+    metodologia         TEXT,
+    exposicao_habitual_permanente TEXT NOT NULL DEFAULT 'NAO_INFORMADO' CHECK (exposicao_habitual_permanente IN ('NAO_INFORMADO', 'SIM', 'NAO')),
+    epi_epc_resumo      TEXT,
+    responsavel_tecnico TEXT,
+    registro_profissional TEXT,
+    status_conferencia  TEXT NOT NULL DEFAULT 'PENDENTE' CHECK (status_conferencia IN ('PENDENTE', 'METADADOS_CONFERIDOS', 'DIVERGENCIA')),
+    observacoes         TEXT,
+    criado_em           TEXT NOT NULL,
+    atualizado_em       TEXT NOT NULL,
+    FOREIGN KEY (vinculo_id) REFERENCES vinculos(id) ON DELETE CASCADE,
+    CHECK (periodo_inicio IS NULL OR periodo_fim IS NULL OR periodo_fim >= periodo_inicio)
+);
+
+CREATE INDEX IF NOT EXISTS idx_documentos_especial_vinculo
+    ON documentos_atividade_especial (vinculo_id, periodo_inicio, id);
 
 CREATE INDEX IF NOT EXISTS idx_vinculos_cliente_datas
     ON vinculos (cliente_id, data_inicio, data_fim);
@@ -1200,6 +1230,201 @@ class Database:
             "ignoradas_salario_ausente": missing_salary,
             "ids_atualizados": updated_ids,
         }
+
+    # ------------------------------------------------------------------
+    # Documentação técnica de atividade especial (registro, não enquadramento)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _normalize_special_document_fields(fields: dict[str, Any]) -> dict[str, Any]:
+        allowed = {
+            "tipo_documento", "identificacao", "emissor", "data_emissao",
+            "periodo_inicio", "periodo_fim", "agente_nocivo", "criterio_avaliacao",
+            "intensidade_concentracao", "unidade_medida", "metodologia",
+            "exposicao_habitual_permanente", "epi_epc_resumo", "responsavel_tecnico",
+            "registro_profissional", "status_conferencia", "observacoes",
+        }
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Campos de documento especial não permitidos: {', '.join(sorted(unknown))}")
+
+        defaults: dict[str, Any] = {
+            "tipo_documento": "PPP",
+            "identificacao": "",
+            "emissor": None,
+            "data_emissao": None,
+            "periodo_inicio": None,
+            "periodo_fim": None,
+            "agente_nocivo": None,
+            "criterio_avaliacao": "NAO_INFORMADO",
+            "intensidade_concentracao": None,
+            "unidade_medida": None,
+            "metodologia": None,
+            "exposicao_habitual_permanente": "NAO_INFORMADO",
+            "epi_epc_resumo": None,
+            "responsavel_tecnico": None,
+            "registro_profissional": None,
+            "status_conferencia": "PENDENTE",
+            "observacoes": None,
+        }
+        defaults.update(fields)
+        text_fields = allowed - {"data_emissao", "periodo_inicio", "periodo_fim"}
+        clean: dict[str, Any] = {}
+        for key in text_fields:
+            value = defaults.get(key)
+            clean[key] = str(value).strip() if value is not None and str(value).strip() else None
+
+        clean["tipo_documento"] = str(clean["tipo_documento"] or "").upper()
+        clean["identificacao"] = str(clean["identificacao"] or "").strip()
+        clean["criterio_avaliacao"] = str(clean["criterio_avaliacao"] or "NAO_INFORMADO").upper()
+        clean["exposicao_habitual_permanente"] = str(
+            clean["exposicao_habitual_permanente"] or "NAO_INFORMADO"
+        ).upper()
+        clean["status_conferencia"] = str(clean["status_conferencia"] or "PENDENTE").upper()
+
+        allowed_types = {"PPP", "LTCAT", "FORMULARIO_ANTIGO", "LAUDO_JUDICIAL", "PGR", "PPRA", "OUTRO"}
+        if clean["tipo_documento"] not in allowed_types:
+            raise ValueError("Tipo de documento técnico inválido.")
+        if not clean["identificacao"]:
+            raise ValueError("Informe a identificação do documento (nome, número ou referência).")
+        if clean["criterio_avaliacao"] not in {"NAO_INFORMADO", "QUANTITATIVO", "QUALITATIVO"}:
+            raise ValueError("Critério de avaliação inválido.")
+        if clean["exposicao_habitual_permanente"] not in {"NAO_INFORMADO", "SIM", "NAO"}:
+            raise ValueError("Informação de habitualidade/permanência inválida.")
+        if clean["status_conferencia"] not in {"PENDENTE", "METADADOS_CONFERIDOS", "DIVERGENCIA"}:
+            raise ValueError("Status de conferência documental inválido.")
+
+        for key, label in (
+            ("data_emissao", "Data de emissão"),
+            ("periodo_inicio", "Início do período analisado"),
+            ("periodo_fim", "Fim do período analisado"),
+        ):
+            value = defaults.get(key)
+            clean[key] = Database._date_iso(str(value), label) if value else None
+        if clean["periodo_inicio"] and clean["periodo_fim"]:
+            if clean["periodo_fim"] < clean["periodo_inicio"]:
+                raise ValueError("O fim do período analisado não pode anteceder o início.")
+        return clean
+
+    def add_special_document(self, client_id: int, vinculo_id: int, **fields: Any) -> int:
+        """Registra metadados de documento técnico sem reconhecer exposição ou tempo."""
+        clean = self._normalize_special_document_fields(fields)
+        with self.connection() as conn:
+            link = conn.execute(
+                "SELECT id FROM vinculos WHERE id=? AND cliente_id=?",
+                (int(vinculo_id), int(client_id)),
+            ).fetchone()
+            if link is None:
+                raise LookupError("Vínculo não encontrado para o cliente selecionado.")
+            now = self._now()
+            clean["criado_em"] = now
+            clean["atualizado_em"] = now
+            columns = list(clean)
+            cursor = conn.execute(
+                f"INSERT INTO documentos_atividade_especial (vinculo_id, {', '.join(columns)}) "
+                f"VALUES (?, {', '.join('?' for _ in range(len(columns)))})",
+                [int(vinculo_id), *[clean[key] for key in columns]],
+            )
+            document_id = int(cursor.lastrowid)
+            after_row = conn.execute(
+                "SELECT * FROM documentos_atividade_especial WHERE id=?",
+                (document_id,),
+            ).fetchone()
+            conn.execute(
+                """INSERT INTO historico_alteracoes
+                   (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                   VALUES ('documentos_atividade_especial', ?, 'REGISTRO_DOCUMENTAL', NULL, ?, ?, 'USUARIO_INTERFACE')""",
+                (document_id, json.dumps(dict(after_row), ensure_ascii=False, sort_keys=True), now),
+            )
+            return document_id
+
+    def list_special_documents(self, client_id: int, vinculo_id: int) -> list[dict[str, Any]]:
+        """Lista documentos técnicos apenas quando o vínculo pertence ao cliente."""
+        with self.connection() as conn:
+            link = conn.execute(
+                "SELECT id FROM vinculos WHERE id=? AND cliente_id=?",
+                (int(vinculo_id), int(client_id)),
+            ).fetchone()
+            if link is None:
+                raise LookupError("Vínculo não encontrado para o cliente selecionado.")
+            rows = conn.execute(
+                """SELECT * FROM documentos_atividade_especial
+                   WHERE vinculo_id=? ORDER BY COALESCE(periodo_inicio, data_emissao, criado_em), id""",
+                (int(vinculo_id),),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def update_special_document(
+        self, client_id: int, vinculo_id: int, document_id: int, **fields: Any,
+    ) -> None:
+        """Atualiza metadados e registra antes/depois, sem efeito sobre cálculos."""
+        if not fields:
+            return
+        with self.connection() as conn:
+            row = conn.execute(
+                """SELECT d.* FROM documentos_atividade_especial d
+                   JOIN vinculos v ON v.id=d.vinculo_id
+                   WHERE d.id=? AND d.vinculo_id=? AND v.cliente_id=?""",
+                (int(document_id), int(vinculo_id), int(client_id)),
+            ).fetchone()
+            if row is None:
+                raise LookupError("Documento técnico não encontrado para este vínculo.")
+            before = dict(row)
+            current = {
+                key: before[key] for key in (
+                    "tipo_documento", "identificacao", "emissor", "data_emissao",
+                    "periodo_inicio", "periodo_fim", "agente_nocivo", "criterio_avaliacao",
+                    "intensidade_concentracao", "unidade_medida", "metodologia",
+                    "exposicao_habitual_permanente", "epi_epc_resumo", "responsavel_tecnico",
+                    "registro_profissional", "status_conferencia", "observacoes",
+                )
+            }
+            current.update(fields)
+            clean = self._normalize_special_document_fields(current)
+            clean["atualizado_em"] = self._now()
+            assignments = ", ".join(f"{key}=?" for key in clean)
+            conn.execute(
+                f"UPDATE documentos_atividade_especial SET {assignments} WHERE id=?",
+                [*clean.values(), int(document_id)],
+            )
+            after_row = conn.execute(
+                "SELECT * FROM documentos_atividade_especial WHERE id=?",
+                (int(document_id),),
+            ).fetchone()
+            conn.execute(
+                """INSERT INTO historico_alteracoes
+                   (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                   VALUES ('documentos_atividade_especial', ?, 'ATUALIZACAO_DOCUMENTAL', ?, ?, ?, 'USUARIO_INTERFACE')""",
+                (
+                    int(document_id),
+                    json.dumps(before, ensure_ascii=False, sort_keys=True),
+                    json.dumps(dict(after_row), ensure_ascii=False, sort_keys=True),
+                    self._now(),
+                ),
+            )
+
+    def delete_special_document(self, client_id: int, vinculo_id: int, document_id: int) -> None:
+        """Exclui um documento técnico do vínculo, preservando trilha de auditoria."""
+        with self.connection() as conn:
+            row = conn.execute(
+                """SELECT d.* FROM documentos_atividade_especial d
+                   JOIN vinculos v ON v.id=d.vinculo_id
+                   WHERE d.id=? AND d.vinculo_id=? AND v.cliente_id=?""",
+                (int(document_id), int(vinculo_id), int(client_id)),
+            ).fetchone()
+            if row is None:
+                raise LookupError("Documento técnico não encontrado para este vínculo.")
+            before = dict(row)
+            now = self._now()
+            conn.execute(
+                "DELETE FROM documentos_atividade_especial WHERE id=?",
+                (int(document_id),),
+            )
+            conn.execute(
+                """INSERT INTO historico_alteracoes
+                   (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                   VALUES ('documentos_atividade_especial', ?, 'EXCLUSAO_DOCUMENTAL', ?, NULL, ?, 'USUARIO_INTERFACE')""",
+                (int(document_id), json.dumps(before, ensure_ascii=False, sort_keys=True), now),
+            )
 
     def save_calculation(
         self,

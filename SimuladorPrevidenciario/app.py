@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.8.1-dev"
+APP_VERSION = "0.8.2-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -992,6 +992,7 @@ class PrevidenciarioApp:
         toolbar.pack(fill="x", pady=(0, 10))
         ttk.Button(toolbar, text="Importar PDF CNIS", command=self._import_cnis).pack(side="left")
         ttk.Button(toolbar, text="Editar vínculo", command=self._edit_selected_vinculo).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="PPP / LTCAT", command=self._manage_special_documents).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_vinculo).pack(side="left")
         ttk.Button(toolbar, text="Marcar revisado", command=self._mark_vinculo_reviewed).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Excluir vínculo", command=self._delete_vinculo).pack(side="right")
@@ -1179,6 +1180,162 @@ class PrevidenciarioApp:
         update = {"incluir_calculo": new_value, "atualizado_em": Database._now()}
         self._update_audited("vinculos", int(row["id"]), update)
         self._refresh_vinculos()
+
+    def _manage_special_documents(self) -> None:
+        """Gerencia documentos técnicos por vínculo; não realiza enquadramento previdenciário."""
+        row = self._selected_vinculo()
+        if not row:
+            messagebox.showinfo("Selecione um vínculo", "Selecione o vínculo que será relacionado aos documentos técnicos.", parent=self.root)
+            return
+        client_id = int(self.selected_client_id)
+        vinculo_id = int(row["id"])
+        employer = row.get("empregador") or row.get("categoria") or "origem não informada"
+
+        window = tk.Toplevel(self.root)
+        window.title(f"Documentos técnicos — vínculo #{vinculo_id}")
+        window.geometry("1120x650")
+        window.minsize(900, 540)
+        window.configure(bg=BG)
+
+        tk.Label(
+            window, text=f"PPP / LTCAT e documentos de apoio — vínculo #{vinculo_id}",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 3))
+        tk.Label(
+            window,
+            text=(
+                f"Origem: {employer}. Registre os dados que constam nos documentos. "
+                "A conferência de metadados não reconhece exposição, atividade especial, tempo ou carência. "
+                "PGR/PPRA são documentos de apoio e não substituem, por si sós, a análise do PPP/LTCAT."
+            ),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1060, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        tree = ttk.Treeview(
+            window,
+            columns=("id", "tipo", "identificacao", "periodo", "agente", "criterio", "status"),
+            show="headings", height=15,
+        )
+        for key, label, width in [
+            ("id", "ID", 45), ("tipo", "Documento", 125), ("identificacao", "Identificação", 210),
+            ("periodo", "Período analisado", 170), ("agente", "Agente nocivo", 190),
+            ("criterio", "Critério", 115), ("status", "Conferência documental", 175),
+        ]:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, anchor="w")
+        tree.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        tree.tag_configure("pending", background="#FFF7E6")
+        tree.tag_configure("checked", background="#EAF7F0")
+        tree.tag_configure("divergence", background="#FDECEC")
+
+        def refresh() -> None:
+            tree.delete(*tree.get_children())
+            for document in self.db.list_special_documents(client_id, vinculo_id):
+                start = document.get("periodo_inicio") or "—"
+                end = document.get("periodo_fim") or "—"
+                status = document.get("status_conferencia") or "PENDENTE"
+                tag = "checked" if status == "METADADOS_CONFERIDOS" else "divergence" if status == "DIVERGENCIA" else "pending"
+                tree.insert(
+                    "", "end", iid=str(document["id"]),
+                    values=(
+                        document["id"], document["tipo_documento"], document["identificacao"],
+                        f"{start} a {end}", document.get("agente_nocivo") or "—",
+                        document.get("criterio_avaliacao") or "NAO_INFORMADO", status,
+                    ),
+                    tags=(tag,),
+                )
+
+        fields = [
+            {"key": "tipo_documento", "label": "Tipo", "type": "combo",
+             "values": ["PPP", "LTCAT", "FORMULARIO_ANTIGO", "LAUDO_JUDICIAL", "PGR", "PPRA", "OUTRO"]},
+            {"key": "identificacao", "label": "Identificação / número"},
+            {"key": "emissor", "label": "Empresa / emissor"},
+            {"key": "data_emissao", "label": "Data de emissão", "hint": "Opcional. Formato AAAA-MM-DD."},
+            {"key": "periodo_inicio", "label": "Início do período analisado", "hint": "Opcional. Formato AAAA-MM-DD."},
+            {"key": "periodo_fim", "label": "Fim do período analisado", "hint": "Opcional. Formato AAAA-MM-DD."},
+            {"key": "agente_nocivo", "label": "Agente nocivo indicado"},
+            {"key": "criterio_avaliacao", "label": "Critério de avaliação", "type": "combo",
+             "values": ["NAO_INFORMADO", "QUANTITATIVO", "QUALITATIVO"]},
+            {"key": "intensidade_concentracao", "label": "Intensidade / concentração"},
+            {"key": "unidade_medida", "label": "Unidade de medida"},
+            {"key": "metodologia", "label": "Metodologia / técnica informada"},
+            {"key": "exposicao_habitual_permanente", "label": "Habitualidade / permanência", "type": "combo",
+             "values": ["NAO_INFORMADO", "SIM", "NAO"]},
+            {"key": "epi_epc_resumo", "label": "EPI / EPC — informação do documento"},
+            {"key": "responsavel_tecnico", "label": "Responsável técnico"},
+            {"key": "registro_profissional", "label": "Registro profissional"},
+            {"key": "status_conferencia", "label": "Conferência dos dados", "type": "combo",
+             "values": ["PENDENTE", "METADADOS_CONFERIDOS", "DIVERGENCIA"],
+             "hint": "METADADOS_CONFERIDOS confirma apenas a transcrição dos campos, não o enquadramento jurídico."},
+            {"key": "observacoes", "label": "Observações", "type": "text"},
+        ]
+
+        def document_form(initial: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+            defaults = dict(initial or {})
+            defaults.setdefault("tipo_documento", "PPP")
+            defaults.setdefault("criterio_avaliacao", "NAO_INFORMADO")
+            defaults.setdefault("exposicao_habitual_permanente", "NAO_INFORMADO")
+            defaults.setdefault("status_conferencia", "PENDENTE")
+            dialog = FormDialog(window, "Dados técnicos do documento", fields, defaults)
+            window.wait_window(dialog)
+            return dialog.result
+
+        def add_document() -> None:
+            data = document_form()
+            if data is None:
+                return
+            try:
+                self.db.add_special_document(client_id, vinculo_id, **data)
+                refresh()
+            except (ValueError, LookupError, sqlite3.Error) as exc:
+                messagebox.showerror("Documento não registrado", str(exc), parent=window)
+
+        def edit_document() -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showinfo("Selecione um documento", "Escolha um registro para editar.", parent=window)
+                return
+            document_id = int(selection[0])
+            current = next((item for item in self.db.list_special_documents(client_id, vinculo_id)
+                            if int(item["id"]) == document_id), None)
+            if not current:
+                messagebox.showerror("Documento não encontrado", "Atualize a lista e tente novamente.", parent=window)
+                return
+            data = document_form(current)
+            if data is None:
+                return
+            try:
+                self.db.update_special_document(client_id, vinculo_id, document_id, **data)
+                refresh()
+            except (ValueError, LookupError, sqlite3.Error) as exc:
+                messagebox.showerror("Alteração não salva", str(exc), parent=window)
+
+        def delete_document() -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showinfo("Selecione um documento", "Escolha um registro para excluir.", parent=window)
+                return
+            document_id = int(selection[0])
+            if not messagebox.askyesno(
+                "Excluir registro documental",
+                "Excluir somente este registro de metadados? A ação ficará registrada no histórico. "
+                "Nenhum arquivo original será apagado.",
+                parent=window,
+            ):
+                return
+            try:
+                self.db.delete_special_document(client_id, vinculo_id, document_id)
+                refresh()
+            except (ValueError, LookupError, sqlite3.Error) as exc:
+                messagebox.showerror("Exclusão não concluída", str(exc), parent=window)
+
+        toolbar = tk.Frame(window, bg=BG)
+        toolbar.pack(fill="x", padx=18, pady=(0, 16))
+        ttk.Button(toolbar, text="Adicionar documento", command=add_document).pack(side="left")
+        ttk.Button(toolbar, text="Editar selecionado", command=edit_document).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="Excluir registro", command=delete_document).pack(side="left")
+        ttk.Button(toolbar, text="Fechar", command=window.destroy).pack(side="right")
+        refresh()
 
     def _mark_vinculo_reviewed(self) -> None:
         row = self._selected_vinculo()

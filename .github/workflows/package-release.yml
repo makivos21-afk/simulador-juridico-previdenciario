@@ -40,7 +40,7 @@ jobs:
           if ("${{ github.ref_type }}" -eq "tag") {
             $version = "${{ github.ref_name }}" -replace '^v', ''
           } else {
-            $version = "0.8.1-dev"
+            $version = "0.8.2-dev"
           }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
       - name: Conferir versão do aplicativo
