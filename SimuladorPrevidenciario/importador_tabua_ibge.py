@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import tempfile
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
@@ -201,6 +202,10 @@ def importar_tabua_mortalidade_rgps_xlsx(
         ).fetchone()[0])
         if count != len(EXPECTED_AGES):
             raise RuntimeError("A importação não gravou as 81 idades esperadas; operação cancelada.")
+        final_status = conn.execute(
+            "SELECT status FROM conjuntos_referencia WHERE id=?",
+            (dataset_id,),
+        ).fetchone()["status"]
 
     return {
         "ano_tabu": int(ano_tabu),
@@ -211,18 +216,8 @@ def importar_tabua_mortalidade_rgps_xlsx(
         "sha256": checksum,
         "fonte_url": IBGE_TABUA_2025_URL,
         "conjunto_id": dataset_id,
-        "status": (
-            conn.execute(
-                "SELECT status FROM conjuntos_referencia WHERE id=?",
-                (dataset_id,),
-            ).fetchone()["status"]
-        ),
-        "fonte_verificada": (
-            conn.execute(
-                "SELECT status FROM conjuntos_referencia WHERE id=?",
-                (dataset_id,),
-            ).fetchone()["status"] == "COMPLETO_NO_PERIODO_DECLARADO"
-        ),
+        "status": final_status,
+        "fonte_verificada": final_status == "COMPLETO_NO_PERIODO_DECLARADO",
     }
 
 
