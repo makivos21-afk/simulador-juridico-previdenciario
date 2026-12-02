@@ -322,20 +322,46 @@ def avaliar_divisor_minimo_108(
         "divisor_minimo_meses": None,
     }
     if event < DIVISOR_108_DATA_REFORMA:
+        if filiation > date(1999, 11, 28):
+            return {
+                **base,
+                "status": "NAO_APLICAVEL_DIVISOR_HISTORICO_60_FILIAÇÃO_POSTERIOR_LEI9876",
+                "aplicavel": False,
+                "fundamento": "Lei 9.876/1999, art. 3º, caput e § 2º; IN PRES/INSS 128/2022, art. 230.",
+                "observacao": "A primeira filiação ocorreu após 28/11/1999. A regra transitória do art. 3º da Lei 9.876/1999, inclusive seu divisor de 60%, não incide por esse critério temporal.",
+            }
+        if kind == "OUTRA_APOSENTADORIA":
+            return {
+                **base,
+                "status": "PENDENTE_TIPO_BENEFICIO_DIVISOR_HISTORICO_60",
+                "aplicavel": False,
+                "fundamento": "Lei 9.876/1999, art. 3º, § 2º; IN PRES/INSS 128/2022, art. 230.",
+                "observacao": "O divisor histórico de 60% exige confirmar se o benefício é aposentadoria por idade, por tempo de contribuição ou especial. A espécie genérica não é suficiente.",
+            }
         return {
             **base,
             "status": "PENDENTE_ANALISE_DIVISOR_HISTORICO_60",
             "aplicavel": False,
             "fundamento": "Lei 9.876/1999, art. 3º, § 2º; IN PRES/INSS 128/2022, art. 230.",
-            "observacao": "Fato gerador anterior à EC 103/2019. Verifique separadamente os requisitos de filiação até 28/11/1999 e direito adquirido até 12/11/2019 para eventual divisor histórico de 60%; esta função não decide nem calcula essa regra.",
+            "observacao": "Fato gerador anterior à EC 103/2019. A primeira filiação foi confirmada até 28/11/1999; verifique a espécie e o direito adquirido até 12/11/2019. O divisor histórico de 60% ainda não é calculado automaticamente.",
         }
     if event < DIVISOR_108_DATA_INICIO:
         return {
             **base,
-            "status": "NAO_APLICAVEL_PERIODO_EC103_ANTERIOR_LEI14331",
+            "status": "PENDENTE_TEMA_1499_STF",
             "aplicavel": False,
-            "fundamento": "STJ, REsp 2.193.427/RS, julgamento de 18/08/2026.",
-            "observacao": "Para fatos geradores de 13/11/2019 a 04/05/2022, não se aplica o divisor mínimo de 108 meses; o divisor histórico de 60% também não pode ser transplantado automaticamente para esse período.",
+            "fundamento": (
+                "EC 103/2019, art. 26, § 6º; TNU, Tema 353; STJ, REsp 2.193.427/RS; "
+                "STF, Tema 1.499, RE 1.624.991."
+            ),
+            "observacao": (
+                "Para fatos geradores de 13/11/2019 a 04/05/2022, a TNU (Tema 353) e "
+                "a Segunda Turma do STJ (REsp 2.193.427/RS) afastaram o divisor mínimo. "
+                "Contudo, o STF reconheceu repercussão geral no Tema 1.499 (RE 1.624.991) "
+                "e determinou suspensão nacional dos processos, sem julgamento de mérito "
+                "até a última consulta. O sistema não fixa divisor de 60% ou 108 meses "
+                "como conclusão definitiva; exige revisão jurídica do caso e mantém a RMI bloqueada."
+            ),
         }
     if filiation > DIVISOR_108_ULTIMA_FILIACAO:
         return {
