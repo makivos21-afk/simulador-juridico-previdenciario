@@ -644,3 +644,101 @@ def test_fator_previdenciario_rgps_usa_alicota_legal_fixa_e_decimais_seguros():
         fator_previdenciario_rgps(
             dias, Decimal("60"), Decimal("Infinity"), "M"
         )
+
+def test_divisor_minimo_108_aplica_a_filiado_ate_julho_1994_com_fato_gerador_apos_2022():
+    result = avaliar_divisor_minimo_108(
+        "1994-07-31", "2022-05-05", "APOSENTADORIA_PROGRAMADA"
+    )
+    assert result["status"] == "APLICAVEL"
+    assert result["aplicavel"] is True
+    assert result["divisor_minimo_meses"] == 108
+
+
+def test_divisor_minimo_108_nao_aplica_a_filiacao_apos_julho_1994():
+    result = avaliar_divisor_minimo_108(
+        "1994-08-01", "2022-05-05", "APOSENTADORIA_PROGRAMADA"
+    )
+    assert result["status"] == "NAO_APLICAVEL_FILIAÇÃO_POST_JULHO_1994"
+    assert result["divisor_minimo_meses"] is None
+
+
+def test_divisor_minimo_108_nao_aplica_a_incapacidade_permanente():
+    result = avaliar_divisor_minimo_108(
+        None, None, "APOSENTADORIA_INCAPACIDADE_PERMANENTE"
+    )
+    assert result["status"] == "EXCECAO_INCAPACIDADE_PERMANENTE"
+    assert result["aplicavel"] is False
+    assert result["divisor_minimo_meses"] is None
+
+
+def test_divisor_minimo_108_respeita_janela_temporal_da_ec103_e_lei14331():
+    before_law = avaliar_divisor_minimo_108(
+        "1990-01-01", "2022-05-04", "APOSENTADORIA_PROGRAMADA"
+    )
+    after_law = avaliar_divisor_minimo_108(
+        "1990-01-01", "2022-05-05", "APOSENTADORIA_PROGRAMADA"
+    )
+    acquired_before_reform = avaliar_divisor_minimo_108(
+        "1990-01-01", "2019-11-12", "APOSENTADORIA_PROGRAMADA"
+    )
+    assert before_law["status"] == "NAO_APLICAVEL_PERIODO_EC103_ANTERIOR_LEI14331"
+    assert before_law["divisor_minimo_meses"] is None
+    assert after_law["divisor_minimo_meses"] == 108
+    assert acquired_before_reform["status"] == "REGRA_HISTORICA_ANTERIOR_EC103"
+    assert "60%" in acquired_before_reform["observacao"]
+
+
+def test_divisor_minimo_108_fica_pendente_sem_especie_data_ou_primeira_filiacao():
+    assert avaliar_divisor_minimo_108(
+        "1990-01-01", "2022-05-05", None
+    )["status"] == "PENDENTE_TIPO_BENEFICIO"
+    assert avaliar_divisor_minimo_108(
+        None, "2022-05-05", "APOSENTADORIA_PROGRAMADA"
+    )["status"] == "PENDENTE_PRIMEIRA_FILICAO"
+    assert avaliar_divisor_minimo_108(
+        "1990-01-01", None, "APOSENTADORIA_PROGRAMADA"
+    )["status"] == "PENDENTE_FATO_GERADOR"
+
+
+def test_divisor_minimo_108_rejeita_datas_invalidas_e_fato_antes_da_filiacao():
+    import pytest
+    with pytest.raises(ValueError, match="formato AAAA-MM-DD"):
+        avaliar_divisor_minimo_108(
+            "31/07/1994", "2022-05-05", "APOSENTADORIA_PROGRAMADA"
+        )
+    with pytest.raises(ValueError, match="anterior à primeira filiação"):
+        avaliar_divisor_minimo_108(
+            "1995-01-01", "1994-12-31", "APOSENTADORIA_PROGRAMADA"
+        )
+
+
+def test_memoria_media_100_usa_divisor_minimo_sem_alterar_media_historica():
+    salarios = [
+        Salario("2018-01", 200000, Decimal("1")),
+        Salario("2018-02", 400000, Decimal("1")),
+    ]
+    memoria = memoria_media_beneficio(
+        salarios,
+        "2018-02-28",
+        "100",
+        teto_por_competencia={"2018-01": 600000, "2018-02": 600000},
+        divisor_minimo_meses=108,
+    )
+    assert memoria["status"] == "CALCULAVEL_PARA_CONFERENCIA"
+    assert memoria["divisor_minimo_meses"] == 108
+    assert memoria["divisor_base_meses"] == 2
+    assert memoria["divisor_utilizado_meses"] == 108
+    assert memoria["media_previa_centavos"] == 5556
+
+
+def test_memoria_media_nao_aplica_divisor_108_a_percentil_80():
+    import pytest
+    salarios = [Salario("2018-01", 200000, Decimal("1"))]
+    with pytest.raises(ValueError, match="não se aplica"):
+        memoria_media_beneficio(
+            salarios,
+            "2018-01-31",
+            "80",
+            teto_por_competencia={"2018-01": 600000},
+            divisor_minimo_meses=108,
+        )
