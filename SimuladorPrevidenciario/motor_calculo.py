@@ -322,12 +322,28 @@ def avaliar_divisor_minimo_108(
         "divisor_minimo_meses": None,
     }
     if event < DIVISOR_108_DATA_REFORMA:
+        if filiation > date(1999, 11, 28):
+            return {
+                **base,
+                "status": "NAO_APLICAVEL_DIVISOR_HISTORICO_60_FILIAÇÃO_POSTERIOR_LEI9876",
+                "aplicavel": False,
+                "fundamento": "Lei 9.876/1999, art. 3º, caput e § 2º; IN PRES/INSS 128/2022, art. 230.",
+                "observacao": "A primeira filiação ocorreu após 28/11/1999. A regra transitória do art. 3º da Lei 9.876/1999, inclusive seu divisor de 60%, não incide por esse critério temporal.",
+            }
+        if kind == "OUTRA_APOSENTADORIA":
+            return {
+                **base,
+                "status": "PENDENTE_TIPO_BENEFICIO_DIVISOR_HISTORICO_60",
+                "aplicavel": False,
+                "fundamento": "Lei 9.876/1999, art. 3º, § 2º; IN PRES/INSS 128/2022, art. 230.",
+                "observacao": "O divisor histórico de 60% exige confirmar se o benefício é aposentadoria por idade, por tempo de contribuição ou especial. A espécie genérica não é suficiente.",
+            }
         return {
             **base,
             "status": "PENDENTE_ANALISE_DIVISOR_HISTORICO_60",
             "aplicavel": False,
             "fundamento": "Lei 9.876/1999, art. 3º, § 2º; IN PRES/INSS 128/2022, art. 230.",
-            "observacao": "Fato gerador anterior à EC 103/2019. Verifique separadamente os requisitos de filiação até 28/11/1999 e direito adquirido até 12/11/2019 para eventual divisor histórico de 60%; esta função não decide nem calcula essa regra.",
+            "observacao": "Fato gerador anterior à EC 103/2019. A primeira filiação foi confirmada até 28/11/1999; verifique a espécie e o direito adquirido até 12/11/2019. O divisor histórico de 60% ainda não é calculado automaticamente.",
         }
     if event < DIVISOR_108_DATA_INICIO:
         return {
