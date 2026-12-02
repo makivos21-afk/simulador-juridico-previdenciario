@@ -695,3 +695,66 @@ def test_relatorio_pdf_exibe_memoria_mensal_da_media(monkeypatch, tmp_path: Path
     assert "R$ 360,00" in content
     assert "Média matemática prévia" in content
     assert "não equivale a RMI" in content
+
+def test_comparador_cenarios_projeta_tempo_sem_criar_carencia_ou_gravar_dados(tmp_path: Path) -> None:
+    from comparador_cenarios import comparar_cenarios_por_data
+
+    db = Database(tmp_path / "cenarios.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Cenários", cpf="55566677790",
+        data_nascimento="1970-01-01", sexo="M",
+    )
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '2020-01-01', NULL, 'EMPREGADO',
+                         1, 'REVISADO', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+            (client_id,),
+        )
+        before = {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("clientes", "vinculos", "remuneracoes", "calculos")
+        }
+
+    comparison = comparar_cenarios_por_data(db, client_id, ["2027-01-01", "2029-01-01"])
+    first, second = comparison["cenarios"]
+    assert first["data_referencia"] == "2027-01-01"
+    assert second["data_referencia"] == "2029-01-01"
+    assert second["tempo_dias"] > first["tempo_dias"]
+    assert second["idade"][0] > first["idade"][0]
+    assert first["carencia_meses_registrados"] == 0
+    assert second["carencia_meses_registrados"] == 0
+    assert first["rmi_disponivel"] is False
+    assert second["rmi_disponivel"] is False
+    assert comparison["dados_gravados"] is False
+    assert any("Nenhum salário" not in item for item in comparison["premissas"])
+
+    with db.connection() as conn:
+        after = {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("clientes", "vinculos", "remuneracoes", "calculos")
+        }
+    assert after == before
+
+
+def test_comparador_cenarios_valida_quantidade_datas_e_ordena(tmp_path: Path) -> None:
+    from comparador_cenarios import comparar_cenarios_por_data
+
+    db = Database(tmp_path / "validacao-cenarios.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Validação", cpf="55566677791",
+        data_nascimento="1970-01-01", sexo="F",
+    )
+    with pytest.raises(ValueError, match="2 a 5 datas"):
+        comparar_cenarios_por_data(db, client_id, ["2027-01-01"])
+    with pytest.raises(ValueError, match="diferentes"):
+        comparar_cenarios_por_data(db, client_id, ["2027-01-01", "2027-01-01"])
+    with pytest.raises(ValueError, match="AAAA-MM-DD"):
+        comparar_cenarios_por_data(db, client_id, ["01/01/2027", "2028-01-01"])
+
+    result = comparar_cenarios_por_data(db, client_id, ["2029-01-01", "2027-01-01"])
+    assert [item["data_referencia"] for item in result["cenarios"]] == ["2027-01-01", "2029-01-01"]

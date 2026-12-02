@@ -27,6 +27,7 @@ from typing import Any, Optional
 from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
 from integracao_calculos import analisar_cliente
+from comparador_cenarios import comparar_cenarios_por_data
 from motor_calculo import VERSAO_MOTOR
 from gerador_pdf import gerar_relatorio_previdenciario
 from restauracao_backup import restaurar_backup
@@ -2011,6 +2012,7 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Histórico", command=self._show_calculation_history).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Triagem de benefícios por incapacidade", command=self._show_benefit_intercalation).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Comparar cenários", command=self._compare_calculation_scenarios).pack(side="left", padx=(8, 0))
         if self.selected_client:
             tk.Label(toolbar, text=f"Cliente: {self.selected_client['nome']}", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
 
@@ -2066,6 +2068,123 @@ class PrevidenciarioApp:
             self.calc_warnings.delete("1.0", "end")
             self.calc_warnings.insert("1.0", "Nenhum cliente selecionado. Cadastre ou selecione um cliente para iniciar.")
             self.calc_warnings.configure(state="disabled")
+
+    def _compare_calculation_scenarios(self) -> None:
+        if not self.selected_client_id or not self.selected_client:
+            messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de comparar cenários.", parent=self.root)
+            return
+        fields = [
+            {"key": "data_1", "label": "Data do cenário 1", "hint": "Formato AAAA-MM-DD"},
+            {"key": "data_2", "label": "Data do cenário 2", "hint": "Formato AAAA-MM-DD"},
+            {"key": "data_3", "label": "Data do cenário 3 (opcional)", "hint": "Deixe em branco para comparar duas datas."},
+            {"key": "data_4", "label": "Data do cenário 4 (opcional)", "hint": "Máximo de cinco cenários."},
+            {"key": "data_5", "label": "Data do cenário 5 (opcional)", "hint": "Máximo de cinco cenários."},
+        ]
+        dialog = FormDialog(self.root, "Comparar datas de aposentadoria", fields)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+        dates = [
+            str(dialog.result.get(key) or "").strip()
+            for key in ("data_1", "data_2", "data_3", "data_4", "data_5")
+        ]
+        dates = [value for value in dates if value]
+        try:
+            result = comparar_cenarios_por_data(self.db, int(self.selected_client_id), dates)
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror("Não foi possível comparar", str(exc), parent=self.root)
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Comparação de cenários previdenciários")
+        window.geometry("1120x700")
+        window.minsize(900, 560)
+        window.configure(bg=BG)
+        tk.Label(
+            window,
+            text=f"Comparação de cenários — {self.selected_client.get('nome', '')}",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 5))
+        tk.Label(
+            window,
+            text="A comparação considera os dados existentes. Vínculos revisados e sem data final podem contar tempo até cada data; salários e carência futuros não são inventados.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1060, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        table_frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        table_frame.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        columns = ("data", "idade", "tempo", "carencia", "regras")
+        tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=8)
+        for key, label, width in [
+            ("data", "Data de cenário", 125), ("idade", "Idade", 125),
+            ("tempo", "Tempo contado", 145), ("carencia", "Carência registrada", 150),
+            ("regras", "Regras com requisitos identificados", 470),
+        ]:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=90, anchor="w")
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scrollbar.pack(side="right", fill="y", padx=(0, 8), pady=8)
+
+        scenario_by_id: dict[str, dict[str, Any]] = {}
+        for index, scenario in enumerate(result["cenarios"]):
+            iid = str(index)
+            age = scenario["idade"]
+            eligible_names = [item["regra"] for item in scenario["regras_elegiveis_na_data"]]
+            tree.insert(
+                "", "end", iid=iid,
+                values=(
+                    date.fromisoformat(scenario["data_referencia"]).strftime("%d/%m/%Y"),
+                    f"{age[0]}a {age[1]}m {age[2]}d",
+                    f"{scenario['tempo_anos_decimal'].replace('.', ',')} anos",
+                    f"{scenario['carencia_meses_registrados']} meses",
+                    "; ".join(eligible_names) if eligible_names else "Nenhuma regra com requisitos identificados",
+                ),
+            )
+            scenario_by_id[iid] = scenario
+
+        detail = tk.Text(window, height=12, wrap="word", bg=PANEL, fg=TEXT, relief="solid", bd=1, font=("Segoe UI", 9))
+        detail.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+
+        def show_scenario(_event: Any = None) -> None:
+            selection = tree.selection()
+            if not selection:
+                return
+            scenario = scenario_by_id.get(selection[0])
+            if not scenario:
+                return
+            lines = [
+                f"Cenário: {scenario['data_referencia']}",
+                f"Idade: {scenario['idade'][0]} anos, {scenario['idade'][1]} meses e {scenario['idade'][2]} dias",
+                f"Tempo contado: {scenario['tempo_dias']} dias ({scenario['tempo_anos_decimal']} anos)",
+                f"Carência registrada: {scenario['carencia_meses_registrados']} meses",
+                "", "REGRAS COM REQUISITOS IDENTIFICADOS:",
+            ]
+            if scenario["regras_elegiveis_na_data"]:
+                for rule in scenario["regras_elegiveis_na_data"]:
+                    lines.append(
+                        f"• {rule['regra']} — tempo {rule['tempo_dias']} dias; "
+                        f"idade {rule['idade_anos']} anos; pontos {rule['pontos']}."
+                    )
+            else:
+                lines.append("Nenhuma regra geral teve todos os requisitos identificados nesta data.")
+            lines.extend(["", "PENDÊNCIAS E ALERTAS:"])
+            lines.extend("• " + item for item in scenario["avisos"][:20])
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            detail.insert("1.0", "\n".join(lines))
+            detail.configure(state="disabled")
+
+        tree.bind("<<TreeviewSelect>>", show_scenario)
+        if tree.get_children():
+            tree.selection_set(tree.get_children()[0])
+            show_scenario()
+
+        notes = tk.Text(window, height=5, wrap="word", bg="#FFF7E6", fg="#7A5612", relief="flat", font=("Segoe UI", 8))
+        notes.pack(fill="x", padx=18, pady=(0, 16))
+        notes.insert("1.0", "PREMISSAS DA COMPARAÇÃO:\n" + "\n".join("• " + item for item in result["premissas"]))
+        notes.configure(state="disabled")
 
     def _run_calculation_preview(self) -> None:
         if not self.selected_client_id:

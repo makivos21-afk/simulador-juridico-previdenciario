@@ -1,0 +1,81 @@
+"""Comparação de cenários por data, sem inventar contribuições futuras."""
+from __future__ import annotations
+from datetime import date
+from decimal import Decimal
+from typing import Any, Iterable
+from database import Database
+from integracao_calculos import analisar_cliente
+
+
+def comparar_cenarios_por_data(
+    database: Database,
+    client_id: int,
+    datas_referencia: Iterable[str],
+) -> dict[str, Any]:
+    """Compara de 2 a 5 datas, sem gravar dados ou criar salários futuros."""
+    client = database.get_client(client_id)
+    if not client:
+        raise LookupError("Cliente não encontrado.")
+    raw_dates = list(datas_referencia)
+    if not 2 <= len(raw_dates) <= 5:
+        raise ValueError("Informe de 2 a 5 datas para comparar.")
+
+    normalized: list[str] = []
+    for value in raw_dates:
+        raw = str(value).strip()
+        try:
+            parsed = date.fromisoformat(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Data de cenário inválida: {value!r}. Use AAAA-MM-DD.") from exc
+        iso = parsed.isoformat()
+        if iso != raw:
+            raise ValueError(f"Data de cenário inválida: {value!r}. Use AAAA-MM-DD.")
+        if parsed < date.fromisoformat(client["data_nascimento"]):
+            raise ValueError("A data do cenário não pode ser anterior ao nascimento.")
+        normalized.append(iso)
+    if len(set(normalized)) != len(normalized):
+        raise ValueError("As datas dos cenários devem ser diferentes.")
+
+    scenarios: list[dict[str, Any]] = []
+    for reference in sorted(normalized):
+        result = analisar_cliente(database, client_id, data_referencia=reference)
+        age_y, age_m, age_d = result["idade"]
+        eligible = [
+            {
+                "regra": rule.regra,
+                "data_implemento": rule.data_implemento,
+                "tempo_dias": int(rule.tempo_dias),
+                "idade_anos": int(rule.idade_anos),
+                "pontos": str(rule.pontos),
+            }
+            for rule in result["regras"] if rule.elegivel
+        ]
+        ineligible = [
+            {"regra": rule.regra, "observacoes": list(rule.observacoes or [])}
+            for rule in result["regras"] if not rule.elegivel
+        ]
+        scenarios.append({
+            "data_referencia": reference,
+            "idade": [int(age_y), int(age_m), int(age_d)],
+            "tempo_dias": int(result["tempo_dias"]),
+            "tempo_anos_decimal": str(Decimal(result["tempo_dias"]) / Decimal("365.2425")),
+            "carencia_meses_registrados": int(result["carencia_meses"]),
+            "regras_elegiveis_na_data": eligible,
+            "regras_nao_elegiveis_na_data": ineligible,
+            "avisos": list(result["avisos"]),
+            "rmi_disponivel": False,
+        })
+    return {
+        "cliente_id": int(client_id),
+        "cenarios": scenarios,
+        "premissas": [
+            "A comparação não altera DER, DIB, vínculos, remunerações nem planejamentos salvos.",
+            "Vínculos selecionados, revisados e sem data fim são considerados contínuos até a data de cada cenário.",
+            "A carência considera apenas competências salariais efetivamente registradas, revisadas e válidas no banco.",
+            "Nenhum salário, recolhimento ou competência futura é criado; a carência futura não é presumida.",
+            "A média/RMI não é projetada nesta comparação e continua indisponível.",
+            "Períodos especiais, rurais, magistério, PcD e benefícios continuam exigindo módulos e análise próprios.",
+        ],
+        "dados_gravados": False,
+        "observacao": "Comparação preliminar de datas sob as premissas acima; não representa projeção de recolhimentos futuros, parecer jurídico ou reconhecimento de direito.",
+    }
