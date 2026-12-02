@@ -1,5 +1,9 @@
 #ifndef AppVersion
-  #define AppVersion "0.5.0-dev"
+  #if GetEnv("APP_VERSION") != ""
+    #define AppVersion GetEnv("APP_VERSION")
+  #else
+    #define AppVersion "0.5.0-dev"
+  #endif
 #endif
 
 #define AppName "Simulador Jurídico Previdenciário"
