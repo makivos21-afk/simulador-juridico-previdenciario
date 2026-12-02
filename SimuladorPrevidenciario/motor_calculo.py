@@ -458,22 +458,32 @@ def fator_previdenciario_rgps(
     expectativa_sobrevida: Decimal,
     sexo: str,
     professor_exclusivo: bool = False,
-    aliquota: Decimal = Decimal("0.31"),
 ) -> Decimal:
     """Calcula o fator com os acréscimos de tempo do art. 29, § 9º.
 
-    A expectativa de sobrevida deve vir da tábua completa do IBGE aplicável
-    ao fato gerador e à idade exata conforme a metodologia oficial. Esta
-    função não busca nem interpola a tábua e não libera RMI por si só.
+    A alíquota legal do Anexo da Lei 8.213/1991 é fixa em 0,31. A expectativa
+    de sobrevida deve vir da tábua completa do IBGE aplicável ao fato gerador
+    e à idade exata conforme a metodologia oficial. Esta função não busca nem
+    interpola a tábua e não libera RMI por si só.
     """
+    try:
+        idade = Decimal(str(idade_anos))
+        expectativa = Decimal(str(expectativa_sobrevida))
+    except Exception as exc:
+        raise ValueError("Idade e expectativa de sobrevida devem ser numéricas.") from exc
+    if not idade.is_finite() or idade < 0:
+        raise ValueError("Idade deve ser um número finito não negativo.")
+    if not expectativa.is_finite() or expectativa <= 0:
+        raise ValueError("Expectativa de sobrevida deve ser positiva e finita.")
+
     tempo_ajustado = tempo_para_fator_previdenciario(
         tempo_dias, sexo, professor_exclusivo
     )
     return fator_previdenciario(
         tempo_ajustado,
-        Decimal(idade_anos),
-        Decimal(expectativa_sobrevida),
-        Decimal(aliquota),
+        idade,
+        expectativa,
+        Decimal("0.31"),
     )
 
 
