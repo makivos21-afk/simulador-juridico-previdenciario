@@ -141,6 +141,16 @@ def test_rapidocr_local_carrega_modelos_e_executa_inferencia() -> None:
     assert hasattr(result, "txts")
     assert hasattr(result, "scores")
 
+    # Não basta inicializar o motor: esta regressão exige reconhecimento real
+    # das palavras de controle desenhadas na imagem sintética em português.
+    recognized_text = " ".join(str(text) for text in (result.txts or [])).upper()
+    assert "EXTRATO" in recognized_text, (
+        f"O OCR carregou, mas não reconheceu a palavra de controle EXTRATO: {recognized_text!r}"
+    )
+    assert "CNIS" in recognized_text, (
+        f"O OCR carregou, mas não reconheceu a sigla de controle CNIS: {recognized_text!r}"
+    )
+
 def test_pdf_misto_com_texto_parcial_e_imagem_de_fundo_tambem_usa_ocr(tmp_path: Path, monkeypatch) -> None:
     from io import BytesIO
     from PIL import Image
