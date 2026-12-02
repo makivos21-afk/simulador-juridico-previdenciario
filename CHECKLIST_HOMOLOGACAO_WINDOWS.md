@@ -63,6 +63,6 @@
 
 ## Limites conhecidos
 
-O smoke test do GitHub Actions valida instalação, registro, atalhos, reinstalação in-place e preservação de um banco SQLite fictício durante a reinstalação e a desinstalação padrão. Ele não substitui a validação manual de atualização entre versões distintas, abertura visual do aplicativo, nem as duas confirmações interativas de exclusão de dados.
+O smoke test do GitHub Actions valida a instalação da versão-base 0.4.9, a atualização para 0.5.0-dev, o registro correto das versões no Windows, os atalhos, a integridade do banco SQLite fictício por SHA-256 e conteúdo, e a desinstalação silenciosa com preservação dos dados. A atualização entre versões distintas foi aprovada na execução https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/46778354780. Este teste automatizado não substitui a abertura visual do aplicativo em Windows limpo nem as duas confirmações interativas de exclusão de dados, que continuam exigindo homologação em ambiente descartável.
 
 O instalador 0.5.0-dev ainda não tem assinatura digital. A ausência de assinatura pode gerar avisos de editor não reconhecido; não desative o antivírus nem crie exceções para concluir a homologação.
