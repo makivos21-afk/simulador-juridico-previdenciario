@@ -665,12 +665,24 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         )
     # A memória separa a média geral (100%) do cálculo histórico de direito
     # adquirido (80%), mantendo fatores e tetos ausentes como pendências.
-    divisor_minimo_108 = avaliar_divisor_minimo_108(
-        confirmed_first_affiliation,
-        client.get("data_fato_gerador"),
-        client.get("tipo_beneficio"),
-    )
-    if divisor_minimo_108["status"].startswith("PENDENTE_"):
+    try:
+        divisor_minimo_108 = avaliar_divisor_minimo_108(
+            confirmed_first_affiliation,
+            client.get("data_fato_gerador"),
+            client.get("tipo_beneficio"),
+        )
+    except (TypeError, ValueError) as exc:
+        divisor_minimo_108 = {
+            "status": "DADOS_INCONSISTENTES",
+            "aplicavel": False,
+            "divisor_minimo_meses": None,
+            "tipo_beneficio": client.get("tipo_beneficio") or "NAO_INFORMADO",
+            "data_filiacao_considerada": confirmed_first_affiliation,
+            "data_fato_gerador": client.get("data_fato_gerador"),
+            "fundamento": "Lei 14.331/2022, art. 3º (art. 135-A da Lei 8.213/1991).",
+            "observacao": f"Divisor 108 bloqueado por inconsistência de dados: {exc}",
+        }
+    if divisor_minimo_108["status"].startswith("PENDENTE_") or divisor_minimo_108["status"] == "DADOS_INCONSISTENTES":
         warnings.append(
             "Divisor mínimo de 108 meses não avaliado: "
             + str(divisor_minimo_108["observacao"])
