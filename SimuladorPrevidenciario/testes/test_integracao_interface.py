@@ -187,10 +187,18 @@ def test_previa_usa_apenas_vinculos_c_e_salarios_revisados(tmp_path: Path) -> No
     assert result["vinculos_pendentes"] == 1
     assert result["remuneracoes_revisadas"] == 1
     assert result["primeira_filiacao"] == "1970-01-01"
-    assert result["primeira_filiacao_confirmada"] == "1980-01-01"
+    # O vínculo mais antigo está pendente; o vínculo de 1980 não pode ser
+    # apresentado como primeira filiação confirmada enquanto isso não for revisto.
+    assert result["primeira_filiacao_confirmada"] is None
     assert result["carencia_meses"] == 1
     assert any("não revisada" in warning for warning in result["avisos"])
     assert any("pendentes de revisão documental" in warning for warning in result["avisos"])
+    assert any("vínculo mais antigo não revisado" in warning for warning in result["avisos"])
+    permanent = next(
+        item for item in result["regras"]
+        if item.regra == "Regra permanente — aposentadoria urbana por idade"
+    )
+    assert any("20 anos" in warning for warning in permanent.observacoes)
     assert result["rmi_disponivel"] is False
 
 
