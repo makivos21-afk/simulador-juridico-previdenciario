@@ -30,6 +30,25 @@ function Assert-TestDatabase {
     }
 }
 
+function Assert-InstalledOcrModels {
+    $modelsDirectory = Join-Path $InstallRoot "_internal\\rapidocr\\models"
+    $requiredModels = @(
+        "PP-OCRv6_det_small.onnx",
+        "PP-OCRv6_rec_small.onnx",
+        "ch_ppocr_mobile_v2.0_cls_mobile.onnx"
+    )
+    foreach ($model in $requiredModels) {
+        $modelPath = Join-Path $modelsDirectory $model
+        if (-not (Test-Path -LiteralPath $modelPath -PathType Leaf)) {
+            throw "Modelo OCR obrigatório ausente após a instalação: $modelPath"
+        }
+        if ((Get-Item -LiteralPath $modelPath).Length -le 0) {
+            throw "Modelo OCR obrigatório está vazio após a instalação: $modelPath"
+        }
+        Write-Host "Modelo OCR instalado e conferido: $model"
+    }
+}
+
 try {
     $installArgs = @(
         "/VERYSILENT",
@@ -90,6 +109,7 @@ try {
     if (-not (Test-Path $Uninstaller)) {
         throw "Desinstalador Inno Setup não foi criado."
     }
+    Assert-InstalledOcrModels
 
     $uninstallEntries = @(
         Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
@@ -144,6 +164,7 @@ try {
     if (-not (Test-Path $AppExe) -or -not (Test-Path $Uninstaller)) {
         throw "A atualização removeu ou deixou de criar os arquivos principais do programa."
     }
+    Assert-InstalledOcrModels
     if (-not (Test-Path $Marker)) {
         throw "A atualização apagou o arquivo-sentinela dos dados."
     }
