@@ -47,7 +47,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 DATA_ACESSO = "2026-12-01"
 
 
@@ -144,7 +144,14 @@ SOURCES = {
         "titulo": "Tábuas completas de mortalidade para o Brasil — 2024",
         "url": "https://biblioteca.ibge.gov.br/visualizacao/periodicos/3097/tcmb_2024.pdf",
         "data_publicacao": "2025",
-        "observacoes": "Tábua completa por sexo e idade. Amostra inicial: expectativas de vida nas idades exatas 55, 60, 65 e 70 anos para homens e mulheres. Não contém todas as idades.",
+        "observacoes": "Tábua completa por sexo e idade. Amostra inicial de 55, 60, 65 e 70 anos; não contém todas as idades e não é a tabela unissex exigida pelo art. 29, § 8º.",
+    },
+    "IBGE_TABUA_RGPS_2025_AMBOS": {
+        "orgao": "IBGE",
+        "titulo": "Tábuas completas de mortalidade para o Brasil — 2025, ambos os sexos (XLSX)",
+        "url": "https://ftp.ibge.gov.br/Tabuas_Completas_de_Mortalidade/Tabuas_Completas_de_Mortalidade_2025/xlsx/ambos_os_sexos.xlsx",
+        "data_publicacao": "2026-11-27",
+        "observacoes": "Planilha oficial de ambos os sexos, expectativa de vida por idade exata; publicada no diretório FTP do IBGE em 27/11/2026.",
     },
     "MPS_TETO_2025": {
         "orgao": "Ministério da Previdência Social",
@@ -376,6 +383,18 @@ CREATE TABLE IF NOT EXISTS tabua_mortalidade (
     conjunto_id         INTEGER NOT NULL,
     fonte_id            INTEGER NOT NULL,
     UNIQUE (ano_tabu, sexo, idade, conjunto_id),
+    FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
+    FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
+);
+
+CREATE TABLE IF NOT EXISTS tabua_mortalidade_rgps (
+    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+    ano_tabu                INTEGER NOT NULL CHECK (ano_tabu >= 1900),
+    idade                   INTEGER NOT NULL CHECK (idade >= 0 AND idade <= 80),
+    expectativa_sobrevida   TEXT NOT NULL,
+    conjunto_id             INTEGER NOT NULL,
+    fonte_id                INTEGER NOT NULL,
+    UNIQUE (ano_tabu, idade, conjunto_id),
     FOREIGN KEY (conjunto_id) REFERENCES conjuntos_referencia(id),
     FOREIGN KEY (fonte_id) REFERENCES fontes_dados(id)
 );
@@ -1158,6 +1177,24 @@ class Database:
                 (int(ano_tabu), sexo, int(idade)),
             ).fetchone()
             return float(row["expectativa_vida"]) if row else None
+
+    def get_expectativa_sobrevida_rgps(self, ano_tabu: int, idade: int) -> Optional[Decimal]:
+        """Obtém E(x) da tábua nacional unissex, sem escolher sexo do segurado."""
+        if isinstance(ano_tabu, bool) or int(ano_tabu) < 1900:
+            raise ValueError("Ano da tábua inválido.")
+        if isinstance(idade, bool) or int(idade) < 0 or int(idade) > 80:
+            raise ValueError("Idade deve estar entre 0 e 80 anos exatos.")
+        with self.connection() as conn:
+            row = conn.execute(
+                """SELECT t.expectativa_sobrevida
+                   FROM tabua_mortalidade_rgps t
+                   JOIN conjuntos_referencia c ON c.id=t.conjunto_id
+                   WHERE t.ano_tabu=? AND t.idade=?
+                     AND c.status='COMPLETO_NO_PERIODO_DECLARADO'
+                   ORDER BY t.id DESC LIMIT 1""",
+                (int(ano_tabu), int(idade)),
+            ).fetchone()
+        return Decimal(str(row["expectativa_sobrevida"])) if row else None
 
     def get_transition_rule(self, ano: int, sexo: str) -> Optional[dict[str, Any]]:
         """Obtém o requisito anual de pontos/idade com sua fonte registrada."""
