@@ -285,3 +285,102 @@ def test_triagem_modalidades_respeita_exclusao_revisao_e_datas_invalidas():
         triage["pode_somar_tempo_automaticamente"] is False
         for item in result for triage in item["triagens_modalidade"]
     )
+
+
+
+def test_previa_automatica_usa_cnis_com_confianca_media_sem_alterar_status(tmp_path: Path) -> None:
+    db = Database(tmp_path / "previsao-automatica-cnis.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente fictício automático",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="F",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        link_cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                tipo_filiado, sequencia_cnis, confianca_extracao, indicador_cnis,
+                incluir_calculo, status_revisao, observacoes, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Empresa fictícia', '2024-01-01', '2025-12-31',
+                       'EMPREGADO', 1, 'MEDIA', NULL, 0, 'PENDENTE_CONFERENCIA',
+                       ?, ?, ?)""",
+            (client_id, '{"documento_cnis_id":7,"confianca_extracao":"MEDIA","indicadores":[]}', now, now),
+        )
+        link_id = int(link_cursor.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos, indicador_cnis,
+                origem, status_validacao, descartar, salario_contribuicao_ausente,
+                observacoes, criado_em, atualizado_em, tipo_lancamento)
+               VALUES (?, ?, '2024-01', 150000, NULL, 'CNIS_PDF_OCR',
+                       'PENDENTE_CONFERENCIA', 0, 0, ?, ?, ?, 'REMUNERACAO')""",
+            (
+                client_id, link_id,
+                '{"documento_cnis_id":7,"confianca_extracao":"MEDIA","indicadores":[],"codigos_alerta_validacao":[]}',
+                now, now,
+            ),
+        )
+
+    standard = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+    automatic = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01", modo_automatico=True,
+    )
+
+    assert standard["vinculos_selecionados"] == 0
+    assert automatic["vinculos_selecionados"] == 1
+    assert automatic["vinculos_cnis_automaticos"] == 1
+    assert automatic["remuneracoes_cnis_automaticas"] == 1
+    assert automatic["modo_analise"] == "AUTOMATICO_PRELIMINAR"
+    assert automatic["rmi_disponivel"] is False
+    with db.connection() as conn:
+        link = conn.execute(
+            "SELECT incluir_calculo, status_revisao FROM vinculos WHERE id=?",
+            (link_id,),
+        ).fetchone()
+        salary = conn.execute(
+            "SELECT status_validacao FROM remuneracoes WHERE cliente_id=?",
+            (client_id,),
+        ).fetchone()
+    assert tuple(link) == (0, "PENDENTE_CONFERENCIA")
+    assert salary["status_validacao"] == "PENDENTE_CONFERENCIA"
+
+
+def test_previa_automatica_bloqueia_baixa_confianca_e_indicador_pendencia(tmp_path: Path) -> None:
+    db = Database(tmp_path / "previsao-automatica-bloqueios.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente fictício bloqueios",
+        cpf="10987654321",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim, sequencia_cnis,
+                confianca_extracao, incluir_calculo, status_revisao, observacoes,
+                criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Empresa baixa confiança', '2020-01-01', '2021-12-31',
+                       1, 'BAIXA', 0, 'PENDENTE_CONFERENCIA', ?, ?, ?)""",
+            (client_id, '{"documento_cnis_id":8,"confianca_extracao":"BAIXA"}', now, now),
+        )
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim, sequencia_cnis,
+                confianca_extracao, indicador_cnis, incluir_calculo, status_revisao,
+                observacoes, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Empresa PEXT', '2022-01-01', '2024-12-31',
+                       2, 'ALTA', 'PEXT', 0, 'PENDENTE_CONFERENCIA', ?, ?, ?)""",
+            (client_id, '{"documento_cnis_id":8,"confianca_extracao":"ALTA","indicadores":["PEXT"]}', now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01", modo_automatico=True)
+    assert result["vinculos_cnis_automaticos"] == 0
+    assert result["vinculos_cnis_bloqueados"] == 2
+    assert result["vinculos_selecionados"] == 0

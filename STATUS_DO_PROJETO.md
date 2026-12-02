@@ -182,3 +182,14 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 
 - A consulta de documentos técnicos foi centralizada na camada de banco e o PDF passou a renderizar cada registro como um bloco textual próprio, evitando depender de uma tabela larga para exibir dados extensos.
 - O teste verifica primeiro a recuperação do documento por cliente e, depois, sua presença no texto extraído do PDF.
+
+
+## Auditoria automática e prévia CNIS — 02/12/2026 (0.9.0-dev)
+
+- Criada auditoria por vínculo, sequência, competência, remuneração, indicador oficial e qualidade do OCR.
+- O catálogo local explica indicadores frequentes: PREM-IVIN, PREM-OBITO, PEXT, PRPPS, PREC-MENOR-MIN, PSC-MEN-SM-EC103, PREM-BLOQ-EC103, PREC-FBR, PREC-LC150-DOM, IREM-INDPEND, IEAN e IREM-ACD. Códigos não reconhecidos são exibidos para conferência, sem serem ignorados.
+- A auditoria identifica datas inválidas/invertidas, sequência repetida, remuneração anterior/posterior ao vínculo, salário ausente ou conflitante, possível duplicidade, concomitância, soma mensal abaixo do mínimo após EC 103, soma acima do teto, indicadores e linhas/páginas de OCR recusadas.
+- Concomitância é classificada como informativa, não como erro. A soma acima do teto é um aviso de consolidação e não reduz valores automaticamente. O programa não apaga, corrige, complementa ou escolhe salários.
+- A prévia automática preliminar pode usar, em memória, registros CNIS de confiança ALTA/MÉDIA sem indicadores ou inconsistências bloqueantes. Os dados continuam pendentes no banco; o status de revisão não é alterado. Registros de baixa confiança, sem salário, com indicador impeditivo ou inconsistência relevante permanecem fora da prévia automática.
+- A primeira filiação continua sem confirmação automática a partir de registros pendentes; a RMI permanece bloqueada. A auditoria e a prévia são auxiliares para revisão profissional, não prova de erro nem decisão do INSS.
+- Fundamentos e catálogo consultados: art. 29-A da Lei 8.213/1991; Anexo V da Portaria DIRBEN/INSS 990/2022, com alterações disponíveis no portal oficial do INSS. As descrições locais são parciais e identificam códigos ainda não catalogados.

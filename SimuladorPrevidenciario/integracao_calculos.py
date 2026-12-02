@@ -670,7 +670,84 @@ def _resolver_marco_pbc(
     return marco, str(event_date) if event_date else None, pbc_fim, confirmed, warnings
 
 
-def analisar_cliente(database: Database, client_id: int, data_referencia: str | None = None) -> dict[str, Any]:
+
+def _json_observation(row: dict[str, Any]) -> dict[str, Any]:
+    try:
+        value = json.loads(row.get("observacoes") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+from auditoria_cnis import INDICADORES_CNIS
+
+AUTO_BLOCK_CODES = {
+    "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
+    "COMPETENCIA_FORA_DO_PERIODO_DO_VINCULO",
+    "SEQUENCIA_CNIS_REPETIDA",
+    "DATA_VINCULO_INVALIDA",
+}
+AUTO_BLOCK_INDICATORS = {
+    code for code, metadata in INDICADORES_CNIS.items()
+    if metadata.get("bloqueia_previa")
+}
+
+
+def _auto_cnis_record_allowed(row: dict[str, Any], *, link: bool = False) -> bool:
+    """Verifica aptidão técnica para prévia automática, sem validar o direito."""
+    payload = _json_observation(row)
+    if not payload.get("documento_cnis_id"):
+        return False
+    confidence = str(
+        row.get("confianca_extracao") or payload.get("confianca_extracao") or ""
+    ).upper()
+    if confidence not in {"ALTA", "MEDIA"}:
+        return False
+
+    indicators = set(re.findall(
+        r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\b",
+        str(row.get("indicador_cnis") or "").upper(),
+    ))
+    raw_indicators = payload.get("indicadores") or []
+    if isinstance(raw_indicators, str):
+        raw_values = [raw_indicators]
+    else:
+        raw_values = raw_indicators if isinstance(raw_indicators, list) else []
+    for item in raw_values:
+        indicators.update(re.findall(
+            r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\b", str(item).upper()
+        ))
+    if indicators & AUTO_BLOCK_INDICATORS:
+        return False
+    if any(code not in {"IEAN", "IREM-ACD"} for code in indicators):
+        return False
+
+    validation_codes = set(
+        str(code) for code in payload.get("codigos_alerta_validacao", []) or []
+    )
+    if validation_codes & AUTO_BLOCK_CODES:
+        return False
+
+    if link:
+        if str(row.get("categoria") or "COMUM").upper() not in CATEGORIAS_URBANAS_GERAIS:
+            return False
+        try:
+            start = date.fromisoformat(str(row.get("data_inicio") or ""))
+            end = date.fromisoformat(str(row["data_fim"])) if row.get("data_fim") else None
+        except (TypeError, ValueError):
+            return False
+        if end and end < start:
+            return False
+    else:
+        competence = str(row.get("competencia") or "")
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competence):
+            return False
+        if bool(row.get("salario_contribuicao_ausente")) or int(row.get("valor_centavos") or 0) <= 0:
+            return False
+    return True
+
+
+def analisar_cliente(database: Database, client_id: int, data_referencia: str | None = None, *, modo_automatico: bool = False) -> dict[str, Any]:
     client = database.get_client(client_id)
     if not client:
         raise LookupError("Cliente não encontrado.")
@@ -764,7 +841,25 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     pending_links = 0
     skipped_special = 0
     invalid_periods = 0
+    automatic_link_ids: set[int] = set()
+    automatic_links_blocked = 0
     for row in all_links:
+        is_imported_pending = (
+            modo_automatico
+            and str(row.get("status_revisao") or "") != "REVISADO"
+            and not bool(row.get("incluir_calculo"))
+            and _auto_cnis_record_allowed(row, link=True)
+        )
+        if is_imported_pending:
+            automatic_link_ids.add(int(row["id"]))
+        elif (
+            modo_automatico
+            and str(row.get("status_revisao") or "") != "REVISADO"
+            and not bool(row.get("incluir_calculo"))
+            and _json_observation(row).get("documento_cnis_id")
+        ):
+            automatic_links_blocked += 1
+
         start = row.get("data_inicio")
         if start and row.get("categoria") != "BENEFICIO":
             try:
@@ -774,10 +869,11 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
                     confirmed_first_dates.append(start)
             except ValueError:
                 pass
-        if not row.get("incluir_calculo"):
+        is_auto_link = int(row.get("id") or 0) in automatic_link_ids
+        if not row.get("incluir_calculo") and not is_auto_link:
             excluded_links += 1
             continue
-        if row.get("status_revisao") != "REVISADO":
+        if row.get("status_revisao") != "REVISADO" and not is_auto_link:
             pending_links += 1
             continue
         category = (row.get("categoria") or "COMUM").upper()
@@ -806,6 +902,20 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append(f"{excluded_links} vínculo(s) marcados E ficaram fora da contagem de tempo desta prévia.")
     if pending_links:
         warnings.append(f"{pending_links} vínculo(s) marcados C, mas ainda pendentes de revisão documental, foram mantidos fora da contagem.")
+    if modo_automatico:
+        warnings.insert(0, (
+            "PRÉVIA AUTOMÁTICA PRELIMINAR: dados CNIS importados com confiança ALTA/MÉDIA "
+            "e sem bloqueios conhecidos foram usados em memória, sem alterar o status de revisão. "
+            "O resultado não é definitivo e pode mudar após conferência."
+        ))
+        warnings.append(
+            f"Vínculos CNIS usados automaticamente nesta prévia: {len(automatic_link_ids)}; "
+            f"vínculos importados bloqueados por baixa confiança, indicador ou inconsistência: {automatic_links_blocked}."
+        )
+        warnings.append(
+            f"Remunerações CNIS usadas automaticamente nesta prévia: {automatic_salaries_included}; "
+            f"remunerações importadas bloqueadas ou sem salário legível: {automatic_salaries_blocked}."
+        )
 
     first_affiliation = min(first_dates) if first_dates else None
     earliest_confirmed_link = (
@@ -879,12 +989,33 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     pending_salaries = 0
     excluded_salaries = 0
     missing_salary_values = 0
+    automatic_salaries_included = 0
+    automatic_salaries_blocked = 0
     for row in all_salaries:
+        is_auto_salary = (
+            modo_automatico
+            and row.get("status_validacao") != "REVISADO"
+            and not row.get("descartar")
+            and _auto_cnis_record_allowed(row, link=False)
+            and row.get("vinculo_id") is not None
+            and (
+                int(row.get("vinculo_id")) in selected_link_ids
+                or int(row.get("vinculo_id")) in automatic_link_ids
+            )
+        )
+        if (
+            modo_automatico
+            and row.get("status_validacao") != "REVISADO"
+            and not row.get("descartar")
+            and _json_observation(row).get("documento_cnis_id")
+            and not is_auto_salary
+        ):
+            automatic_salaries_blocked += 1
         if row.get("descartar"):
             excluded_salaries += 1
             continue
         link_id = row.get("vinculo_id")
-        if link_id is not None and int(link_id) not in selected_link_ids:
+        if link_id is not None and int(link_id) not in selected_link_ids and int(link_id) not in automatic_link_ids:
             continue
 
         # Conta a ausência mesmo quando o registro ainda está pendente de revisão.
@@ -895,7 +1026,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         )
         if salary_missing:
             missing_salary_values += 1
-        if row.get("status_validacao") != "REVISADO":
+        if row.get("status_validacao") != "REVISADO" and not is_auto_salary:
             pending_salaries += 1
             continue
         if salary_missing:
@@ -909,6 +1040,8 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
             valido=True,
             observacao=row.get("observacoes") or "",
         ))
+        if is_auto_salary:
+            automatic_salaries_included += 1
 
     if pending_salaries:
         warnings.append(f"{pending_salaries} competência(s) não revisada(s) foram excluídas da prévia de carência e salário.")
@@ -1136,4 +1269,9 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "periodos_nao_urbanos": non_urban_review,
         "avisos": warnings,
         "rmi_disponivel": rmi_disponivel,
+        "modo_analise": "AUTOMATICO_PRELIMINAR" if modo_automatico else "SOMENTE_REVISADOS",
+        "vinculos_cnis_automaticos": len(automatic_link_ids),
+        "vinculos_cnis_bloqueados": automatic_links_blocked,
+        "remuneracoes_cnis_automaticas": automatic_salaries_included,
+        "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
     }

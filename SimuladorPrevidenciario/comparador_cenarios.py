@@ -117,7 +117,7 @@ def comparar_cenarios_por_data(
 
     scenarios: list[dict[str, Any]] = []
     for reference in sorted(normalized):
-        result = analisar_cliente(database, client_id, data_referencia=reference)
+        result = analisar_cliente(database, client_id, data_referencia=reference, modo_automatico=True)
         age_y, age_m, age_d = result["idade"]
         eligible = [
             {

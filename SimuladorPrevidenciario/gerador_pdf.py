@@ -23,6 +23,7 @@ from reportlab.platypus import (
 )
 
 from database import Database
+from auditoria_cnis import auditar_cnis_cliente
 from integracao_calculos import PBC_MARCO_LABELS, analisar_cliente
 
 NAVY = colors.HexColor("#14233F")
@@ -238,7 +239,8 @@ def _append_salary_memory(
 
 def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: str | Path) -> Path:
     """Gera relatório PDF de triagem; não inclui RMI nesta versão."""
-    result = analisar_cliente(database, client_id)
+    result = analisar_cliente(database, client_id, modo_automatico=True)
+    cnis_findings = auditar_cnis_cliente(database, client_id)
     client = result["cliente"]
     target = Path(destino).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -577,6 +579,85 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
             facts.append("Observações: " + escape(str(document.get("observacoes"))))
         story.append(_p("<br/>".join(facts), styles["small"]))
         story.append(Spacer(1, 2 * mm))
+
+    # Auditoria CNIS ligada à mesma base usada na prévia automática.
+    story.append(_p("Auditoria automática do CNIS — inconsistências e indicadores", styles["section"]))
+    story.append(_p(
+        "Esta seção apresenta achados técnicos da leitura e do catálogo local de indicadores. "
+        "Pendência oficial não é necessariamente erro; concomitância pode ser legítima. "
+        "Nenhum dado foi corrigido, excluído ou complementado automaticamente. "
+        "Achados não substituem confronto com o PDF original e documentos comprobatórios.",
+        styles["small"],
+    ))
+    audit_rows = [[
+        _p("GRAVIDADE", styles["white"]),
+        _p("VÍNCULO / COMPETÊNCIA", styles["white"]),
+        _p("CÓDIGO / INDICADOR", styles["white"]),
+        _p("ACHADO E ORIENTAÇÃO", styles["white"]),
+    ]]
+    severity_labels = {
+        "BLOQUEIA_PREVIA": "Bloqueia prévia",
+        "PENDENCIA_OFICIAL": "Pendência oficial",
+        "REVISAO_OBRIGATORIA": "Revisão obrigatória",
+        "CONFERIR": "Conferir",
+        "INFORMATIVO": "Informativo",
+    }
+    for finding in cnis_findings:
+        severity = str(finding.get("severidade") or "CONFERIR")
+        link_label = (
+            f"Vínculo #{finding.get('vinculo_id') or '—'}<br/>"
+            f"Seq. {finding.get('sequencia_cnis') or '—'}<br/>"
+            f"{finding.get('competencia') or '—'}"
+        )
+        code_label = str(finding.get("codigo") or "—")
+        if finding.get("indicador"):
+            code_label += "<br/>Indicador: " + str(finding["indicador"])
+        details = (
+            str(finding.get("titulo") or finding.get("codigo") or "Achado")
+            + "<br/>"
+            + str(finding.get("descricao") or "Sem descrição adicional.")
+        )
+        audit_rows.append([
+            _p(escape(severity_labels.get(severity, severity)), styles["small"]),
+            _p(link_label, styles["small"]),
+            _p(escape(code_label).replace("&lt;br/&gt;", "<br/>"), styles["small"]),
+            _p(escape(details).replace("&lt;br/&gt;", "<br/>"), styles["small"]),
+        ])
+    if not cnis_findings:
+        audit_rows.append([
+            _p("Informativo", styles["small"]),
+            _p("—", styles["small"]),
+            _p("SEM_ACHADOS_CATALOGADOS", styles["small"]),
+            _p(
+                "Nenhuma ocorrência foi identificada pelas regras locais nesta análise. "
+                "Isso não comprova que o CNIS esteja completo ou correto.",
+                styles["small"],
+            ),
+        ])
+    audit_table = Table(
+        audit_rows,
+        colWidths=[27 * mm, 28 * mm, 42 * mm, 75 * mm],
+        repeatRows=1,
+    )
+    audit_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.extend([
+        audit_table,
+        Spacer(1, 2 * mm),
+        _p(
+            f"Total de achados catalogados nesta geração do relatório: {len(cnis_findings)}. "
+            "O resultado é uma auditoria técnica preliminar, não uma certificação de inexistência de erros.",
+            styles["small"],
+        ),
+    ])
 
     story.append(PageBreak())
     story.append(_p("Vínculos e registros considerados", styles["section"]))

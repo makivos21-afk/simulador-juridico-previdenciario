@@ -26,6 +26,7 @@ from typing import Any, Optional
 
 from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
+from auditoria_cnis import auditar_cnis_cliente
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
 from motor_calculo import VERSAO_MOTOR
@@ -47,7 +48,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.8.3-dev"
+APP_VERSION = "0.9.0-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -303,6 +304,11 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "tempo_anos_decimal": str(result.get("tempo_anos_decimal") or "0"),
         "carencia_meses": int(result.get("carencia_meses") or 0),
         "vinculos_selecionados": int(result.get("vinculos_selecionados") or 0),
+        "modo_analise": str(result.get("modo_analise") or "SOMENTE_REVISADOS"),
+        "vinculos_cnis_automaticos": int(result.get("vinculos_cnis_automaticos") or 0),
+        "vinculos_cnis_bloqueados": int(result.get("vinculos_cnis_bloqueados") or 0),
+        "remuneracoes_cnis_automaticas": int(result.get("remuneracoes_cnis_automaticas") or 0),
+        "remuneracoes_cnis_bloqueadas": int(result.get("remuneracoes_cnis_bloqueadas") or 0),
         "vinculos_pendentes": int(result.get("vinculos_pendentes") or 0),
         "remuneracoes_revisadas": int(result.get("remuneracoes_revisadas") or 0),
         "competencias_pendentes_revisao": int(result.get("competencias_pendentes_revisao") or 0),
@@ -992,6 +998,7 @@ class PrevidenciarioApp:
         toolbar.pack(fill="x", pady=(0, 10))
         ttk.Button(toolbar, text="Importar PDF CNIS", command=self._import_cnis).pack(side="left")
         ttk.Button(toolbar, text="Editar vínculo", command=self._edit_selected_vinculo).pack(side="left", padx=7)
+        ttk.Button(toolbar, text="Auditar CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=7)
         ttk.Button(toolbar, text="PPP / LTCAT", command=self._manage_special_documents).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_vinculo).pack(side="left")
         ttk.Button(toolbar, text="Marcar revisado", command=self._mark_vinculo_reviewed).pack(side="left", padx=7)
@@ -1065,7 +1072,7 @@ class PrevidenciarioApp:
                 f"Registros ignorados por falta de dados essenciais: {saved['vinculos_ignorados'] + saved['remuneracoes_ignoradas']}\n"
                 f"Páginas lidas: {result.paginas}\n"
                 f"{ocr_summary}\n"
-                "Nada foi incluído automaticamente no cálculo."
+                "Os registros originais permanecem pendentes no cadastro. A prévia automática usa apenas dados CNIS com confiança suficiente e sem bloqueios conhecidos."
             )
             if result.avisos:
                 detail += "\n\nAvisos da leitura:\n• " + "\n• ".join(result.avisos[:8])
@@ -1075,11 +1082,133 @@ class PrevidenciarioApp:
                     + cnis_validation_findings_text(result.inconsistencias, limit=8)
                 )
             messagebox.showinfo("Importação concluída", detail, parent=self.root)
-            self.show_vinculos()
+            self.show_calculos()
+            self._audit_selected_client_cnis()
         except (CNISReaderError, OSError, ValueError, sqlite3.Error) as exc:
             messagebox.showerror("Falha na importação do CNIS", str(exc), parent=self.root)
         except Exception as exc:  # mantém erro técnico rastreável para suporte
             messagebox.showerror("Erro inesperado", f"A importação não foi concluída.\n\n{type(exc).__name__}: {exc}", parent=self.root)
+
+    def _audit_selected_client_cnis(self) -> None:
+        if not self.selected_client_id:
+            messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de auditar o CNIS.", parent=self.root)
+            return
+        try:
+            findings = auditar_cnis_cliente(self.db, int(self.selected_client_id))
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror("Falha na auditoria do CNIS", str(exc), parent=self.root)
+            return
+        self._show_cnis_audit_window(findings)
+
+    def _show_cnis_audit_window(self, findings: list[dict[str, Any]]) -> None:
+        window = tk.Toplevel(self.root)
+        window.title("Auditoria automática do CNIS")
+        window.geometry("1180x720")
+        window.minsize(940, 560)
+        window.configure(bg=BG)
+
+        display_items = findings or [{
+            "codigo": "SEM_ACHADOS_CATALOGADOS",
+            "severidade": "INFORMATIVO",
+            "titulo": "Nenhuma inconsistência reconhecida pelo catálogo atual",
+            "descricao": (
+                "O auditor não encontrou ocorrências nas regras implementadas. "
+                "Isso não comprova que o CNIS esteja completo ou correto; compare com "
+                "os documentos originais e confira eventuais indicadores não catalogados."
+            ),
+            "origem": "auditoria_local",
+        }]
+        counts: dict[str, int] = {}
+        for item in display_items:
+            severity = str(item.get("severidade") or "CONFERIR")
+            counts[severity] = counts.get(severity, 0) + 1
+        summary = (
+            f"Achados: {len(findings)} | Bloqueiam prévia: {counts.get('BLOQUEIA_PREVIA', 0)}"
+            f" | Pendências oficiais: {counts.get('PENDENCIA_OFICIAL', 0)}"
+            f" | Revisão obrigatória: {counts.get('REVISAO_OBRIGATORIA', 0)}"
+            f" | Conferir: {counts.get('CONFERIR', 0)}"
+            f" | Informativos: {counts.get('INFORMATIVO', 0)}"
+        )
+        tk.Label(
+            window, text="Auditoria automática — vínculos, competências e indicadores",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 3))
+        tk.Label(
+            window,
+            text=summary + "\nA auditoria não altera o CNIS nem corrige informações. Concomitância pode ser legítima; indicador não significa sempre erro. Confira o documento original antes de pedir acerto.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1120, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=18, pady=(0, 8))
+        columns = ("severity", "code", "link", "competence", "indicator", "title")
+        tree = ttk.Treeview(frame, columns=columns, show="headings", height=14)
+        for key, label, width in [
+            ("severity", "Gravidade", 145), ("code", "Código", 220),
+            ("link", "Vínculo", 70), ("competence", "Competência", 95),
+            ("indicator", "Indicador", 150), ("title", "Ocorrência", 390),
+        ]:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=55, anchor="w")
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scrollbar.pack(side="right", fill="y", padx=(0, 8), pady=8)
+        tree.tag_configure("block", background="#FDECEC")
+        tree.tag_configure("pending", background="#FFF2D8")
+        tree.tag_configure("info", background="#EDF4FB")
+
+        details = tk.Text(window, height=7, wrap="word", bg=PANEL, fg=TEXT, relief="solid", bd=1, font=("Segoe UI", 9))
+        details.pack(fill="x", padx=18, pady=(0, 10))
+        details.insert("1.0", "Selecione um achado para consultar o motivo e a providência sugerida.")
+        details.configure(state="disabled")
+        by_iid: dict[str, dict[str, Any]] = {}
+
+        for index, item in enumerate(display_items):
+            iid = str(index)
+            by_iid[iid] = item
+            severity = str(item.get("severidade") or "CONFERIR")
+            tag = "block" if severity == "BLOQUEIA_PREVIA" else "pending" if severity in {"PENDENCIA_OFICIAL", "REVISAO_OBRIGATORIA"} else "info"
+            tree.insert(
+                "", "end", iid=iid,
+                values=(
+                    severity, item.get("codigo") or "—",
+                    item.get("vinculo_id") or "—",
+                    item.get("competencia") or "—",
+                    item.get("indicador") or "—",
+                    item.get("titulo") or item.get("descricao") or "Achado sem título",
+                ),
+                tags=(tag,),
+            )
+
+        def show_detail(_event: Any = None) -> None:
+            selection = tree.selection()
+            if not selection:
+                return
+            item = by_iid.get(selection[0], {})
+            body = [
+                f"Gravidade: {item.get('severidade') or '—'}",
+                f"Código: {item.get('codigo') or '—'}",
+                f"Vínculo: {item.get('vinculo_id') or '—'} | Sequência CNIS: {item.get('sequencia_cnis') or '—'} | Competência: {item.get('competencia') or '—'}",
+                f"Indicador: {item.get('indicador') or '—'}",
+                "",
+                str(item.get("descricao") or "Sem detalhes adicionais."),
+                "",
+                f"Origem: {item.get('origem') or 'auditoria local'}",
+            ]
+            details.configure(state="normal")
+            details.delete("1.0", "end")
+            details.insert("1.0", "\n".join(body))
+            details.configure(state="disabled")
+
+        tree.bind("<<TreeviewSelect>>", show_detail)
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill="x", padx=18, pady=(0, 14))
+        ttk.Button(
+            actions, text="Atualizar auditoria",
+            command=lambda: (window.destroy(), self._audit_selected_client_cnis()),
+        ).pack(side="left")
+        ttk.Button(actions, text="Fechar", command=window.destroy).pack(side="right")
 
     def _selected_vinculo(self) -> Optional[dict[str, Any]]:
         if not hasattr(self, "vinculo_tree"):
@@ -2633,12 +2762,13 @@ class PrevidenciarioApp:
         tk.Label(page, text="Prévia de requisitos e histórico contributivo", bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
         tk.Label(
             page,
-            text="A prévia utiliza somente vínculos marcados C e remunerações marcadas como revisadas. O resultado é uma triagem, não uma decisão de concessão.",
+            text="A prévia automática usa registros CNIS de confiança ALTA/MÉDIA que não tenham bloqueios conhecidos. Eles continuam pendentes no cadastro; o resultado é preliminar e deve ser conferido.",
             bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1000, justify="left",
         ).pack(anchor="w", pady=(4, 12))
         toolbar = tk.Frame(page, bg=BG)
         toolbar.pack(fill="x", pady=(0, 12))
-        ttk.Button(toolbar, text="Atualizar prévia", command=self._run_calculation_preview).pack(side="left")
+        ttk.Button(toolbar, text="Calcular automaticamente", command=self._run_calculation_preview).pack(side="left")
+        ttk.Button(toolbar, text="Auditar CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Salvar versão", command=self._save_calculation_snapshot).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Histórico", command=self._show_calculation_history).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
@@ -2681,7 +2811,7 @@ class PrevidenciarioApp:
         tk.Label(warnings_panel, text="Limitações e dados pendentes", bg="#FFF7E6", fg="#7A5612", font=("Segoe UI", 9, "bold")).pack(anchor="w")
         self.calc_warnings = tk.Text(warnings_panel, height=7, wrap="word", bg="#FFF7E6", fg="#7A5612", relief="flat", font=("Segoe UI", 8), padx=2, pady=5)
         self.calc_warnings.pack(fill="both", expand=True)
-        self.calc_warnings.insert("1.0", "Clique em Atualizar prévia para examinar o histórico revisado.")
+        self.calc_warnings.insert("1.0", "Clique em Calcular automaticamente para examinar o CNIS e os registros revisados.")
         self.calc_warnings.configure(state="disabled")
 
         detail_panel = tk.Frame(lower, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=13, pady=10)
@@ -2845,7 +2975,7 @@ class PrevidenciarioApp:
             messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de atualizar a prévia.", parent=self.root)
             return
         try:
-            result = analisar_cliente(self.db, self.selected_client_id)
+            result = analisar_cliente(self.db, self.selected_client_id, modo_automatico=True)
         except (ValueError, LookupError, sqlite3.Error) as exc:
             messagebox.showerror("Não foi possível avaliar", str(exc), parent=self.root)
             return
@@ -2890,8 +3020,8 @@ class PrevidenciarioApp:
 
         warnings = [
             "Esta tela é uma prévia de requisitos; não é parecer jurídico nem cálculo oficial do INSS.",
-            f"Vínculos C usados na contagem urbana geral: {result['vinculos_selecionados']}.",
-            f"Remunerações revisadas usadas na prévia de carência: {result['remuneracoes_revisadas']}.",
+            f"Vínculos usados na contagem urbana geral: {result['vinculos_selecionados']} (CNIS preliminares: {result.get('vinculos_cnis_automaticos', 0)}).",
+            f"Remunerações usadas na prévia: {result['remuneracoes_revisadas']} (inclui {result.get('remuneracoes_cnis_automaticas', 0)} CNIS preliminares).",
             f"Competências pendentes de revisão: {result.get('competencias_pendentes_revisao', 0)}.",
             f"Competências sem salário de contribuição identificado: {result.get('competencias_sem_salario_identificado', 0)}; não entram na carência nem na média.",
             "Para conferir mês a mês a carência, selecione uma regra na tabela; o painel de detalhes mostra competências contadas, abaixo do mínimo e sem tabela mínima.",
@@ -3035,6 +3165,7 @@ class PrevidenciarioApp:
                 f"Tempo: {snapshot.get('tempo_dias', 0)} dias ({snapshot.get('tempo_anos_decimal', '0')} anos)",
                 f"Idade: {age[0]}a {age[1]}m {age[2]}d | Carência: {snapshot.get('carencia_meses', 0)} meses",
                 f"Vínculos selecionados: {snapshot.get('vinculos_selecionados', 0)} | Pendentes: {snapshot.get('vinculos_pendentes', 0)}",
+                f"Modo da análise: {snapshot.get('modo_analise', 'SOMENTE_REVISADOS')} | CNIS usados automaticamente: {snapshot.get('vinculos_cnis_automaticos', 0)} vínculos e {snapshot.get('remuneracoes_cnis_automaticas', 0)} remunerações | bloqueados: {snapshot.get('vinculos_cnis_bloqueados', 0)} vínculos e {snapshot.get('remuneracoes_cnis_bloqueadas', 0)} remunerações",
                 f"Competências revisadas: {snapshot.get('remuneracoes_revisadas', 0)} | Pendentes: {snapshot.get('competencias_pendentes_revisao', 0)} | Sem salário identificado: {snapshot.get('competencias_sem_salario_identificado', 0)} | Excluídas: {snapshot.get('competencias_excluidas', 0)}",
                 "",
                 "REGRAS:",

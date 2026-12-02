@@ -196,6 +196,8 @@ def test_pdf_lista_documentos_tecnicos_sem_reconhecer_atividade_especial(tmp_pat
         content = "\n".join(page.get_text() for page in document)
 
     assert "Documentos técnicos registrados" in content
+    assert "Auditoria automática do CNIS" in content
+    assert "SEM_ACHADOS_CATALOGADOS" in content
     assert "PPP eletrônico fictício 2026" in content
     assert "Ruído" in content
     assert "86,5" in content

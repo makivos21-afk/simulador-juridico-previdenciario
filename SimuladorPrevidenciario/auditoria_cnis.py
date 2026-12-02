@@ -1,0 +1,487 @@
+"""Auditoria local e rastreável de inconsistências do CNIS.
+
+A auditoria organiza problemas técnicos e indicadores oficiais. Não corrige dados,
+não decide validade jurídica de períodos e não substitui o procedimento de acerto
+previsto na Lei 8.213/1991, art. 29-A.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+import json
+import re
+from typing import Any
+
+SOURCE_INDICATORS = ("https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",)
+
+INDICADORES_CNIS: dict[str, dict[str, Any]] = {
+    "IREM-INDPEND": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Remunerações com indicadores/pendências",
+        "explicacao": "Indicador agregado da relação previdenciária. É necessário abrir o detalhe das remunerações para identificar qual código específico existe em cada competência.",
+        "bloqueia_previa": True,
+    },
+    "PREM-IVIN": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Remuneração antes do início do vínculo",
+        "explicacao": "A competência está antes da admissão cadastrada. Conferir se a data inicial do vínculo está incorreta ou se a remuneração pertence a outro período.",
+        "bloqueia_previa": True,
+    },
+    "PREM-OBITO": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Remuneração posterior ao óbito",
+        "explicacao": "O CNIS sinaliza remuneração posterior ao mês do óbito cadastrado. Confirmar a data e a competência informadas.",
+        "bloqueia_previa": True,
+    },
+    "PEXT": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Vínculo com informação extemporânea",
+        "explicacao": "A informação foi inserida fora do prazo e exige comprovação documental contemporânea para tratamento no CNIS.",
+        "bloqueia_previa": True,
+    },
+    "PRPPS": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Vínculo com informação de RPPS",
+        "explicacao": "Pode haver período vinculado a regime próprio dentro do vínculo. Separar os trechos RGPS/RPPS antes de utilizar o período no RGPS.",
+        "bloqueia_previa": True,
+    },
+    "PREC-MENOR-MIN": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Recolhimento abaixo do valor mínimo",
+        "explicacao": "Conferir categoria, competência e regras temporais. O indicador pode exigir complementação ou outra providência para aproveitamento.",
+        "bloqueia_previa": True,
+    },
+    "PSC-MEN-SM-EC103": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Competência abaixo do mínimo após EC 103",
+        "explicacao": "O somatório mensal está abaixo do mínimo e pode exigir complementação, utilização de excedente ou agrupamento, conforme o art. 29 da EC 103/2019.",
+        "bloqueia_previa": True,
+    },
+    "PREM-BLOQ-EC103": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Remuneração bloqueada para ajustes EC 103",
+        "explicacao": "A remuneração está bloqueada para operações de ajuste entre competências. Conferir o motivo específico e o procedimento aplicável.",
+        "bloqueia_previa": True,
+    },
+    "PREC-FBR": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Facultativo de baixa renda — validação pendente",
+        "explicacao": "Conferir CadÚnico, atualização bienal, concomitância com filiação obrigatória e possibilidade de complementação.",
+        "bloqueia_previa": True,
+    },
+    "PREC-FBR-ANT": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Facultativo de baixa renda anterior a 09/2011",
+        "explicacao": "O indicador sinaliza recolhimento anterior à instituição legal dessa modalidade. Avaliar reenquadramento e eventual complementação.",
+        "bloqueia_previa": True,
+    },
+    "PREC-LC150-DOM": {
+        "classe": "PENDENCIA_OFICIAL",
+        "titulo": "Contribuição de doméstico por GPS após 09/2015",
+        "explicacao": "Conferir a forma de recolhimento; o indicador aponta recolhimento por GPS em período que utiliza DAE/eSocial.",
+        "bloqueia_previa": True,
+    },
+    "IEAN": {
+        "classe": "INFORMATIVO",
+        "titulo": "Exposição a agente nocivo informada pelo empregador",
+        "explicacao": "É sinal de possível atividade especial, passível de comprovação. Não converte tempo nem reconhece enquadramento automaticamente.",
+        "bloqueia_previa": False,
+    },
+    "IREM-ACD": {
+        "classe": "INFORMATIVO",
+        "titulo": "Parcela decorrente de acordo/convenção/dissídio",
+        "explicacao": "Identifica parcela de remuneração de acordo coletivo. O indicador, isoladamente, não exige comprovação para disponibilização ao sistema de benefícios.",
+        "bloqueia_previa": False,
+    },
+}
+
+SEVERITY_ORDER = {
+    "BLOQUEIA_PREVIA": 0,
+    "PENDENCIA_OFICIAL": 1,
+    "REVISAO_OBRIGATORIA": 2,
+    "CONFERIR": 3,
+    "INFORMATIVO": 4,
+}
+_INDICATOR_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\b")
+
+
+def _payload(row: dict[str, Any]) -> dict[str, Any]:
+    try:
+        value = json.loads(row.get("observacoes") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _indicator_tokens(row: dict[str, Any]) -> list[str]:
+    payload = _payload(row)
+    values: list[str] = []
+    raw = row.get("indicador_cnis")
+    if raw:
+        values.extend(_INDICATOR_RE.findall(str(raw).upper()))
+    payload_values = payload.get("indicadores") or []
+    if isinstance(payload_values, str):
+        values.extend(_INDICATOR_RE.findall(payload_values.upper()))
+    elif isinstance(payload_values, list):
+        for item in payload_values:
+            values.extend(_INDICATOR_RE.findall(str(item).upper()))
+    return list(dict.fromkeys(values))
+
+
+def _finding(
+    code: str,
+    severity: str,
+    title: str,
+    description: str,
+    *,
+    link_id: int | None = None,
+    remuneration_id: int | None = None,
+    sequence: int | None = None,
+    competence: str | None = None,
+    indicator: str | None = None,
+    source: str = "auditoria_local",
+) -> dict[str, Any]:
+    return {
+        "codigo": code,
+        "severidade": severity,
+        "titulo": title,
+        "descricao": description,
+        "vinculo_id": link_id,
+        "remuneracao_id": remuneration_id,
+        "sequencia_cnis": sequence,
+        "competencia": competence,
+        "indicador": indicator,
+        "origem": source,
+    }
+
+
+def auditar_registros_cnis(
+    vinculos: list[dict[str, Any]],
+    remuneracoes: list[dict[str, Any]],
+    *,
+    salario_minimo: dict[str, int] | None = None,
+    teto_rgps: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
+    """Audita relações e remunerações sem modificar qualquer registro."""
+    minimums = salario_minimo or {}
+    ceilings = teto_rgps or {}
+    findings: list[dict[str, Any]] = []
+    links_by_sequence: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    links_by_id = {int(row["id"]): row for row in vinculos if row.get("id") is not None}
+
+    for link in vinculos:
+        link_id = int(link["id"]) if link.get("id") is not None else None
+        sequence = link.get("sequencia_cnis")
+        try:
+            start = date.fromisoformat(str(link.get("data_inicio") or ""))
+            end = date.fromisoformat(str(link["data_fim"])) if link.get("data_fim") else None
+        except (TypeError, ValueError):
+            findings.append(_finding(
+                "DATA_VINCULO_INVALIDA", "REVISAO_OBRIGATORIA", "Data de vínculo inválida",
+                "A data de início ou fim não está em formato válido. O registro foi preservado e não deve ser corrigido por inferência.",
+                link_id=link_id, sequence=sequence,
+            ))
+            start = None
+            end = None
+        if start and end and end < start:
+            findings.append(_finding(
+                "PERIODO_VINCULO_INVERTIDO", "BLOQUEIA_PREVIA", "Período de vínculo invertido",
+                "A data fim é anterior à data início. Conferir o CNIS/documento de origem; nenhuma data foi trocada automaticamente.",
+                link_id=link_id, sequence=sequence,
+            ))
+        if start is None:
+            findings.append(_finding(
+                "VINCULO_SEM_DATA_INICIO", "BLOQUEIA_PREVIA", "Vínculo sem data inicial utilizável",
+                "O registro não possui data inicial legível e não pode compor a contagem preliminar de tempo.",
+                link_id=link_id, sequence=sequence,
+            ))
+        if sequence is not None:
+            links_by_sequence[int(sequence)].append(link)
+        if str(link.get("confianca_extracao") or "").upper() == "BAIXA":
+            findings.append(_finding(
+                "VINCULO_BAIXA_CONFIANCA", "BLOQUEIA_PREVIA", "Vínculo com baixa confiança de extração",
+                "A extração contém incerteza. Conferir a página e o texto original antes de utilizar datas ou categoria.",
+                link_id=link_id, sequence=sequence,
+            ))
+        for indicator in _indicator_tokens(link):
+            metadata = INDICADORES_CNIS.get(indicator)
+            if metadata:
+                findings.append(_finding(
+                    "INDICADOR_CNIS_" + indicator.replace("-", "_"),
+                    metadata["classe"] if metadata["bloqueia_previa"] else "INFORMATIVO",
+                    metadata["titulo"], metadata["explicacao"],
+                    link_id=link_id, sequence=sequence, indicator=indicator,
+                    source="Anexo V — Portaria DIRBEN/INSS 990/2022, alterado",
+                ))
+            else:
+                findings.append(_finding(
+                    "INDICADOR_CNIS_NAO_CATALOGADO", "CONFERIR",
+                    "Indicador CNIS sem descrição catalogada nesta versão",
+                    f"O código {indicator} foi preservado, mas ainda não tem descrição validada no catálogo local. Consulte a legenda do extrato e o Anexo V vigente.",
+                    link_id=link_id, sequence=sequence, indicator=indicator,
+                ))
+
+    for sequence, records in links_by_sequence.items():
+        if len(records) > 1:
+            findings.append(_finding(
+                "SEQUENCIA_CNIS_REPETIDA", "BLOQUEIA_PREVIA", "Sequência CNIS repetida",
+                f"A sequência {sequence} aparece em {len(records)} vínculos. As remunerações dessa sequência não devem ser associadas automaticamente.",
+                sequence=sequence,
+            ))
+
+    for index, first in enumerate(vinculos):
+        if first.get("categoria") == "BENEFICIO":
+            continue
+        try:
+            first_start = date.fromisoformat(str(first.get("data_inicio") or ""))
+            first_end = date.fromisoformat(str(first.get("data_fim"))) if first.get("data_fim") else date.max
+        except (TypeError, ValueError):
+            continue
+        for second in vinculos[index + 1:]:
+            if second.get("categoria") == "BENEFICIO":
+                continue
+            try:
+                second_start = date.fromisoformat(str(second.get("data_inicio") or ""))
+                second_end = date.fromisoformat(str(second.get("data_fim"))) if second.get("data_fim") else date.max
+            except (TypeError, ValueError):
+                continue
+            overlap_start = max(first_start, second_start)
+            overlap_end = min(first_end, second_end)
+            if overlap_start <= overlap_end and first.get("id") != second.get("id"):
+                findings.append(_finding(
+                    "VINCULOS_CONCOMITANTES", "INFORMATIVO", "Vínculos concomitantes",
+                    f"Os vínculos #{first.get('id')} e #{second.get('id')} se sobrepõem de {overlap_start.isoformat()} a {overlap_end.isoformat()}. A concomitância pode ser legítima; conferir e evitar duplicidade de tempo.",
+                    link_id=int(first["id"]) if first.get("id") is not None else None,
+                    sequence=first.get("sequencia_cnis"),
+                ))
+
+    by_competence: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_link_competence: dict[tuple[int | None, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for salary in remuneracoes:
+        salary_id = int(salary["id"]) if salary.get("id") is not None else None
+        link_id = int(salary["vinculo_id"]) if salary.get("vinculo_id") is not None else None
+        link = links_by_id.get(link_id) if link_id is not None else None
+        sequence = salary.get("sequencia_cnis")
+        if sequence is None and link:
+            sequence = link.get("sequencia_cnis")
+        competence = str(salary.get("competencia") or "")
+        try:
+            valid_competence = bool(re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competence))
+            if valid_competence:
+                date.fromisoformat(competence + "-01")
+        except ValueError:
+            valid_competence = False
+        if not valid_competence:
+            findings.append(_finding(
+                "COMPETENCIA_INVALIDA", "BLOQUEIA_PREVIA", "Competência inválida",
+                "A competência não está no formato AAAA-MM ou não representa um mês válido.",
+                link_id=link_id, remuneration_id=salary_id, sequence=sequence,
+                competence=competence or None,
+            ))
+            continue
+
+        payload = _payload(salary)
+        if bool(salary.get("salario_contribuicao_ausente")) or int(salary.get("valor_centavos") or 0) <= 0:
+            findings.append(_finding(
+                "SALARIO_CONTRIBUICAO_AUSENTE", "BLOQUEIA_PREVIA", "Salário de contribuição ausente ou ilegível",
+                "A competência foi preservada, mas não contém salário positivo legível. O valor da contribuição paga não foi reutilizado como salário.",
+                link_id=link_id, remuneration_id=salary_id, sequence=sequence,
+                competence=competence,
+            ))
+        if str(payload.get("confianca_extracao") or "").upper() == "BAIXA":
+            findings.append(_finding(
+                "REMUNERACAO_BAIXA_CONFIANCA", "BLOQUEIA_PREVIA", "Remuneração com baixa confiança de extração",
+                "O valor ou a associação não foi reconhecido com segurança. Conferir a linha original no PDF.",
+                link_id=link_id, remuneration_id=salary_id, sequence=sequence,
+                competence=competence,
+            ))
+        codes = set(str(x) for x in payload.get("codigos_alerta_validacao", []) or [])
+        if "SALARIOS_CONFLITANTES_NA_COMPETENCIA" in codes:
+            findings.append(_finding(
+                "SALARIOS_CONFLITANTES_NA_COMPETENCIA", "BLOQUEIA_PREVIA", "Salários conflitantes na mesma competência",
+                "Foram preservadas alternativas diferentes. O sistema não escolheu um valor automaticamente.",
+                link_id=link_id, remuneration_id=salary_id, sequence=sequence,
+                competence=competence,
+            ))
+        if link:
+            start_month = str(link.get("data_inicio") or "")[:7]
+            end_month = str(link.get("data_fim") or "")[:7]
+            if (start_month and competence < start_month) or (end_month and competence > end_month):
+                findings.append(_finding(
+                    "COMPETENCIA_FORA_DO_PERIODO_DO_VINCULO", "BLOQUEIA_PREVIA",
+                    "Remuneração fora do período do vínculo",
+                    f"A competência {competence} está fora do período cadastrado do vínculo ({start_month or 'sem início'} a {end_month or 'em aberto'}). Conferir data de admissão/desligamento e vínculo de origem.",
+                    link_id=link_id, remuneration_id=salary_id, sequence=sequence,
+                    competence=competence,
+                ))
+        for indicator in _indicator_tokens(salary):
+            metadata = INDICADORES_CNIS.get(indicator)
+            if metadata:
+                findings.append(_finding(
+                    "INDICADOR_CNIS_" + indicator.replace("-", "_"),
+                    metadata["classe"] if metadata["bloqueia_previa"] else "INFORMATIVO",
+                    metadata["titulo"], metadata["explicacao"],
+                    link_id=link_id, remuneration_id=salary_id,
+                    sequence=sequence, competence=competence,
+                    indicator=indicator,
+                    source="Anexo V — Portaria DIRBEN/INSS 990/2022, alterado",
+                ))
+            else:
+                findings.append(_finding(
+                    "INDICADOR_CNIS_NAO_CATALOGADO", "CONFERIR",
+                    "Indicador CNIS sem descrição catalogada nesta versão",
+                    f"O código {indicator} foi preservado, mas ainda não tem descrição validada no catálogo local. Consulte a legenda do extrato e o Anexo V vigente.",
+                    link_id=link_id, remuneration_id=salary_id,
+                    sequence=sequence, competence=competence, indicator=indicator,
+                ))
+        by_competence[competence].append(salary)
+        by_link_competence[(link_id, competence, str(salary.get("tipo_lancamento") or "REMUNERACAO"))].append(salary)
+
+    for (link_id, competence, launch_type), rows in by_link_competence.items():
+        values = {
+            int(row["valor_centavos"])
+            for row in rows
+            if not row.get("salario_contribuicao_ausente") and int(row.get("valor_centavos") or 0) > 0
+        }
+        if len(values) > 1:
+            findings.append(_finding(
+                "SALARIOS_CONFLITANTES_NA_COMPETENCIA", "BLOQUEIA_PREVIA",
+                "Valores diferentes no mesmo vínculo e competência",
+                "Há valores distintos associados ao mesmo vínculo, competência e tipo de lançamento. Nenhum valor foi escolhido automaticamente.",
+                link_id=link_id,
+                competence=competence,
+            ))
+        signatures = {
+            (
+                int(row.get("valor_centavos") or 0),
+                int(row.get("valor_contribuicao_centavos") or 0),
+                str(row.get("data_pagamento") or ""),
+                str(row.get("indicador_cnis") or ""),
+            )
+            for row in rows
+        }
+        if len(rows) > 1 and len(signatures) == 1:
+            findings.append(_finding(
+                "POSSIVEL_REMUNERACAO_DUPLICADA", "CONFERIR",
+                "Possível registro duplicado",
+                "Existem lançamentos idênticos para o mesmo vínculo, competência e tipo. Conferir o PDF original; o sistema não apagou nem somou registros por conta própria.",
+                link_id=link_id,
+                competence=competence,
+            ))
+
+    for competence, rows in by_competence.items():
+        values = [
+            int(row.get("valor_centavos") or 0)
+            for row in rows
+            if not row.get("salario_contribuicao_ausente") and int(row.get("valor_centavos") or 0) > 0
+        ]
+        if not values:
+            continue
+        total = sum(values)
+        minimum = minimums.get(competence)
+        ceiling = ceilings.get(competence)
+        if minimum and total < int(minimum) and competence >= "2019-11":
+            findings.append(_finding(
+                "COMPETENCIA_AGREGADA_ABAIXO_MINIMO", "CONFERIR",
+                "Somatório mensal abaixo do salário mínimo",
+                f"A soma preliminar dos salários legíveis é R$ {total / 100:.2f}, inferior ao mínimo oficial da competência. Conferir concomitância, categoria e ajustes do art. 29 da EC 103/2019.",
+                competence=competence,
+            ))
+        if ceiling and total > int(ceiling):
+            findings.append(_finding(
+                "SOMA_CONCOMITANTE_SUPERA_TETO", "CONFERIR",
+                "Soma de remunerações supera o teto mensal",
+                f"A soma dos registros é R$ {total / 100:.2f}, acima do teto cadastrado. Em concomitância pode haver múltiplas fontes pagadoras; conferir consolidação e limite mensal, sem reduzir valores originais.",
+                competence=competence,
+            ))
+
+    unique: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for item in findings:
+        key = (
+            item.get("codigo"), item.get("vinculo_id"), item.get("remuneracao_id"),
+            item.get("sequencia_cnis"), item.get("competencia"), item.get("indicador"),
+        )
+        unique.setdefault(key, item)
+    return sorted(
+        unique.values(),
+        key=lambda item: (
+            SEVERITY_ORDER.get(str(item.get("severidade")), 9),
+            str(item.get("competencia") or ""),
+            int(item.get("vinculo_id") or 0),
+            str(item.get("codigo") or ""),
+        ),
+    )
+
+
+def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
+    """Executa auditoria de relações, remunerações, indicadores e OCR do cliente."""
+    with database.connection() as conn:
+        links = [dict(row) for row in conn.execute(
+            "SELECT * FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id",
+            (int(client_id),),
+        ).fetchall()]
+        salaries = [dict(row) for row in conn.execute(
+            "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id",
+            (int(client_id),),
+        ).fetchall()]
+        minimums = {
+            str(row["competencia"]): int(row["valor_centavos"])
+            for row in conn.execute("SELECT competencia, valor_centavos FROM salario_minimo").fetchall()
+        }
+        ceilings = {
+            str(row["competencia"]): int(row["valor_centavos"])
+            for row in conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
+        }
+        documents = [dict(row) for row in conn.execute(
+            "SELECT id, dados_extraidos_json FROM documentos_cnis WHERE cliente_id=? ORDER BY id",
+            (int(client_id),),
+        ).fetchall()]
+
+    findings = auditar_registros_cnis(links, salaries, salario_minimo=minimums, teto_rgps=ceilings)
+    known = {
+        (item.get("codigo"), item.get("sequencia_cnis"), item.get("competencia"))
+        for item in findings
+    }
+    for document in documents:
+        try:
+            extracted = json.loads(document.get("dados_extraidos_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            extracted = {}
+        for item in extracted.get("inconsistencias", []) or []:
+            key = (item.get("codigo"), item.get("sequencia_cnis"), item.get("competencia"))
+            if key in known:
+                continue
+            findings.append({
+                **item,
+                "titulo": item.get("titulo") or item.get("codigo") or "Inconsistência de extração",
+                "origem": "leitor_cnis",
+                "documento_id": int(document["id"]),
+            })
+            known.add(key)
+        rejected = extracted.get("linhas_ocr_rejeitadas", []) or []
+        requested = extracted.get("paginas_ocr_solicitadas", []) or []
+        completed = extracted.get("paginas_ocr", []) or []
+        if rejected:
+            findings.append(_finding(
+                "OCR_LINHAS_REJEITADAS", "BLOQUEIA_PREVIA",
+                "Linhas recusadas pelo OCR por baixa confiança",
+                f"{len(rejected)} linha(s) foram preservadas na trilha de auditoria e não entraram na extração estruturada. Conferir essas páginas no PDF original.",
+                source=f"documento_cnis:{document['id']}",
+            ))
+        missing_pages = sorted(set(int(x) for x in requested) - set(int(x) for x in completed))
+        if missing_pages:
+            findings.append(_finding(
+                "OCR_PAGINAS_NAO_PROCESSADAS", "BLOQUEIA_PREVIA",
+                "Páginas solicitadas ao OCR não foram processadas",
+                "Páginas: " + ", ".join(str(x) for x in missing_pages) + ". A análise do CNIS está incompleta nessas páginas.",
+                source=f"documento_cnis:{document['id']}",
+            ))
+
+    return sorted(
+        findings,
+        key=lambda item: (
+            SEVERITY_ORDER.get(str(item.get("severidade")), 9),
+            str(item.get("competencia") or ""),
+            int(item.get("vinculo_id") or 0),
+        ),
+    )
