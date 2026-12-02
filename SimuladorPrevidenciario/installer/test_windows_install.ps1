@@ -14,7 +14,7 @@ if (Test-Path $DataRoot) {
 
 $InstallRoot = Join-Path $env:RUNNER_TEMP ("SJP-Install-Smoke-" + [guid]::NewGuid().ToString("N"))
 $AppName = "Simulador Jurídico Previdenciário"
-$CurrentAppVersion = if ($env:APP_VERSION) { $env:APP_VERSION } else { "0.5.1-dev" }
+$CurrentAppVersion = if ($env:APP_VERSION) { $env:APP_VERSION } else { "0.5.2-dev" }
 $AppExe = Join-Path $InstallRoot "SimuladorJuridicoPrevidenciario.exe"
 $Uninstaller = Join-Path $InstallRoot "unins000.exe"
 $Marker = Join-Path $DataRoot "ci-preserve-data-smoke-test.txt"
@@ -180,7 +180,7 @@ try {
     if ($dbHashAfterReinstall -ne $dbHashBeforeReinstall) {
         throw "A atualização alterou o arquivo do banco SQLite de teste."
     }
-    Write-Host "SUCESSO: atualização 0.4.9 para 0.5.0-dev manteve o banco SQLite e o arquivo-sentinela."
+    Write-Host "SUCESSO: atualização 0.4.9 para $CurrentAppVersion manteve o banco SQLite e o arquivo-sentinela."
 
     Write-Host "Desinstalando silenciosamente; as caixas suprimidas usam a resposta padrão NÃO."
     $process = Start-Process -FilePath $Uninstaller -ArgumentList @(

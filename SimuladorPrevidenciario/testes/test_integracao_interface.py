@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO
+from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1483,3 +1483,21 @@ def test_validacao_de_associacao_impede_vinculo_de_outro_cliente(tmp_path: Path)
         db.validate_client_vinculo(second_client, link_id)
     with pytest.raises(ValueError, match="não pertence ao cliente atual"):
         db.validate_client_vinculo(first_client, link_id + 999)
+
+
+
+def test_filtros_de_competencias_selecionam_apenas_condicoes_sql_permitidas() -> None:
+    assert REMUNERATION_FILTERS == (
+        "Todas",
+        "Sem vínculo associado",
+        "Com vínculo associado",
+        "Pendentes de revisão",
+    )
+    assert remuneration_filter_clause("Todas") == ""
+    assert remuneration_filter_clause("Sem vínculo associado") == " AND r.vinculo_id IS NULL"
+    assert remuneration_filter_clause("Com vínculo associado") == " AND r.vinculo_id IS NOT NULL"
+    pending = remuneration_filter_clause("Pendentes de revisão")
+    assert "status_validacao" in pending
+    assert "salario_contribuicao_ausente" in pending
+    with pytest.raises(ValueError, match="Filtro de competências inválido"):
+        remuneration_filter_clause("1=1; DROP TABLE clientes")

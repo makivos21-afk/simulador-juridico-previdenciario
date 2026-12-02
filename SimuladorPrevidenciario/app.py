@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.5.1-dev"
+APP_VERSION = "0.5.2-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -100,6 +100,31 @@ def build_vinculo_association_options(
         selected = missing_label
 
     return options, option_to_id, selected
+
+
+REMUNERATION_FILTERS = (
+    "Todas",
+    "Sem vínculo associado",
+    "Com vínculo associado",
+    "Pendentes de revisão",
+)
+
+
+def remuneration_filter_clause(filter_name: str) -> str:
+    """Retorna apenas fragmentos SQL estáticos e permitidos para filtrar competências."""
+    clauses = {
+        "Todas": "",
+        "Sem vínculo associado": " AND r.vinculo_id IS NULL",
+        "Com vínculo associado": " AND r.vinculo_id IS NOT NULL",
+        "Pendentes de revisão": (
+            " AND (COALESCE(r.status_validacao, 'PENDENTE') <> 'REVISADO'"
+            " OR COALESCE(r.salario_contribuicao_ausente, 0) = 1)"
+        ),
+    }
+    try:
+        return clauses[str(filter_name)]
+    except KeyError as exc:
+        raise ValueError("Filtro de competências inválido.") from exc
 
 
 def codigo_marco_pbc(selecao: Any) -> str:
@@ -1125,6 +1150,19 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_remuneracao).pack(side="left")
         ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Simular complemento até 20%", command=self._simulate_contribution_completion).pack(side="left")
+        filterbar = tk.Frame(page, bg=BG)
+        filterbar.pack(fill="x", pady=(0, 8))
+        if not hasattr(self, "rem_filter_var"):
+            self.rem_filter_var = tk.StringVar(master=self.root, value="Todas")
+        tk.Label(filterbar, text="Mostrar:", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 7))
+        self.rem_filter_combo = ttk.Combobox(
+            filterbar, textvariable=self.rem_filter_var, values=REMUNERATION_FILTERS,
+            state="readonly", width=28,
+        )
+        self.rem_filter_combo.pack(side="left")
+        self.rem_filter_combo.bind("<<ComboboxSelected>>", lambda _event: self._refresh_remuneracoes())
+        self.rem_filter_summary = tk.Label(filterbar, text="", bg=BG, fg=MUTED, font=("Segoe UI", 8))
+        self.rem_filter_summary.pack(side="left", padx=12)
         self.rem_tree = self._tree(page, [
             ("id", "ID", 45), ("competencia", "Competência", 95), ("vinculo", "Vínculo associado", 175),
             ("pagamento", "Data Pgto.", 100), ("contribuicao", "Contribuição", 115), ("aliquota", "Alíquota", 70),
@@ -1142,14 +1180,18 @@ class PrevidenciarioApp:
         tree.delete(*tree.get_children())
         if not self.selected_client_id:
             return
+        filter_name = self.rem_filter_var.get() if hasattr(self, "rem_filter_var") else "Todas"
+        filter_clause = remuneration_filter_clause(filter_name)
         with self.db.connection() as conn:
             rows = conn.execute(
-                """SELECT r.*, v.empregador AS associado_empregador, v.categoria AS associado_categoria
-                   FROM remuneracoes r
-                   LEFT JOIN vinculos v ON v.id=r.vinculo_id AND v.cliente_id=r.cliente_id
-                   WHERE r.cliente_id=? ORDER BY r.competencia, r.id""",
+                f"""SELECT r.*, v.empregador AS associado_empregador, v.categoria AS associado_categoria
+                    FROM remuneracoes r
+                    LEFT JOIN vinculos v ON v.id=r.vinculo_id AND v.cliente_id=r.cliente_id
+                    WHERE r.cliente_id=?{filter_clause} ORDER BY r.competencia, r.id""",
                 (self.selected_client_id,),
             ).fetchall()
+        if hasattr(self, "rem_filter_summary"):
+            self.rem_filter_summary.config(text=f"{len(rows)} competência(s) — {filter_name.lower()}")
         for row in rows:
             if row["vinculo_id"] is None:
                 linked_label = "Não associado"

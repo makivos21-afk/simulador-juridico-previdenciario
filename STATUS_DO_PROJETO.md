@@ -89,3 +89,9 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 
 - Revisão manual de remunerações: a tela de competências passa a exibir o vínculo associado e permite ao advogado escolher, corrigir ou remover a associação ao editar/inserir uma competência. A lista contém apenas vínculos do cliente selecionado; a camada de banco valida novamente a titularidade antes de gravar. A alteração integra o histórico auditável de antes/depois. Remunerações sem vínculo reconhecido continuam preservadas sem associação automática indevida.
 - Próxima versão de desenvolvimento do pacote: 0.5.1-dev. O teste de atualização do instalador passou a comparar a versão-base 0.4.9 com a versão corrente informada pelo workflow.
+
+
+## Atualização funcional — 02/12/2026 (segunda etapa)
+
+- A tela de competências ganhou filtros rápidos: todas, sem vínculo associado, com vínculo associado e pendentes de revisão. O filtro de pendências considera o status de validação e a ausência de salário identificado; nenhum registro é alterado ao filtrar. Os fragmentos SQL são de uma lista fechada e valores desconhecidos são rejeitados.
+- Próxima versão de desenvolvimento do pacote: 0.5.2-dev.
