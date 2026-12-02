@@ -639,3 +639,202 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
 
     doc.build(story, onFirstPage=_header_footer, onLaterPages=_header_footer)
     return target
+
+
+def gerar_relatorio_comparacao_cenarios(
+    resultado: dict[str, Any],
+    destino: str | Path,
+    nome_cliente: str | None = None,
+) -> Path:
+    """Gera PDF comparativo a partir do resultado não persistente do comparador."""
+    if not isinstance(resultado, dict) or resultado.get("dados_gravados") is not False:
+        raise ValueError("O relatório exige um resultado de comparação não persistente.")
+    cenarios = resultado.get("cenarios")
+    if not isinstance(cenarios, list) or not 2 <= len(cenarios) <= 5:
+        raise ValueError("A comparação em PDF exige de 2 a 5 cenários.")
+    datas: list[str] = []
+    for item in cenarios:
+        if not isinstance(item, dict):
+            raise ValueError("Há um cenário com estrutura inválida.")
+        raw = str(item.get("data_referencia") or "")
+        try:
+            parsed = datetime.strptime(raw, "%Y-%m-%d").date()
+        except ValueError as exc:
+            raise ValueError(f"Data de cenário inválida no relatório: {raw!r}.") from exc
+        if parsed.isoformat() != raw:
+            raise ValueError(f"Data de cenário inválida no relatório: {raw!r}.")
+        datas.append(raw)
+        age = item.get("idade")
+        if not isinstance(age, (list, tuple)) or len(age) != 3:
+            raise ValueError("A idade de um cenário está incompleta.")
+    if len(set(datas)) != len(datas):
+        raise ValueError("As datas dos cenários devem ser diferentes.")
+
+    target = Path(destino).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    styles = _styles()
+    doc = SimpleDocTemplate(
+        str(target), pagesize=A4,
+        rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=17 * mm, bottomMargin=22 * mm,
+        title="Relatório comparativo preliminar de cenários previdenciários",
+        author="Simulador Jurídico Previdenciário",
+        subject="Comparação não persistente de datas de referência",
+    )
+    story: list[Any] = [
+        Spacer(1, 5 * mm),
+        _p("Relatório comparativo de cenários previdenciários", styles["title"]),
+        _p(
+            "Comparação preliminar de datas com base nos dados registrados e nas premissas informadas",
+            styles["subtitle"],
+        ),
+        HRFlowable(width="100%", thickness=1.2, color=BLUE, spaceAfter=8),
+    ]
+    generated = datetime.now().astimezone().strftime("%d/%m/%Y às %H:%M %Z")
+    story.append(_p(f"Gerado em {escape(generated)}", styles["small"]))
+    if nome_cliente:
+        story.append(_p("Cliente: " + escape(str(nome_cliente)), styles["body"]))
+
+    header = [
+        _p("DATA", styles["white"]),
+        _p("IDADE", styles["white"]),
+        _p("TEMPO", styles["white"]),
+        _p("CARÊNCIA", styles["white"]),
+        _p("REGRAS COM REQUISITOS IDENTIFICADOS", styles["white"]),
+    ]
+    table_data: list[list[Any]] = [header]
+    for item in sorted(cenarios, key=lambda row: row["data_referencia"]):
+        age = item["idade"]
+        age_text = f"{int(age[0])}a {int(age[1])}m {int(age[2])}d"
+        eligible = item.get("regras_elegiveis_na_data") or []
+        if eligible:
+            rule_text = "<br/>".join(
+                "• " + escape(str(rule.get("regra") or "Regra sem identificação"))
+                for rule in eligible
+            )
+        else:
+            rule_text = "Nenhuma regra geral teve todos os requisitos identificados"
+        table_data.append([
+            _p(escape(_fmt_date(item["data_referencia"])), styles["table"]),
+            _p(escape(age_text), styles["table"]),
+            _p(escape(_fmt_decimal(item.get("tempo_anos_decimal")) + " anos"), styles["table"]),
+            _p(escape(f"{int(item.get('carencia_meses_registrados') or 0)} meses"), styles["table"]),
+            _p(rule_text, styles["table"]),
+        ])
+    comparison_table = Table(
+        table_data,
+        colWidths=[25 * mm, 27 * mm, 29 * mm, 25 * mm, 68 * mm],
+        repeatRows=1,
+        hAlign="LEFT",
+    )
+    comparison_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("GRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, PALE]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.extend([
+        _p("Resumo dos cenários", styles["section"]),
+        comparison_table,
+        _p(
+            "A coluna de regras indica apenas os requisitos identificados pelo motor nesta data. "
+            "A ausência de uma regra nessa coluna não substitui a conferência das pendências.",
+            styles["small"],
+        ),
+        PageBreak(),
+    ])
+
+    for index, item in enumerate(sorted(cenarios, key=lambda row: row["data_referencia"]), start=1):
+        age = item["idade"]
+        scenario_date = _fmt_date(item["data_referencia"])
+        story.append(_p(f"Cenário {index} — {escape(scenario_date)}", styles["section"]))
+        facts = [
+            [_p("Idade", styles["table_bold"]), _p(f"{int(age[0])} anos, {int(age[1])} meses e {int(age[2])} dias", styles["table"])],
+            [_p("Tempo contado", styles["table_bold"]), _p(f"{int(item.get('tempo_dias') or 0)} dias ({escape(_fmt_decimal(item.get('tempo_anos_decimal')))} anos)", styles["table"])],
+            [_p("Carência registrada", styles["table_bold"]), _p(f"{int(item.get('carencia_meses_registrados') or 0)} meses", styles["table"])],
+            [_p("RMI", styles["table_bold"]), _p("Não calculada / indisponível", styles["table"])],
+        ]
+        facts_table = Table(facts, colWidths=[42 * mm, 132 * mm], hAlign="LEFT")
+        facts_table.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.35, BORDER),
+            ("BACKGROUND", (0, 0), (0, -1), PALE),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(facts_table)
+
+        story.append(_p("Regras com requisitos identificados", styles["section"]))
+        eligible = item.get("regras_elegiveis_na_data") or []
+        if eligible:
+            for rule in eligible:
+                rule_name = escape(str(rule.get("regra") or "Regra sem identificação"))
+                detail = (
+                    f"tempo: {int(rule.get('tempo_dias') or 0)} dias; "
+                    f"idade informada pelo motor: {int(rule.get('idade_anos') or 0)} anos; "
+                    f"pontos: {escape(str(rule.get('pontos') or '—'))}"
+                )
+                implement_date = rule.get("data_implemento")
+                if implement_date:
+                    detail += f"; data de implemento informada: {escape(_fmt_date(str(implement_date)))}"
+                story.append(_p("• " + rule_name + " — " + detail, styles["body"]))
+        else:
+            story.append(_p("Nenhuma regra geral teve todos os requisitos identificados nesta data.", styles["body"]))
+
+        ineligible = item.get("regras_nao_elegiveis_na_data") or []
+        if ineligible:
+            story.append(_p("Requisitos ainda não identificados", styles["section"]))
+            for rule in ineligible:
+                rule_name = escape(str(rule.get("regra") or "Regra sem identificação"))
+                observations = rule.get("observacoes") or []
+                story.append(_p("• " + rule_name, styles["body"]))
+                for observation in observations[:6]:
+                    story.append(_p("  — " + escape(str(observation)), styles["small"]))
+                if len(observations) > 6:
+                    story.append(_p(f"  — mais {len(observations) - 6} observações.", styles["small"]))
+
+        warnings = item.get("avisos") or []
+        story.append(_p("Pendências e alertas", styles["section"]))
+        if warnings:
+            for warning in warnings[:18]:
+                story.append(_p("• " + escape(str(warning)), styles["small"]))
+            if len(warnings) > 18:
+                story.append(_p(f"... mais {len(warnings) - 18} alertas.", styles["small"]))
+        else:
+            story.append(_p("Nenhum alerta adicional foi retornado pelo motor.", styles["small"]))
+        story.append(Spacer(1, 4 * mm))
+
+    story.append(_p("Premissas da comparação", styles["section"]))
+    for premise in resultado.get("premissas") or []:
+        story.append(_p("• " + escape(str(premise)), styles["small"]))
+    if resultado.get("observacao"):
+        story.append(_p(escape(str(resultado["observacao"])), styles["body"]))
+
+    story.append(Spacer(1, 5 * mm))
+    story.append(Table(
+        [[_p(
+            "IMPORTANTE: este documento é uma comparação preliminar e não é parecer jurídico, "
+            "cálculo oficial do INSS ou reconhecimento de direito. Nenhum salário, recolhimento "
+            "ou competência futura foi criado. A carência considera apenas competências registradas "
+            "e válidas; vínculos abertos podem ser considerados contínuos até cada data de cenário. "
+            "A média e a RMI não são projetadas nem apresentadas como valor definitivo.",
+            styles["callout"],
+        )]],
+        colWidths=[174 * mm],
+        style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), AMBER_BG),
+            ("BOX", (0, 0), (-1, -1), 0.7, colors.HexColor("#F0D69B")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 9),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+        ]),
+    ))
+    doc.build(story, onFirstPage=_header_footer, onLaterPages=_header_footer)
+    return target

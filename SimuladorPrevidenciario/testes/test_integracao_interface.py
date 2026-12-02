@@ -1310,3 +1310,83 @@ def test_pdf_mostra_auditoria_parcial_das_competencias_do_divisor60(tmp_path: Pa
     assert "Auditoria documental parcial de competências" in content
     assert "3 competência(s) com remuneração positiva" in content
     assert "completude do período não foi confirmada" in content.lower()
+
+
+
+def test_relatorio_pdf_comparacao_cenarios_mostra_dados_e_premissas(tmp_path: Path) -> None:
+    import fitz
+    from gerador_pdf import gerar_relatorio_comparacao_cenarios
+
+    comparison = {
+        "cliente_id": 77,
+        "cenarios": [
+            {
+                "data_referencia": "2026-12-01",
+                "idade": [60, 0, 0],
+                "tempo_dias": 9000,
+                "tempo_anos_decimal": "24.64",
+                "carencia_meses_registrados": 180,
+                "regras_elegiveis_na_data": [
+                    {
+                        "regra": "Regra de pontos — art. 15",
+                        "data_implemento": "2026-12-01",
+                        "tempo_dias": 9000,
+                        "idade_anos": 60,
+                        "pontos": "93",
+                    }
+                ],
+                "regras_nao_elegiveis_na_data": [
+                    {"regra": "Regra de idade — art. 18", "observacoes": ["Idade mínima não identificada."]}
+                ],
+                "avisos": ["Carência futura não presumida."],
+                "rmi_disponivel": False,
+            },
+            {
+                "data_referencia": "2027-12-01",
+                "idade": [61, 0, 0],
+                "tempo_dias": 9365,
+                "tempo_anos_decimal": "25.64",
+                "carencia_meses_registrados": 180,
+                "regras_elegiveis_na_data": [],
+                "regras_nao_elegiveis_na_data": [],
+                "avisos": ["RMI indisponível."],
+                "rmi_disponivel": False,
+            },
+        ],
+        "premissas": [
+            "Nenhum salário, recolhimento ou competência futura é criado.",
+            "A carência futura não é presumida.",
+        ],
+        "dados_gravados": False,
+        "observacao": "Comparação preliminar; não é parecer jurídico.",
+    }
+    output = tmp_path / "comparacao-cenarios.pdf"
+    saved = gerar_relatorio_comparacao_cenarios(comparison, output, "Cliente Teste")
+    assert saved.exists()
+    with fitz.open(saved) as document:
+        content = "\\n".join(page.get_text() for page in document)
+
+    assert "Relatório comparativo de cenários previdenciários" in content
+    assert "Cliente: Cliente Teste" in content
+    assert "01/12/2026" in content
+    assert "01/12/2027" in content
+    assert "Regra de pontos" in content
+    assert "Carência futura não presumida" in content
+    assert "Nenhum salário, recolhimento ou competência futura é criado" in content
+    assert "Não calculada / indisponível" in content
+
+
+def test_relatorio_pdf_comparacao_rejeita_resultado_persistido_ou_menos_de_dois_cenarios(tmp_path: Path) -> None:
+    from gerador_pdf import gerar_relatorio_comparacao_cenarios
+
+    with pytest.raises(ValueError, match="não persistente"):
+        gerar_relatorio_comparacao_cenarios(
+            {"dados_gravados": True, "cenarios": [{}, {}]},
+            tmp_path / "invalido-persistido.pdf",
+        )
+
+    with pytest.raises(ValueError, match="2 a 5 cenários"):
+        gerar_relatorio_comparacao_cenarios(
+            {"dados_gravados": False, "cenarios": []},
+            tmp_path / "invalido-poucos-cenarios.pdf",
+        )

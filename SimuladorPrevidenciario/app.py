@@ -29,7 +29,7 @@ from leitor_cnis import CNISReaderError, read_cnis, save_to_database
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data
 from motor_calculo import VERSAO_MOTOR
-from gerador_pdf import gerar_relatorio_previdenciario
+from gerador_pdf import gerar_relatorio_previdenciario, gerar_relatorio_comparacao_cenarios
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
 from importador_tabua_ibge import (
@@ -2321,6 +2321,46 @@ class PrevidenciarioApp:
         notes.pack(fill="x", padx=18, pady=(0, 16))
         notes.insert("1.0", "PREMISSAS DA COMPARAÇÃO:\n" + "\n".join("• " + item for item in result["premissas"]))
         notes.configure(state="disabled")
+
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill="x", padx=18, pady=(0, 16))
+
+        def export_comparison_pdf() -> None:
+            safe_name = re.sub(
+                r"[^A-Za-z0-9_-]+", "_",
+                self.selected_client.get("nome", "cliente"),
+            ).strip("_") or "cliente"
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            path = filedialog.asksaveasfilename(
+                parent=window,
+                title="Exportar comparação de cenários em PDF",
+                defaultextension=".pdf",
+                initialfile=f"comparacao_cenarios_{safe_name}_{stamp}.pdf",
+                filetypes=[("Documento PDF", "*.pdf"), ("Todos os arquivos", "*.*")],
+            )
+            if not path:
+                return
+            try:
+                saved = gerar_relatorio_comparacao_cenarios(
+                    result, path, str(self.selected_client.get("nome", ""))
+                )
+                messagebox.showinfo(
+                    "Comparação exportada",
+                    f"Relatório comparativo preliminar criado em:\\n{saved}\\n\\nA média/RMI não é projetada nesta comparação.",
+                    parent=window,
+                )
+            except Exception as exc:
+                messagebox.showerror(
+                    "Falha ao exportar comparação",
+                    f"Não foi possível gerar o PDF.\\n\\n{type(exc).__name__}: {exc}",
+                    parent=window,
+                )
+
+        ttk.Button(
+            actions, text="Exportar comparação em PDF",
+            command=export_comparison_pdf,
+        ).pack(side="left")
+        ttk.Button(actions, text="Fechar", command=window.destroy).pack(side="right")
 
     def _run_calculation_preview(self) -> None:
         if not self.selected_client_id:
