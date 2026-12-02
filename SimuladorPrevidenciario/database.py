@@ -1180,10 +1180,22 @@ class Database:
 
     def get_expectativa_sobrevida_rgps(self, ano_tabu: int, idade: int) -> Optional[Decimal]:
         """Obtém E(x) da tábua nacional unissex, sem escolher sexo do segurado."""
-        if isinstance(ano_tabu, bool) or int(ano_tabu) < 1900:
+        try:
+            year_value = Decimal(str(ano_tabu))
+            age_value = Decimal(str(idade))
+        except Exception as exc:
+            raise ValueError("Ano da tábua e idade devem ser números inteiros.") from exc
+        if (
+            isinstance(ano_tabu, bool) or not year_value.is_finite()
+            or year_value != year_value.to_integral_value() or year_value < 1900
+        ):
             raise ValueError("Ano da tábua inválido.")
-        if isinstance(idade, bool) or int(idade) < 0 or int(idade) > 80:
-            raise ValueError("Idade deve estar entre 0 e 80 anos exatos.")
+        if (
+            isinstance(idade, bool) or not age_value.is_finite()
+            or age_value != age_value.to_integral_value()
+            or age_value < 0 or age_value > 80
+        ):
+            raise ValueError("Idade deve ser um número inteiro entre 0 e 80 anos exatos.")
         with self.connection() as conn:
             row = conn.execute(
                 """SELECT t.expectativa_sobrevida
@@ -1192,7 +1204,7 @@ class Database:
                    WHERE t.ano_tabu=? AND t.idade=?
                      AND c.status='COMPLETO_NO_PERIODO_DECLARADO'
                    ORDER BY t.id DESC LIMIT 1""",
-                (int(ano_tabu), int(idade)),
+                (int(year_value), int(age_value)),
             ).fetchone()
         return Decimal(str(row["expectativa_sobrevida"])) if row else None
 
