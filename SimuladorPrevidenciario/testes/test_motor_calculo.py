@@ -515,3 +515,73 @@ def test_transicao_pontos_aplica_coeficiente_acima_de_100_com_teto_rgps_final():
     assert pontos.rmi_centavos is not None
     assert pontos.rmi_centavos > pontos.media_centavos
     assert pontos.rmi_centavos <= 800_000
+
+def test_memoria_media_audita_concomitantes_teto_e_fatores():
+    from decimal import Decimal
+    from motor_calculo import memoria_media_beneficio
+
+    salarios = [
+        Salario("2020-01", 10000, indice_correcao=Decimal("1.10")),
+        Salario("2020-01", 20000, indice_correcao=Decimal("1.10")),
+        Salario("2020-02", 30000, indice_correcao=Decimal("1.20")),
+    ]
+    memoria = memoria_media_beneficio(
+        salarios,
+        "2020-02-29",
+        teto_por_competencia={"2020-01": 25000, "2020-02": 40000},
+        salario_minimo_por_competencia={"2020-01": 104500, "2020-02": 104500},
+    )
+
+    janeiro, fevereiro = memoria["linhas"]
+    assert memoria["status"] == "CALCULAVEL_PARA_CONFERENCIA"
+    assert janeiro["salarios_concomitantes_centavos"] == 30000
+    assert janeiro["salario_limitado_centavos"] == 25000
+    assert janeiro["salario_corrigido_centavos"] == 27500
+    assert fevereiro["salario_corrigido_centavos"] == 36000
+    assert memoria["media_previa_centavos"] == 31750
+    assert all(item["incluida_na_media"] for item in memoria["linhas"])
+
+
+def test_memoria_media_percentil_80_identifica_competencia_descartada():
+    from decimal import Decimal
+    from motor_calculo import memoria_media_beneficio
+
+    salarios = [
+        Salario(f"1999-{mes:02d}", mes * 10000, indice_correcao=Decimal("1.00"))
+        for mes in range(1, 6)
+    ]
+    memoria = memoria_media_beneficio(
+        salarios,
+        "1999-05-31",
+        "80",
+        teto_por_competencia={f"1999-{mes:02d}": 100000 for mes in range(1, 6)},
+    )
+
+    assert memoria["status"] == "CALCULAVEL_PARA_CONFERENCIA"
+    assert memoria["quantidade_competencias"] == 5
+    assert memoria["quantidade_selecionadas"] == 4
+    assert memoria["media_previa_centavos"] == 35000
+    assert memoria["linhas"][0]["incluida_na_media"] is False
+    assert all(item["incluida_na_media"] for item in memoria["linhas"][1:])
+
+
+def test_memoria_media_bloqueia_fator_teto_minimo_e_marco_ausentes():
+    from motor_calculo import memoria_media_beneficio
+
+    memoria = memoria_media_beneficio(
+        [Salario("2020-01", 50000)],
+        "2020-01-31",
+        teto_por_competencia={},
+        salario_minimo_por_competencia={"2020-01": 60000},
+        pbc_habilitado=False,
+    )
+
+    assert memoria["status"] == "BLOQUEADA"
+    assert memoria["media_previa_centavos"] is None
+    row = memoria["linhas"][0]
+    assert row["salario_corrigido_centavos"] is None
+    assert any("Teto histórico" in item for item in row["pendencias"])
+    assert any("Fator oficial MPS" in item for item in row["pendencias"])
+    assert any("abaixo do salário mínimo" in item for item in row["pendencias"])
+    assert any("Marco do PBC" in item for item in memoria["pendencias"])
+

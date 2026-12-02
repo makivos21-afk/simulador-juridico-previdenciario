@@ -9,7 +9,7 @@ from dataclasses import dataclass, asdict
 from datetime import date, timedelta
 import calendar
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional, Iterable
+from typing import Any, Optional, Iterable
 import json
 
 VERSAO_MOTOR = "0.5.0"
@@ -232,6 +232,177 @@ def media_beneficio(
             Decimal("1"), rounding=ROUND_HALF_UP
         )
     )
+
+
+def memoria_media_beneficio(
+    salarios: Iterable[Salario],
+    der: str,
+    percentil: str = "100",
+    descartar_manual: bool = True,
+    teto_por_competencia: Optional[dict[str, int]] = None,
+    salario_minimo_por_competencia: Optional[dict[str, int]] = None,
+    pbc_habilitado: bool = True,
+) -> dict[str, Any]:
+    """Expõe a memória da média por competência, sem preencher bases ausentes.
+
+    A memória é uma trilha de conferência: agrega remunerações concomitantes,
+    limita a soma ao teto do respectivo mês e aplica o fator MPS da referência.
+    Quando faltam fator, teto ou validação de salário mínimo pós-10/2019, a
+    média fica bloqueada e a pendência é indicada na competência correspondente.
+    """
+    if percentil not in {"80", "100"}:
+        raise ValueError("Percentil deve ser '80' ou '100'.")
+    limite_pbc = _d(der)
+    tetos = teto_por_competencia or {}
+    minimos = salario_minimo_por_competencia or {}
+
+    grupos: dict[str, dict[str, Any]] = {}
+    ignoradas: list[dict[str, Any]] = []
+    for salario in salarios:
+        competencia = str(salario.competencia)
+        valor = int(salario.valor_centavos)
+        motivo = None
+        if not salario.valido:
+            motivo = "REGISTRO_INVALIDO"
+        elif descartar_manual and salario.descartar:
+            motivo = "DESCARTADO_MANUALMENTE"
+        elif competencia < "1994-07":
+            motivo = "ANTERIOR_A_JULHO_DE_1994"
+        elif competencia > limite_pbc.strftime("%Y-%m"):
+            motivo = "POSTERIOR_AO_FIM_DO_PBC"
+        elif valor <= 0:
+            motivo = "VALOR_NAO_POSITIVO"
+
+        if motivo:
+            ignoradas.append({
+                "competencia": competencia,
+                "valor_centavos": valor,
+                "motivo": motivo,
+            })
+            continue
+
+        grupo = grupos.setdefault(competencia, {
+            "quantidade_lancamentos": 0,
+            "salarios_concomitantes_centavos": 0,
+            "fatores_efetivos": [],
+            "fator_ausente": False,
+        })
+        grupo["quantidade_lancamentos"] += 1
+        grupo["salarios_concomitantes_centavos"] += valor
+        fator_efetivo = (
+            salario.indice_correcao
+            if salario.indice_correcao is not None
+            else Decimal(1)
+        )
+        if grupo["fatores_efetivos"] and grupo["fatores_efetivos"][0] != fator_efetivo:
+            raise ValueError(
+                f"Fatores de correção divergentes para a competência concomitante {competencia}."
+            )
+        grupo["fatores_efetivos"].append(fator_efetivo)
+        if salario.indice_correcao is None:
+            grupo["fator_ausente"] = True
+
+    linhas: list[dict[str, Any]] = []
+    pendencias: list[str] = []
+    for competencia in sorted(grupos):
+        grupo = grupos[competencia]
+        total = int(grupo["salarios_concomitantes_centavos"])
+        teto = int(tetos[competencia]) if competencia in tetos else None
+        fator = grupo["fatores_efetivos"][0] if grupo["fatores_efetivos"] else None
+        fator_ausente = bool(grupo["fator_ausente"])
+        motivos: list[str] = []
+
+        if teto is None:
+            motivos.append("Teto histórico do RGPS não cadastrado.")
+        if fator_ausente:
+            motivos.append("Fator oficial MPS ausente para a competência.")
+        minimo = None
+        if competencia >= "2019-11":
+            minimo = int(minimos[competencia]) if competencia in minimos else None
+            if minimo is None:
+                motivos.append("Salário mínimo oficial da competência não cadastrado.")
+            elif total < minimo:
+                motivos.append("Soma das remunerações concomitantes abaixo do salário mínimo; exige análise de complementação/agrupamento.")
+
+        limitado = min(total, teto) if teto is not None else None
+        corrigido = None
+        if limitado is not None and fator is not None and not fator_ausente:
+            corrigido = int(
+                (Decimal(limitado) * fator).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP
+                )
+            )
+
+        linhas.append({
+            "competencia": competencia,
+            "quantidade_lancamentos": int(grupo["quantidade_lancamentos"]),
+            "salarios_concomitantes_centavos": total,
+            "salario_minimo_centavos": minimo,
+            "teto_historico_centavos": teto,
+            "salario_limitado_centavos": limitado,
+            "fator_correcao": str(fator) if fator is not None and not fator_ausente else None,
+            "salario_corrigido_centavos": corrigido,
+            "incluida_na_media": None,
+            "pendencias": motivos,
+        })
+        for motivo in motivos:
+            pendencias.append(f"{competencia}: {motivo}")
+
+    if not pbc_habilitado:
+        pendencias.append(
+            "Marco do PBC não habilitado para a média nesta hipótese; confirme a DER/DIB e o documento do evento legal."
+        )
+    if not linhas:
+        pendencias.append("Nenhuma remuneração válida foi encontrada no período básico de cálculo.")
+
+    calculavel = not pendencias and all(
+        linha["salario_corrigido_centavos"] is not None for linha in linhas
+    )
+    media_centavos = None
+    selecionadas: set[str] = set()
+    if calculavel:
+        ordenadas = sorted(
+            linhas,
+            key=lambda linha: int(linha["salario_corrigido_centavos"]),
+            reverse=True,
+        )
+        quantidade = len(ordenadas)
+        quantidade_usada = (
+            max(1, (quantidade * 80) // 100)
+            if percentil == "80"
+            else quantidade
+        )
+        selecionadas = {
+            str(linha["competencia"])
+            for linha in ordenadas[:quantidade_usada]
+        }
+        for linha in linhas:
+            linha["incluida_na_media"] = linha["competencia"] in selecionadas
+        valores = [
+            int(linha["salario_corrigido_centavos"])
+            for linha in ordenadas[:quantidade_usada]
+        ]
+        media_centavos = int(
+            (Decimal(sum(valores)) / Decimal(len(valores))).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        )
+
+    return {
+        "percentil": percentil,
+        "status": "CALCULAVEL_PARA_CONFERENCIA" if calculavel else "BLOQUEADA",
+        "pbc_habilitado": bool(pbc_habilitado),
+        "quantidade_competencias": len(linhas),
+        "quantidade_selecionadas": len(selecionadas),
+        "media_previa_centavos": media_centavos,
+        "linhas": linhas,
+        "ignoradas": ignoradas,
+        "pendencias": list(dict.fromkeys(pendencias)),
+        "observacao": (
+            "Memória técnica para conferência. Não representa homologação jurídica, matemática ou concessão oficial."
+        ),
+    }
+
 
 def coeficiente_ec103(tempo_dias: int, sexo: str) -> Decimal:
     """Coeficiente do art. 26, § 2º, da EC 103/2019.

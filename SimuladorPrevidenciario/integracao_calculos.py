@@ -18,6 +18,7 @@ from motor_calculo import (
     Salario,
     Segurado,
     avaliar_regras,
+    memoria_media_beneficio,
     carencia_meses,
     dias_contribuicao,
     fim_mes_anterior,
@@ -639,6 +640,25 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         piso_beneficio_centavos=piso_beneficio,
         teto_beneficio_centavos=teto_beneficio,
     )
+    # A memória separa a média geral (100%) do cálculo histórico de direito
+    # adquirido (80%), mantendo fatores e tetos ausentes como pendências.
+    memoria_media_100 = memoria_media_beneficio(
+        salaries,
+        pbc_fim,
+        "100",
+        teto_por_competencia=ceilings,
+        salario_minimo_por_competencia=minimums,
+        pbc_habilitado=pbc_media_habilitada,
+    )
+    fim_pbc_80 = min(pbc_fim, "2019-10-31")
+    memoria_media_80 = memoria_media_beneficio(
+        salaries,
+        fim_pbc_80,
+        "80",
+        teto_por_competencia=ceilings,
+        salario_minimo_por_competencia=minimums,
+        pbc_habilitado=pbc_media_habilitada,
+    )
 
     return {
         "cliente": client,
@@ -666,6 +686,8 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "piso_beneficio_centavos": piso_beneficio,
         "teto_beneficio_centavos": teto_beneficio,
         "regras": rules,
+        "memoria_media_100": memoria_media_100,
+        "memoria_media_80": memoria_media_80,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
         "avisos": warnings,

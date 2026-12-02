@@ -193,6 +193,8 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "pbc_marco_confirmado": bool(result.get("pbc_marco_confirmado")),
         "rmi_disponivel": bool(result.get("rmi_disponivel", False)),
         "avisos": list(result.get("avisos") or []),
+        "memoria_media_100": result.get("memoria_media_100") or {},
+        "memoria_media_80": result.get("memoria_media_80") or {},
         "regras": rules,
     }
 
@@ -2452,9 +2454,34 @@ class PrevidenciarioApp:
         lines.append(f"Tempo contado: {rule.tempo_dias} dias")
         lines.append(f"Idade em anos completos: {rule.idade_anos}")
         lines.append(f"Pontuação estimada: {rule.pontos:.4f}")
-        lines.append("RMI: não calculada nesta versão.")
+        lines.append("RMI: não apresentada como definitiva nesta prévia.")
+        trace_key = "memoria_media_80" if rule.regra.startswith("Direito adquirido") else "memoria_media_100"
+        trace = (getattr(self, "last_calculation_result", {}) or {}).get(trace_key) or {}
+        lines.extend([
+            "",
+            f"MEMÓRIA DA MÉDIA — PERCENTIL {trace.get('percentil', '—')}%",
+            f"Status da média: {trace.get('status', 'não disponível')}",
+            f"Competências no PBC: {trace.get('quantidade_competencias', 0)}",
+            f"Competências selecionadas: {trace.get('quantidade_selecionadas', 0)}",
+            f"Média prévia: {money(trace.get('media_previa_centavos'))}",
+        ])
+        if trace.get("linhas"):
+            lines.append("Competência | soma concomitante | teto do mês | fator MPS | salário corrigido")
+            for item in trace["linhas"][:24]:
+                factor = item.get("fator_correcao") or "ausente"
+                corrected = money(item.get("salario_corrigido_centavos"))
+                lines.append(
+                    f"{item['competencia']} | {money(item.get('salarios_concomitantes_centavos'))} | "
+                    f"{money(item.get('teto_historico_centavos'))} | {factor} | {corrected}"
+                )
+            if len(trace["linhas"]) > 24:
+                lines.append(f"... mais {len(trace['linhas']) - 24} competências no histórico salvo.")
+        if trace.get("pendencias"):
+            lines.extend(["", "Pendências da média:"] + ["• " + item for item in trace["pendencias"][:12]])
+            if len(trace["pendencias"]) > 12:
+                lines.append(f"... mais {len(trace['pendencias']) - 12} pendências.")
         if rule.observacoes:
-            lines.extend(["", "Observações:"] + ["• " + item for item in rule.observacoes])
+            lines.extend(["", "Observações da regra:"] + ["• " + item for item in rule.observacoes])
         self.calc_detail.configure(state="normal")
         self.calc_detail.delete("1.0", "end")
         self.calc_detail.insert("1.0", "\n".join(lines))
