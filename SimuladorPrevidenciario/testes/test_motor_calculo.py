@@ -626,6 +626,7 @@ def test_fator_previdenciario_rgps_exige_dados_validos():
         )
 
 def test_fator_previdenciario_rgps_usa_alicota_legal_fixa_e_decimais_seguros():
+    import pytest
     dias = int(30 * 365.2425)
     fator_float = fator_previdenciario_rgps(
         dias, 58.5, 25.0, "F"
