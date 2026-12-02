@@ -32,7 +32,10 @@ from motor_calculo import VERSAO_MOTOR
 from gerador_pdf import gerar_relatorio_previdenciario
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
-from importador_tabua_ibge import importar_tabua_mortalidade_rgps_xlsx
+from importador_tabua_ibge import (
+    importar_tabua_mortalidade_rgps_xlsx,
+    baixar_e_importar_tabua_ibge_rgps,
+)
 from atualizador_fatores_mps import consultar_links_mps, importar_fatores_mps
 from bases_oficiais import build_official_update_package
 from pacote_bases import importar_pacote_bases, validar_pacote_bases, PackageValidationError
@@ -1398,6 +1401,7 @@ class PrevidenciarioApp:
         source_bar.pack(fill="x", pady=(8, 0))
         ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
         ttk.Button(source_bar, text="Importar tabela oficial CSV", command=self._import_reference_table_csv).pack(side="left", padx=(8, 0))
+        ttk.Button(source_bar, text="Baixar tábua IBGE 2025 (oficial)", command=self._download_ibge_mortality_table).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Importar tábua IBGE 2025 (XLSX)", command=self._import_ibge_mortality_table_xlsx).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Atualizar séries oficiais (ZIP)", command=self._import_official_package).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Baixar e atualizar bases oficiais", command=self._download_and_apply_official_bases).pack(side="left", padx=(8, 0))
@@ -1698,6 +1702,66 @@ class PrevidenciarioApp:
             "à conferência dos demais requisitos e fórmulas.",
             parent=self.root,
         )
+
+    def _download_ibge_mortality_table(self) -> None:
+        approved = messagebox.askyesno(
+            "Baixar tábua oficial do IBGE",
+            "O aplicativo fará o download da planilha 'ambos os sexos' diretamente "
+            "do endereço HTTPS fixo do IBGE, verificará o destino, o formato XLSX e "
+            "as 81 idades de 0 a 80. Nenhum dado de cliente será enviado. A importação "
+            "não libera RMI automaticamente. Deseja continuar?",
+            parent=self.root,
+        )
+        if not approved:
+            return
+        try:
+            result = baixar_e_importar_tabua_ibge_rgps(self.db)
+        except Exception as exc:
+            messagebox.showerror(
+                "Download/importação recusados",
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+        messagebox.showinfo(
+            "Tábua oficial importada",
+            f"Fonte HTTPS oficial confirmada. Foram gravadas {result['registros_importados']} "
+            f"idades da tábua IBGE {result['ano_tabu']}.\\nSHA-256: {result['sha256']}\\n\\n"
+            "A metodologia de idade no fator previdenciário e a homologação da modalidade "
+            "ainda precisam ser concluídas; a RMI continua bloqueada.",
+            parent=self.root,
+        )
+        self.navigate("regras")
+
+    def _import_ibge_mortality_table_xlsx(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Selecionar tábua IBGE 2025 — ambos os sexos",
+            filetypes=[("Planilha Excel", "*.xlsx"), ("Todos os arquivos", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            result = importar_tabua_mortalidade_rgps_xlsx(
+                self.db, path, ano_tabu=2025, fonte_verificada=False
+            )
+        except Exception as exc:
+            messagebox.showerror(
+                "Importação recusada",
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+        messagebox.showwarning(
+            "Tábua importada — fonte pendente",
+            f"Foram lidas {result['registros_importados']} idades e registrado o "
+            f"SHA-256 {result['sha256']}.\\n\\n"
+            "Como o arquivo foi escolhido manualmente, a origem não foi confirmada "
+            "pelo aplicativo. Essa série fica pendente e NÃO pode ser usada no fator. "
+            "Use a opção de download direto do IBGE para verificar a fonte.",
+            parent=self.root,
+        )
+        self.navigate("regras")
 
     def _import_ibge_mortality_table_xlsx(self) -> None:
         path = filedialog.askopenfilename(
