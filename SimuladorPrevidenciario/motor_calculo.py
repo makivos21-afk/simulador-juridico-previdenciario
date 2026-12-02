@@ -234,6 +234,128 @@ def media_beneficio(
     )
 
 
+DIVISOR_108_DATA_INICIO = date(2022, 5, 5)
+DIVISOR_108_DATA_REFORMA = date(2019, 11, 13)
+DIVISOR_108_ULTIMA_FILIACAO = date(1994, 7, 31)
+TIPOS_APOSENTADORIA_DIVISOR_108 = {
+    "APOSENTADORIA_PROGRAMADA",
+    "APOSENTADORIA_ESPECIAL",
+    "APOSENTADORIA_RURAL",
+    "OUTRA_APOSENTADORIA",
+}
+TIPO_APOSENTADORIA_INCAPACIDADE_PERMANENTE = "APOSENTADORIA_INCAPACIDADE_PERMANENTE"
+
+
+def avaliar_divisor_minimo_108(
+    primeira_filiacao_confirmada: Optional[str],
+    data_fato_gerador: Optional[str],
+    tipo_beneficio: Optional[str],
+) -> dict[str, Any]:
+    """Avalia a incidência do divisor mínimo de 108 meses (Lei 14.331/2022).
+
+    A aplicação exige três dados expressos: primeira filiação confirmada,
+    data documental do fato gerador e espécie/tipo do benefício. Não deduz
+    fato gerador da DER/DIB, nem transforma ausência de informação em regra
+    aplicável. O divisor histórico de 60% do art. 3º, § 2º, da Lei 9.876/1999
+    fica deliberadamente fora deste controle.
+    """
+    kind = str(tipo_beneficio or "NAO_INFORMADO").strip().upper()
+    if kind == TIPO_APOSENTADORIA_INCAPACIDADE_PERMANENTE:
+        return {
+            "status": "EXCECAO_INCAPACIDADE_PERMANENTE",
+            "aplicavel": False,
+            "divisor_minimo_meses": None,
+            "tipo_beneficio": kind,
+            "data_filiacao_considerada": primeira_filiacao_confirmada,
+            "data_fato_gerador": data_fato_gerador,
+            "fundamento": "Lei 14.331/2022, art. 3º, que acrescentou o art. 135-A à Lei 8.213/1991.",
+            "observacao": "A aposentadoria por incapacidade permanente está expressamente excluída do divisor mínimo de 108 meses.",
+        }
+
+    if kind not in TIPOS_APOSENTADORIA_DIVISOR_108:
+        return {
+            "status": "PENDENTE_TIPO_BENEFICIO",
+            "aplicavel": False,
+            "divisor_minimo_meses": None,
+            "tipo_beneficio": kind,
+            "data_filiacao_considerada": primeira_filiacao_confirmada,
+            "data_fato_gerador": data_fato_gerador,
+            "fundamento": "Lei 14.331/2022, art. 3º (art. 135-A da Lei 8.213/1991).",
+            "observacao": "Informe e confira a espécie de aposentadoria. O sistema não presume que se trata de aposentadoria programada.",
+        }
+
+    if not primeira_filiacao_confirmada:
+        return {
+            "status": "PENDENTE_PRIMEIRA_FILICAO",
+            "aplicavel": False,
+            "divisor_minimo_meses": None,
+            "tipo_beneficio": kind,
+            "data_filiacao_considerada": None,
+            "data_fato_gerador": data_fato_gerador,
+            "fundamento": "Lei 14.331/2022, art. 3º (art. 135-A da Lei 8.213/1991).",
+            "observacao": "A primeira filiação não está documentalmente confirmada; o divisor de 108 meses não foi presumido.",
+        }
+    if not data_fato_gerador:
+        return {
+            "status": "PENDENTE_FATO_GERADOR",
+            "aplicavel": False,
+            "divisor_minimo_meses": None,
+            "tipo_beneficio": kind,
+            "data_filiacao_considerada": primeira_filiacao_confirmada,
+            "data_fato_gerador": None,
+            "fundamento": "IN PRES/INSS 128/2022, art. 228, § 4º; Lei 14.331/2022.",
+            "observacao": "Informe a data do fato gerador, confirmada documentalmente. DER e DIB não são copiadas automaticamente para esse campo.",
+        }
+
+    try:
+        filiation = date.fromisoformat(primeira_filiacao_confirmada)
+        event = date.fromisoformat(data_fato_gerador)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Primeira filiação e fato gerador devem estar no formato AAAA-MM-DD.") from exc
+    if event < filiation:
+        raise ValueError("O fato gerador não pode ser anterior à primeira filiação confirmada.")
+
+    base = {
+        "tipo_beneficio": kind,
+        "data_filiacao_considerada": filiation.isoformat(),
+        "data_fato_gerador": event.isoformat(),
+        "divisor_minimo_meses": None,
+    }
+    if event < DIVISOR_108_DATA_REFORMA:
+        return {
+            **base,
+            "status": "REGRA_HISTORICA_ANTERIOR_EC103",
+            "aplicavel": False,
+            "fundamento": "Lei 9.876/1999, art. 3º, § 2º; IN PRES/INSS 128/2022, art. 230.",
+            "observacao": "Fato gerador anterior à EC 103/2019. O divisor histórico de 60% é análise separada e não foi calculado por esta regra.",
+        }
+    if event < DIVISOR_108_DATA_INICIO:
+        return {
+            **base,
+            "status": "NAO_APLICAVEL_PERIODO_EC103_ANTERIOR_LEI14331",
+            "aplicavel": False,
+            "fundamento": "STJ, REsp 2.193.427/RS, julgamento de 18/08/2026.",
+            "observacao": "Para fatos geradores de 13/11/2019 a 04/05/2022, não se aplica o divisor mínimo de 108 meses; o divisor histórico de 60% também não pode ser transplantado automaticamente para esse período.",
+        }
+    if filiation > DIVISOR_108_ULTIMA_FILIACAO:
+        return {
+            **base,
+            "status": "NAO_APLICAVEL_FILIAÇÃO_POST_JULHO_1994",
+            "aplicavel": False,
+            "fundamento": "Lei 14.331/2022, art. 3º (art. 135-A da Lei 8.213/1991).",
+            "observacao": "A primeira filiação confirmada é posterior a julho de 1994; a condição temporal para o divisor mínimo de 108 meses não foi preenchida.",
+        }
+
+    return {
+        **base,
+        "status": "APLICAVEL",
+        "aplicavel": True,
+        "divisor_minimo_meses": 108,
+        "fundamento": "Lei 14.331/2022, art. 3º (art. 135-A da Lei 8.213/1991); IN PRES/INSS 128/2022, art. 228, § 4º.",
+        "observacao": "Fato gerador a partir de 05/05/2022, aposentadoria não excluída e filiação confirmada até 31/07/1994: o divisor da média não pode ser inferior a 108 meses.",
+    }
+
+
 def memoria_media_beneficio(
     salarios: Iterable[Salario],
     der: str,
@@ -242,6 +364,7 @@ def memoria_media_beneficio(
     teto_por_competencia: Optional[dict[str, int]] = None,
     salario_minimo_por_competencia: Optional[dict[str, int]] = None,
     pbc_habilitado: bool = True,
+    divisor_minimo_meses: Optional[int] = None,
 ) -> dict[str, Any]:
     """Expõe a memória da média por competência, sem preencher bases ausentes.
 
@@ -252,6 +375,12 @@ def memoria_media_beneficio(
     """
     if percentil not in {"80", "100"}:
         raise ValueError("Percentil deve ser '80' ou '100'.")
+    if divisor_minimo_meses is not None:
+        if isinstance(divisor_minimo_meses, bool) or int(divisor_minimo_meses) <= 0:
+            raise ValueError("Divisor mínimo deve ser um inteiro positivo.")
+        divisor_minimo_meses = int(divisor_minimo_meses)
+        if percentil != "100":
+            raise ValueError("O divisor mínimo legal de 108 meses não se aplica à memória histórica de 80%.")
     limite_pbc = _d(der)
     tetos = teto_por_competencia or {}
     minimos = salario_minimo_por_competencia or {}
@@ -359,6 +488,7 @@ def memoria_media_beneficio(
         linha["salario_corrigido_centavos"] is not None for linha in linhas
     )
     media_centavos = None
+    divisor_utilizado_meses: Optional[int] = None
     selecionadas: set[str] = set()
     if calculavel:
         ordenadas = sorted(
@@ -382,8 +512,13 @@ def memoria_media_beneficio(
             int(linha["salario_corrigido_centavos"])
             for linha in ordenadas[:quantidade_usada]
         ]
+        divisor_base = len(valores)
+        divisor_utilizado_meses = max(
+            divisor_base,
+            divisor_minimo_meses or 0,
+        )
         media_centavos = int(
-            (Decimal(sum(valores)) / Decimal(len(valores))).quantize(
+            (Decimal(sum(valores)) / Decimal(divisor_utilizado_meses)).quantize(
                 Decimal("1"), rounding=ROUND_HALF_UP
             )
         )
@@ -394,6 +529,9 @@ def memoria_media_beneficio(
         "pbc_habilitado": bool(pbc_habilitado),
         "quantidade_competencias": len(linhas),
         "quantidade_selecionadas": len(selecionadas),
+        "divisor_minimo_meses": divisor_minimo_meses,
+        "divisor_base_meses": len(selecionadas) if calculavel else None,
+        "divisor_utilizado_meses": divisor_utilizado_meses,
         "media_previa_centavos": media_centavos,
         "linhas": linhas,
         "ignoradas": ignoradas,
