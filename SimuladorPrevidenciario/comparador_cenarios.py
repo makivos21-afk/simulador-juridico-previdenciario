@@ -7,6 +7,80 @@ from database import Database
 from integracao_calculos import analisar_cliente
 
 
+def formatar_detalhe_cenario(scenario: dict[str, Any]) -> str:
+    """Formata o detalhe da comparação, incluindo os requisitos ainda pendentes."""
+    if not isinstance(scenario, dict):
+        raise TypeError("O cenário deve ser um dicionário.")
+
+    raw_date = str(scenario.get("data_referencia") or "")
+    try:
+        display_date = date.fromisoformat(raw_date).strftime("%d/%m/%Y")
+    except ValueError:
+        display_date = raw_date or "não informada"
+
+    age = scenario.get("idade") or (None, None, None)
+    if not isinstance(age, (list, tuple)) or len(age) != 3:
+        age = (None, None, None)
+    age_text = (
+        f"{age[0]} anos, {age[1]} meses e {age[2]} dias"
+        if all(value is not None for value in age)
+        else "não identificada"
+    )
+
+    time_days = scenario.get("tempo_dias")
+    time_years = str(scenario.get("tempo_anos_decimal") or "—").replace(".", ",")
+    carencia = scenario.get("carencia_meses_registrados", "não identificada")
+    lines = [
+        f"Cenário: {display_date}",
+        f"Idade: {age_text}",
+        f"Tempo contado: {time_days if time_days is not None else 'não identificado'} dias ({time_years} anos)",
+        f"Carência registrada: {carencia} meses",
+        "",
+        "REGRAS COM REQUISITOS IDENTIFICADOS:",
+    ]
+
+    eligible = scenario.get("regras_elegiveis_na_data") or []
+    if eligible:
+        for rule in eligible:
+            lines.append(
+                f"• {rule.get('regra', 'Regra sem identificação')} — "
+                f"tempo {rule.get('tempo_dias', '—')} dias; "
+                f"idade {rule.get('idade_anos', '—')} anos; "
+                f"pontos {rule.get('pontos', '—')}."
+            )
+    else:
+        lines.append("Nenhuma regra geral teve todos os requisitos identificados nesta data.")
+
+    lines.extend(["", "REGRAS AINDA NÃO IDENTIFICADAS COMO ELEGÍVEIS:"])
+    pending = scenario.get("regras_nao_elegiveis_na_data") or []
+    if pending:
+        for rule in pending:
+            lines.append(f"• {rule.get('regra', 'Regra sem identificação')}")
+            observations = rule.get("observacoes") or []
+            if isinstance(observations, str):
+                observations = [observations]
+            for observation in observations:
+                if str(observation).strip():
+                    lines.append(f"   - {str(observation).strip()}")
+            if not observations:
+                lines.append("   - O motor não detalhou o motivo nesta prévia; confira os dados e a regra aplicável.")
+    else:
+        lines.append("Nenhuma regra pendente foi registrada pelo motor nesta prévia.")
+
+    lines.extend(["", "PENDÊNCIAS E ALERTAS:"])
+    warnings = scenario.get("avisos") or []
+    if warnings:
+        lines.extend("• " + str(item) for item in warnings[:30])
+    else:
+        lines.append("Nenhum aviso adicional registrado nesta prévia.")
+
+    lines.extend([
+        "",
+        "MÉDIA / RMI: não projetada nem homologada nesta comparação.",
+    ])
+    return "\n".join(lines)
+
+
 def comparar_cenarios_por_data(
     database: Database,
     client_id: int,
