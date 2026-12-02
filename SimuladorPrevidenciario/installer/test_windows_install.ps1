@@ -55,7 +55,7 @@ try {
     Copy-Item -LiteralPath $Installer -Destination $CurrentInstallerBackup -Force
     $CurrentInstallerStaged = $true
     Remove-Item -LiteralPath $Installer -Force
-    $VersionArgument = '/DAppVersion="0.4.9"'
+    $VersionArgument = "/DAppVersion=0.4.9"
     & $Iscc $VersionArgument $InstallerScript
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $Installer)) {
         throw "Não foi possível gerar o instalador-base 0.4.9 para o teste de atualização."
