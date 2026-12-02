@@ -424,6 +424,59 @@ def fator_previdenciario(tempo_anos: Decimal, idade_anos: Decimal, expectativa_s
     if expectativa_sobrevida <= 0: raise ValueError("Expectativa de sobrevida deve ser positiva")
     return (tempo_anos*aliquota/expectativa_sobrevida)*(1+(idade_anos+tempo_anos*aliquota)/100)
 
+def tempo_para_fator_previdenciario(
+    tempo_dias: int,
+    sexo: str,
+    professor_exclusivo: bool = False,
+) -> Decimal:
+    """Aplica os acréscimos de tempo do art. 29, § 9º, da Lei 8.213/1991.
+
+    A regra acrescenta cinco anos para mulheres; para magistério exercido
+    exclusivamente nas funções legalmente descritas, acrescenta cinco anos
+    para professor e dez anos para professora. O acréscimo do professor é
+    alternativo ao acréscimo geral da mulher, não cumulativo.
+    """
+    if isinstance(tempo_dias, bool) or not isinstance(tempo_dias, int) or tempo_dias < 0:
+        raise ValueError("Tempo de contribuição em dias deve ser um inteiro não negativo.")
+    sexo_limpo = str(sexo or "").upper()
+    if sexo_limpo not in {"M", "F"}:
+        raise ValueError("Sexo deve ser M ou F para aplicar o art. 29, § 9º.")
+    if not isinstance(professor_exclusivo, bool):
+        raise ValueError("A confirmação de magistério exclusivo deve ser booleana.")
+
+    tempo_anos = Decimal(tempo_dias) / Decimal("365.2425")
+    if professor_exclusivo:
+        acrescimo = Decimal("10") if sexo_limpo == "F" else Decimal("5")
+    else:
+        acrescimo = Decimal("5") if sexo_limpo == "F" else Decimal("0")
+    return tempo_anos + acrescimo
+
+
+def fator_previdenciario_rgps(
+    tempo_dias: int,
+    idade_anos: Decimal,
+    expectativa_sobrevida: Decimal,
+    sexo: str,
+    professor_exclusivo: bool = False,
+    aliquota: Decimal = Decimal("0.31"),
+) -> Decimal:
+    """Calcula o fator com os acréscimos de tempo do art. 29, § 9º.
+
+    A expectativa de sobrevida deve vir da tábua completa do IBGE aplicável
+    ao fato gerador e à idade exata conforme a metodologia oficial. Esta
+    função não busca nem interpola a tábua e não libera RMI por si só.
+    """
+    tempo_ajustado = tempo_para_fator_previdenciario(
+        tempo_dias, sexo, professor_exclusivo
+    )
+    return fator_previdenciario(
+        tempo_ajustado,
+        Decimal(idade_anos),
+        Decimal(expectativa_sobrevida),
+        Decimal(aliquota),
+    )
+
+
 def _years_days(dias:int)->Decimal: return Decimal(dias)/Decimal("365.2425")
 def idade_decimal(nascimento: str, na_data: str) -> Decimal:
     """Idade cronológica em fração de anos, sem truncar anos completos."""
