@@ -703,7 +703,7 @@ def test_comparador_cenarios_projeta_tempo_sem_criar_carencia_ou_gravar_dados(tm
     db.initialize(seed=True)
     client_id = db.add_client(
         nome="Cliente Cenários", cpf="55566677790",
-        data_nascimento="1970-01-01", sexo="M",
+        data_nascimento="1970-01-01", sexo="M", der="2026-01-01",
     )
     with db.connection() as conn:
         conn.execute(
@@ -730,7 +730,7 @@ def test_comparador_cenarios_projeta_tempo_sem_criar_carencia_ou_gravar_dados(tm
     assert first["rmi_disponivel"] is False
     assert second["rmi_disponivel"] is False
     assert comparison["dados_gravados"] is False
-    assert any("Nenhum salário" not in item for item in comparison["premissas"])
+    assert "Nenhum salário, recolhimento ou competência futura é criado; a carência futura não é presumida." in comparison["premissas"]
 
     with db.connection() as conn:
         after = {
@@ -758,3 +758,15 @@ def test_comparador_cenarios_valida_quantidade_datas_e_ordena(tmp_path: Path) ->
 
     result = comparar_cenarios_por_data(db, client_id, ["2029-01-01", "2027-01-01"])
     assert [item["data_referencia"] for item in result["cenarios"]] == ["2027-01-01", "2029-01-01"]
+
+def test_comparador_cenarios_recusa_data_anterior_a_der_cadastrada(tmp_path: Path) -> None:
+    from comparador_cenarios import comparar_cenarios_por_data
+
+    db = Database(tmp_path / "cenarios-der.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente DER", cpf="55566677792",
+        data_nascimento="1970-01-01", sexo="M", der="2026-01-01",
+    )
+    with pytest.raises(ValueError, match="anterior à DER cadastrada"):
+        comparar_cenarios_por_data(db, client_id, ["2025-12-31", "2027-01-01"])
