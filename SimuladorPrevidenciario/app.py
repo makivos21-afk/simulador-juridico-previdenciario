@@ -2736,6 +2736,7 @@ class PrevidenciarioApp:
             f"Remunerações revisadas usadas na prévia de carência: {result['remuneracoes_revisadas']}.",
             f"Competências pendentes de revisão: {result.get('competencias_pendentes_revisao', 0)}.",
             f"Competências sem salário de contribuição identificado: {result.get('competencias_sem_salario_identificado', 0)}; não entram na carência nem na média.",
+            "Para conferir mês a mês a carência, selecione uma regra na tabela; o painel de detalhes mostra competências contadas, abaixo do mínimo e sem tabela mínima.",
             "RMI indisponível nesta versão: mesmo com fatores importados, tetos, ajustes posteriores a 2019 e regras de cálculo ainda exigem homologação integral.",
         ] + result["avisos"]
         self.calc_warnings.configure(state="normal")
