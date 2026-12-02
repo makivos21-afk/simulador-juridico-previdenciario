@@ -120,6 +120,10 @@ def importar_tabua_mortalidade_rgps_xlsx(
     path = Path(arquivo).expanduser().resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Arquivo não encontrado: {path}")
+    if "ambos_os_sexos" not in path.stem.casefold():
+        raise ValueError(
+            "Apenas a planilha oficial 'ambos_os_sexos.xlsx' pode alimentar o fator previdenciário RGPS."
+        )
     raw = path.read_bytes()
     if not raw:
         raise ValueError("A planilha IBGE está vazia.")
