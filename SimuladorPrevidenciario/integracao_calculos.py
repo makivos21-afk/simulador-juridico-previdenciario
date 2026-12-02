@@ -506,6 +506,11 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
                 "competências isoladas, mesmo revisados, não comprovam a primeira filiação. "
                 "Para regras que dependem desse marco, o motor mantém a hipótese conservadora."
             )
+        else:
+            warnings.append(
+                f"Primeira filiação confirmada por vínculo revisado: {confirmed_first_affiliation}. "
+                "Confira se CNIS e documentos anteriores estão completos."
+            )
         if salary_competencies_before_first_link:
             examples = ", ".join(salary_competencies_before_first_link[:6])
             suffix = "…" if len(salary_competencies_before_first_link) > 6 else "."
@@ -513,11 +518,6 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
                 f"{len(salary_competencies_before_first_link)} competência(s) remuneratória(s) "
                 f"ou contributiva(s) antecedem o primeiro vínculo registrado ({examples}{suffix}) "
                 "e precisam ser reconciliadas antes de confirmar a primeira filiação."
-            )
-        else:
-            warnings.append(
-                f"Primeira filiação confirmada por vínculo revisado: {confirmed_first_affiliation}. "
-                "Confira se CNIS e documentos anteriores estão completos."
             )
     else:
         warnings.append(

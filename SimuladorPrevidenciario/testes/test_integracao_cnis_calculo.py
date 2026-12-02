@@ -195,6 +195,10 @@ def test_competencia_antes_do_primeiro_vinculo_impede_confirmar_filiacao_posteri
     assert result["primeira_filiacao"] == "2020-01-01"
     assert result["primeira_filiacao_confirmada"] is None
     assert any(
-        "competências remuneratórias ou contributivas antecedem" in warning
+        "antecedem o primeiro vínculo registrado" in warning
+        for warning in result["avisos"]
+    )
+    assert not any(
+        "Primeira filiação confirmada por vínculo revisado" in warning
         for warning in result["avisos"]
     )
