@@ -936,3 +936,34 @@ def test_relatorio_pdf_exibe_status_do_divisor_minimo_108(tmp_path: Path) -> Non
     assert "Divisor mínimo de 108 meses: APLICAVEL" in content
     assert "05/05/2022" in content
     assert "RMI não foi calculada" in content
+
+
+def test_integracao_inconsistencia_na_data_do_fato_gerador_nao_interrompe_previa(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+
+    db = Database(tmp_path / "divisor108-inconsistente.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Data Inconsistente",
+        cpf="55566677797",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2022-05-05",
+        tipo_beneficio="APOSENTADORIA_PROGRAMADA",
+        data_fato_gerador="1989-12-31",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2022-05-04', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, "2022-05-05")
+    assert result["divisor_minimo_108"]["status"] == "DADOS_INCONSISTENTES"
+    assert result["rmi_disponivel"] is False
+    assert any("Divisor mínimo de 108 meses não avaliado" in item for item in result["avisos"])
