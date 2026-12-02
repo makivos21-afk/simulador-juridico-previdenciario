@@ -546,6 +546,16 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
 
     minimums = {r["competencia"]: int(r["valor_centavos"]) for r in minimum_rows}
     ceilings = {r["competencia"]: int(r["valor_centavos"]) for r in ceiling_rows}
+    piso_beneficio = minimums.get(mes_referencia_fatores)
+    teto_beneficio = ceilings.get(mes_referencia_fatores)
+    if piso_beneficio is None:
+        warnings.append(
+            f"Não há salário mínimo oficial cadastrado para o mês de referência da DIB {mes_referencia_fatores}; a RMI ficará bloqueada."
+        )
+    if teto_beneficio is None:
+        warnings.append(
+            f"Não há teto RGPS oficial cadastrado para o mês de referência da DIB {mes_referencia_fatores}; a RMI ficará bloqueada."
+        )
     segurado = Segurado(client["data_nascimento"], client["sexo"], confirmed_first_affiliation)
     age = idade_em(client["data_nascimento"], referencia)
     days = dias_contribuicao(periods, referencia)
@@ -576,6 +586,8 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         teto_por_competencia=ceilings,
         fim_pbc=pbc_fim,
         pbc_media_habilitada=pbc_media_habilitada,
+        piso_beneficio_centavos=piso_beneficio,
+        teto_beneficio_centavos=teto_beneficio,
     )
 
     return {
@@ -601,6 +613,8 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "pbc_data_evento": pbc_data_evento,
         "pbc_marco_confirmado": pbc_marco_confirmado,
         "pbc_media_habilitada": pbc_media_habilitada,
+        "piso_beneficio_centavos": piso_beneficio,
+        "teto_beneficio_centavos": teto_beneficio,
         "regras": rules,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,

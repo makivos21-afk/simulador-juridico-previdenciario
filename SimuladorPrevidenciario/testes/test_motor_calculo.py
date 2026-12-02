@@ -295,3 +295,130 @@ def test_media_corrigida_fica_bloqueada_sem_marco_pbc_confirmado():
             for warning in result.observacoes)
         for result in results
     )
+
+
+def _serie_mensal_salarios(
+    inicio_ano: int,
+    inicio_mes: int,
+    quantidade: int,
+    valor_centavos: int,
+) -> list[Salario]:
+    salarios = []
+    ano, mes = inicio_ano, inicio_mes
+    for _ in range(quantidade):
+        competencia = f"{ano:04d}-{mes:02d}"
+        salarios.append(
+            Salario(
+                competencia,
+                valor_centavos,
+                indice_correcao=Decimal("1.00"),
+            )
+        )
+        mes += 1
+        if mes == 13:
+            mes = 1
+            ano += 1
+    return salarios
+
+
+def _tabelas_para_salarios(salarios: list[Salario], teto_historico: int = 2_000_000):
+    return {
+        item.competencia: teto_historico for item in salarios
+    }
+
+
+def test_coeficiente_ec103_so_supera_100_quando_limite_for_explicitamente_afastado():
+    tempo = 45 * 365
+    assert coeficiente_ec103(tempo, "M") == Decimal("1")
+    assert coeficiente_ec103(tempo, "M", limitar_100=False) > Decimal("1")
+
+
+def test_rmi_aplica_piso_e_teto_da_competencia_da_dib():
+    pessoa = Segurado("1950-01-01", "M", "1980-01-01")
+    periodos = [Periodo("1980-01-01", "2026-12-01")]
+
+    salarios_abaixo_do_piso = _serie_mensal_salarios(2000, 1, 180, 150_000)
+    resultados_piso = avaliar_regras(
+        pessoa,
+        periodos,
+        salarios_abaixo_do_piso,
+        "2026-12-01",
+        teto_por_competencia=_tabelas_para_salarios(salarios_abaixo_do_piso),
+        piso_beneficio_centavos=200_000,
+        teto_beneficio_centavos=800_000,
+    )
+    pontos_piso = next(
+        item for item in resultados_piso
+        if item.regra == "Transição — pontos (2026)"
+    )
+    assert pontos_piso.media_centavos == 150_000
+    assert pontos_piso.rmi_centavos == 200_000
+
+    salarios_acima_do_teto = _serie_mensal_salarios(2000, 1, 180, 1_200_000)
+    resultados_teto = avaliar_regras(
+        pessoa,
+        periodos,
+        salarios_acima_do_teto,
+        "2026-12-01",
+        teto_por_competencia=_tabelas_para_salarios(salarios_acima_do_teto),
+        piso_beneficio_centavos=200_000,
+        teto_beneficio_centavos=800_000,
+    )
+    pontos_teto = next(
+        item for item in resultados_teto
+        if item.regra == "Transição — pontos (2026)"
+    )
+    assert pontos_teto.media_centavos == 1_200_000
+    assert pontos_teto.rmi_centavos == 800_000
+
+
+def test_rmi_fica_bloqueada_sem_piso_ou_teto_oficial_da_dib():
+    pessoa = Segurado("1950-01-01", "M", "1980-01-01")
+    salarios = _serie_mensal_salarios(2000, 1, 180, 150_000)
+    resultados = avaliar_regras(
+        pessoa,
+        [Periodo("1980-01-01", "2026-12-01")],
+        salarios,
+        "2026-12-01",
+        teto_por_competencia=_tabelas_para_salarios(salarios),
+        # Ausência de piso ou teto do mês da DIB não pode gerar RMI aparente.
+        piso_beneficio_centavos=200_000,
+        teto_beneficio_centavos=None,
+    )
+    pontos = next(
+        item for item in resultados
+        if item.regra == "Transição — pontos (2026)"
+    )
+    assert pontos.media_centavos == 150_000
+    assert pontos.rmi_centavos is None
+    assert any("teto RGPS oficial" in aviso for aviso in pontos.observacoes)
+
+
+def test_regra_permanente_pos_reforma_pode_exceder_100_por_cento_sem_superar_teto():
+    pessoa = Segurado("2000-01-01", "M", "2020-01-01")
+    periodos = [Periodo("2020-01-01", "2066-12-01")]
+    salarios = _serie_mensal_salarios(2020, 1, 563, 200_000)
+    minimos = {item.competencia: 150_000 for item in salarios}
+    tetos_historicos = {item.competencia: 500_000 for item in salarios}
+
+    resultados = avaliar_regras(
+        pessoa,
+        periodos,
+        salarios,
+        "2066-12-01",
+        salario_minimo_por_competencia=minimos,
+        teto_por_competencia=tetos_historicos,
+        piso_beneficio_centavos=100_000,
+        teto_beneficio_centavos=800_000,
+    )
+    permanente = next(
+        item for item in resultados
+        if item.regra == "Regra permanente — aposentadoria urbana por idade"
+    )
+    assert permanente.elegivel
+    assert permanente.media_centavos == 200_000
+    assert permanente.coeficiente is not None
+    assert permanente.coeficiente > Decimal("1")
+    assert permanente.rmi_centavos is not None
+    assert permanente.rmi_centavos > permanente.media_centavos
+    assert permanente.rmi_centavos <= 800_000

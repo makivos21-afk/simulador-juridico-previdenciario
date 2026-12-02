@@ -12,7 +12,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Iterable
 import json
 
-VERSAO_MOTOR = "0.4.0"
+VERSAO_MOTOR = "0.5.0"
 REFORMA = date(2019, 11, 13)
 
 @dataclass
@@ -233,10 +233,25 @@ def media_beneficio(
         )
     )
 
-def coeficiente_ec103(tempo_dias: int, sexo: str) -> Decimal:
-    anos=Decimal(tempo_dias)/Decimal("365.2425")
-    excedente=max(Decimal(0),anos-(Decimal(15) if sexo=="F" else Decimal(20)))
-    return min(Decimal(1),Decimal("0.60")+excedente*Decimal("0.02"))
+def coeficiente_ec103(
+    tempo_dias: int,
+    sexo: str,
+    limitar_100: bool = True,
+) -> Decimal:
+    """Coeficiente do art. 26 da EC 103/2019.
+
+    O limite de 100% é aplicado por padrão, como proteção das regras de
+    transição. Na regra permanente do art. 19, quando a filiação posterior
+    à Reforma estiver documentalmente confirmada, o percentual pode superar
+    100%, respeitado o teto do benefício na competência da DIB.
+    """
+    anos = Decimal(tempo_dias) / Decimal("365.2425")
+    excedente = max(
+        Decimal(0),
+        anos - (Decimal(15) if sexo == "F" else Decimal(20)),
+    )
+    coeficiente = Decimal("0.60") + excedente * Decimal("0.02")
+    return min(Decimal("1"), coeficiente) if limitar_100 else coeficiente
 
 def fator_previdenciario(tempo_anos: Decimal, idade_anos: Decimal, expectativa_sobrevida: Decimal, aliquota: Decimal=Decimal("0.31")) -> Decimal:
     if expectativa_sobrevida <= 0: raise ValueError("Expectativa de sobrevida deve ser positiva")
@@ -289,11 +304,14 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                    regra_anual: Optional[dict]=None,
                    teto_por_competencia: Optional[dict[str,int]]=None,
                    fim_pbc: Optional[str]=None,
-                   pbc_media_habilitada: bool=True) -> list[ResultadoRegra]:
+                   pbc_media_habilitada: bool=True,
+                   piso_beneficio_centavos: Optional[int]=None,
+                   teto_beneficio_centavos: Optional[int]=None) -> list[ResultadoRegra]:
     """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
 
-    A elegibilidade é uma triagem baseada nos dados fornecidos. RMI só é exibida
-    quando cada salário considerado possui fator explícito de correção monetária.
+    A elegibilidade é uma triagem baseada nos dados fornecidos. A RMI permanece
+    bloqueada sem fatores oficiais completos, tetos históricos e piso/teto do
+    benefício na competência da DIB.
     """
     _d(der)  # valida a data
     pbc_end = _d(fim_pbc).isoformat() if fim_pbc else fim_mes_anterior(der)
@@ -301,6 +319,28 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     if _d(pbc_end) > _d(max_pbc_end):
         raise ValueError("O término do PBC não pode ultrapassar o mês anterior à data-base informada.")
     minimo = salario_minimo_por_competencia or {}
+    piso_beneficio = (
+        int(piso_beneficio_centavos)
+        if piso_beneficio_centavos is not None else None
+    )
+    teto_beneficio = (
+        int(teto_beneficio_centavos)
+        if teto_beneficio_centavos is not None else None
+    )
+    if piso_beneficio is not None and piso_beneficio <= 0:
+        raise ValueError("O piso do benefício deve ser positivo.")
+    if teto_beneficio is not None and teto_beneficio <= 0:
+        raise ValueError("O teto do benefício deve ser positivo.")
+    if (
+        piso_beneficio is not None
+        and teto_beneficio is not None
+        and teto_beneficio < piso_beneficio
+    ):
+        raise ValueError("O teto do benefício não pode ser inferior ao piso.")
+    limites_beneficio_completos = (
+        piso_beneficio is not None
+        and teto_beneficio is not None
+    )
     sexo = segurado.sexo.upper()
     if sexo not in {"M", "F"}:
         raise ValueError("Sexo deve ser M ou F para avaliar as regras gerais.")
@@ -338,6 +378,10 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     filiado_ate_reforma = bool(
         segurado.primeira_filiacao
         and _d(segurado.primeira_filiacao) < REFORMA
+    )
+    filiado_pos_reforma_confirmado = bool(
+        segurado.primeira_filiacao
+        and _d(segurado.primeira_filiacao) >= REFORMA
     )
     filiacao_transitoria_obs = [] if filiado_ate_reforma else [
         "Não foi confirmada filiação ao RGPS até 12/11/2019. As regras de transição e o direito adquirido não podem ser marcados como preenchidos sem essa comprovação."
@@ -398,14 +442,43 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
 
     def add(nome, ok, media, coef=None, fator=None, obs=None, rmi_enabled=True):
         rmi = None
-        if rmi_enabled and bool(ok) and media is not None:
+        if (
+            rmi_enabled
+            and bool(ok)
+            and media is not None
+            and limites_beneficio_completos
+        ):
             valor = Decimal(media)
             if coef is not None:
                 valor *= coef
             if fator is not None:
                 valor *= fator
-            rmi = int(valor.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            valor_centavos = int(
+                valor.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            )
+            # Piso e teto se referem ao mês da DIB, não aos salários de cada
+            # competência do PBC (estes já foram limitados separadamente).
+            rmi = max(
+                piso_beneficio,
+                min(teto_beneficio, valor_centavos),
+            )
         observations = list(obs or [])
+        if (
+            rmi_enabled
+            and bool(ok)
+            and media is not None
+            and not limites_beneficio_completos
+        ):
+            faltantes = []
+            if piso_beneficio is None:
+                faltantes.append("piso previdenciário")
+            if teto_beneficio is None:
+                faltantes.append("teto RGPS")
+            observations.append(
+                "RMI não calculada: falta(m) " + " e ".join(faltantes)
+                + " oficial(is) na competência da DIB/referência. A média permanece "
+                "apenas como prévia e não representa valor definitivo."
+            )
         if not pbc_media_habilitada:
             observations.append(
                 "Média corrigida e RMI bloqueadas: o marco selecionado não possui cálculo de média "
@@ -537,9 +610,16 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         "Regra permanente — aposentadoria urbana por idade",
         _meets_minimum_age(segurado.nascimento, der, idade_perm) and anos >= tempo_perm and car >= 180,
         media100,
-        coeficiente_ec103(dias, sexo),
+        coeficiente_ec103(
+            dias,
+            sexo,
+            limitar_100=not filiado_pos_reforma_confirmado,
+        ),
         None,
-        [f"Tempo mínimo adotado: {tempo_perm} anos; primeira filiação anterior à reforma: {'sim' if filiado_antes else 'não identificada/Posterior'}; carência mínima: 180 meses."],
+        [
+            f"Tempo mínimo adotado: {tempo_perm} anos; primeira filiação anterior à reforma: {'sim' if filiado_antes else 'não identificada/Posterior'}; carência mínima: 180 meses.",
+            "Coeficiente sem limitação a 100% somente quando a primeira filiação posterior à EC 103/2019 está confirmada; aplica-se o teto RGPS da DIB.",
+        ],
     )
 
     if expectativa_sobrevida is None:
