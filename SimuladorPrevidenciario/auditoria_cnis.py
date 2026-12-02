@@ -504,6 +504,24 @@ def auditar_registros_cnis(
     )
 
 
+def _source_excerpt(value: Any, limit: int = 360) -> str | None:
+    """Reduz texto de origem sem fabricar conteúdo ou referência de página."""
+    if value is None:
+        return None
+    compact = " ".join(str(value).split())
+    if not compact:
+        return None
+    return compact if len(compact) <= limit else compact[:limit].rstrip() + "…"
+
+
+def _positive_page(value: Any) -> int | None:
+    try:
+        page = int(value)
+    except (TypeError, ValueError):
+        return None
+    return page if page > 0 else None
+
+
 def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
     """Executa auditoria de relações, remunerações, indicadores e OCR do cliente."""
     with database.connection() as conn:
@@ -524,7 +542,7 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
             for row in conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
         }
         documents = [dict(row) for row in conn.execute(
-            "SELECT id, dados_extraidos_json FROM documentos_cnis WHERE cliente_id=? ORDER BY id",
+            "SELECT id, nome_arquivo, dados_extraidos_json FROM documentos_cnis WHERE cliente_id=? ORDER BY id",
             (int(client_id),),
         ).fetchall()]
 
@@ -552,21 +570,91 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
         rejected = extracted.get("linhas_ocr_rejeitadas", []) or []
         requested = extracted.get("paginas_ocr_solicitadas", []) or []
         completed = extracted.get("paginas_ocr", []) or []
+        document_id = int(document["id"])
         if rejected:
-            findings.append(_finding(
+            rejected_pages = sorted({
+                page for item in rejected
+                if isinstance(item, dict)
+                for page in [_positive_page(item.get("pagina") or item.get("pagina_pdf"))]
+                if page is not None
+            })
+            rejected_texts = [
+                _source_excerpt(item.get("texto") or item.get("texto_original"), 180)
+                for item in rejected if isinstance(item, dict)
+            ]
+            finding = _finding(
                 "OCR_LINHAS_REJEITADAS", "BLOQUEIA_PREVIA",
                 "Linhas recusadas pelo OCR por baixa confiança",
                 f"{len(rejected)} linha(s) foram preservadas na trilha de auditoria e não entraram na extração estruturada. Conferir essas páginas no PDF original.",
-                source=f"documento_cnis:{document['id']}",
-            ))
+                source=f"documento_cnis:{document_id}",
+            )
+            finding["documento_id"] = document_id
+            finding["arquivo_origem"] = document.get("nome_arquivo")
+            if rejected_pages:
+                finding["paginas_origem"] = rejected_pages
+            snippets = [value for value in rejected_texts if value]
+            if snippets:
+                finding["trecho_origem"] = " | ".join(snippets[:3])
+            findings.append(finding)
         missing_pages = sorted(set(int(x) for x in requested) - set(int(x) for x in completed))
         if missing_pages:
-            findings.append(_finding(
+            finding = _finding(
                 "OCR_PAGINAS_NAO_PROCESSADAS", "BLOQUEIA_PREVIA",
                 "Páginas solicitadas ao OCR não foram processadas",
                 "Páginas: " + ", ".join(str(x) for x in missing_pages) + ". A análise do CNIS está incompleta nessas páginas.",
-                source=f"documento_cnis:{document['id']}",
-            ))
+                source=f"documento_cnis:{document_id}",
+            )
+            finding["documento_id"] = document_id
+            finding["arquivo_origem"] = document.get("nome_arquivo")
+            finding["paginas_origem"] = missing_pages
+            findings.append(finding)
+
+    documents_by_id = {
+        int(document["id"]): document
+        for document in documents
+        if document.get("id") is not None
+    }
+    salaries_by_id = {
+        int(row["id"]): row for row in salaries if row.get("id") is not None
+    }
+    links_by_id = {
+        int(row["id"]): row for row in links if row.get("id") is not None
+    }
+    for finding in findings:
+        source_row = None
+        if finding.get("remuneracao_id") is not None:
+            source_row = salaries_by_id.get(int(finding["remuneracao_id"]))
+        if source_row is None and finding.get("vinculo_id") is not None:
+            source_row = links_by_id.get(int(finding["vinculo_id"]))
+        source_payload = _payload(source_row) if source_row else {}
+        document_id = finding.get("documento_id") or source_payload.get("documento_cnis_id")
+        if document_id is None:
+            match = re.search(r"documento_cnis:(\d+)", str(finding.get("origem") or ""))
+            if match:
+                document_id = int(match.group(1))
+        try:
+            document_id = int(document_id) if document_id is not None else None
+        except (TypeError, ValueError):
+            document_id = None
+        document = documents_by_id.get(document_id) if document_id is not None else None
+        if document is not None:
+            finding.setdefault("documento_id", document_id)
+            finding.setdefault("arquivo_origem", document.get("nome_arquivo"))
+        if source_row is not None:
+            excerpt = _source_excerpt(
+                source_payload.get("texto_original")
+                or source_payload.get("linha_original")
+                or source_payload.get("texto_origem")
+            )
+            if excerpt:
+                finding.setdefault("trecho_origem", excerpt)
+            page = _positive_page(
+                source_payload.get("pagina_origem")
+                or source_payload.get("pagina_pdf")
+                or source_payload.get("pagina")
+            )
+            if page is not None:
+                finding.setdefault("paginas_origem", [page])
 
     return sorted(
         findings,

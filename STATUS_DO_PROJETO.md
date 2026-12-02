@@ -213,3 +213,13 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - A prévia automática agora consulta a auditoria antes de incluir registros. Sequências repetidas bloqueiam todos os vínculos daquela sequência; remunerações com sequência divergente, sequência inválida ou vínculo inexistente ficam fora da prévia automática.
 - Os bloqueios são apenas em memória: não mudam o status de revisão, não excluem e não corrigem dados do CNIS.
 - Testes novos cobrem a migração, importação de sequência única/ambígua, bloqueio da sequência repetida e bloqueio isolado de remuneração divergente. A RMI permanece não homologada e indisponível.
+
+
+## Auditoria com referência ao documento de origem — 02/12/2026 (0.9.3-dev)
+
+- A lista de achados passa a identificar o arquivo CNIS que originou o registro, quando a relação com o documento foi preservada na importação.
+- O painel de detalhes apresenta o trecho original extraído, limitado para facilitar a leitura, e a página ou páginas quando essa informação está expressamente disponível.
+- Para as ocorrências OCR recusadas, são exibidas as páginas efetivamente registradas e amostras das linhas rejeitadas.
+- Quando a página ou o trecho não foi preservado, o programa informa essa limitação em vez de inferir uma posição no PDF.
+- A mudança é somente de rastreabilidade e apresentação; não altera salários, vínculos, indicadores, tempo, carência ou RMI.
+- Testes cobrem documento/trecho de origem e a recuperação de páginas reais de OCR.

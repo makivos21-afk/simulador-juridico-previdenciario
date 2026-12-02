@@ -48,7 +48,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.9.2-dev"
+APP_VERSION = "0.9.3-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -1141,12 +1141,13 @@ class PrevidenciarioApp:
 
         frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         frame.pack(fill="both", expand=True, padx=18, pady=(0, 8))
-        columns = ("severity", "code", "link", "competence", "indicator", "title")
+        columns = ("severity", "code", "link", "competence", "indicator", "file", "title")
         tree = ttk.Treeview(frame, columns=columns, show="headings", height=14)
         for key, label, width in [
-            ("severity", "Gravidade", 145), ("code", "Código", 220),
-            ("link", "Vínculo", 70), ("competence", "Competência", 95),
-            ("indicator", "Indicador", 150), ("title", "Ocorrência", 390),
+            ("severity", "Gravidade", 135), ("code", "Código", 205),
+            ("link", "Vínculo", 65), ("competence", "Competência", 90),
+            ("indicator", "Indicador", 130), ("file", "Arquivo CNIS", 155),
+            ("title", "Ocorrência", 360),
         ]:
             tree.heading(key, text=label)
             tree.column(key, width=width, minwidth=55, anchor="w")
@@ -1176,6 +1177,7 @@ class PrevidenciarioApp:
                     item.get("vinculo_id") or "—",
                     item.get("competencia") or "—",
                     item.get("indicador") or "—",
+                    item.get("arquivo_origem") or "—",
                     item.get("titulo") or item.get("descricao") or "Achado sem título",
                 ),
                 tags=(tag,),
@@ -1191,8 +1193,13 @@ class PrevidenciarioApp:
                 f"Código: {item.get('codigo') or '—'}",
                 f"Vínculo: {item.get('vinculo_id') or '—'} | Sequência CNIS: {item.get('sequencia_cnis') or '—'} | Competência: {item.get('competencia') or '—'}",
                 f"Indicador: {item.get('indicador') or '—'}",
+                f"Documento: {item.get('arquivo_origem') or 'não associado a arquivo importado'}",
+                f"Página(s): {', '.join(map(str, item.get('paginas_origem') or [])) if item.get('paginas_origem') else 'não identificada(s) na extração'}",
                 "",
                 str(item.get("descricao") or "Sem detalhes adicionais."),
+                "",
+                "Trecho capturado na origem:",
+                str(item.get("trecho_origem") or "A extração não preservou um trecho específico para este achado. Consulte o documento original e os dados do vínculo/competência."),
                 "",
                 f"Origem: {item.get('origem') or 'auditoria local'}",
             ]

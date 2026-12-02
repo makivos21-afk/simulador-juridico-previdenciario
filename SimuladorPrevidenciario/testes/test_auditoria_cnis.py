@@ -171,3 +171,91 @@ def test_auditoria_sinaliza_sequencia_sem_vinculo_sem_associar_por_aproximacao()
     )
     assert finding["severidade"] == "CONFERIR"
     assert finding["remuneracao_id"] == 21
+
+
+
+def test_auditoria_anexa_arquivo_e_trecho_de_origem_sem_inventar_pagina(tmp_path):
+    import json
+
+    db = Database(tmp_path / "auditoria-origem.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente fictício origem",
+        cpf="12345678901",
+        data_nascimento="1968-02-03",
+        sexo="F",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        cur = conn.execute(
+            """INSERT INTO documentos_cnis
+               (cliente_id, nome_arquivo, caminho_arquivo, sha256, importado_em,
+                status_leitura, dados_extraidos_json)
+               VALUES (?, 'CNIS-origem-teste.pdf', 'local', 'hash-teste', ?,
+                       'EXTRAIDO_PENDENTE_REVISAO', '{}')""",
+            (client_id, now),
+        )
+        document_id = int(cur.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, sequencia_cnis, competencia, valor_centavos,
+                origem, status_validacao, descartar, salario_contribuicao_ausente,
+                observacoes, criado_em, atualizado_em)
+               VALUES (?, NULL, 7, '2019-04', 0, 'CNIS_PDF',
+                       'PENDENTE_CONFERENCIA', 0, 1, ?, ?, ?)""",
+            (client_id, json.dumps({
+                "documento_cnis_id": document_id,
+                "sequencia_cnis": 7,
+                "texto_original": "04/2019 — salário de contribuição não legível",
+            }), now, now),
+        )
+
+    findings = auditar_cnis_cliente(db, client_id)
+    missing = next(
+        item for item in findings
+        if item["codigo"] == "SALARIO_CONTRIBUICAO_AUSENTE"
+    )
+    assert missing["arquivo_origem"] == "CNIS-origem-teste.pdf"
+    assert missing["trecho_origem"] == "04/2019 — salário de contribuição não legível"
+    assert "paginas_origem" not in missing
+
+
+def test_auditoria_ocr_informa_paginas_e_trecho_recusado(tmp_path):
+    import json
+
+    db = Database(tmp_path / "auditoria-pagina-ocr.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente fictício OCR",
+        cpf="10987654321",
+        data_nascimento="1970-06-07",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO documentos_cnis
+               (cliente_id, nome_arquivo, caminho_arquivo, sha256, importado_em,
+                status_leitura, dados_extraidos_json)
+               VALUES (?, 'CNIS-ocr-teste.pdf', 'local', 'hash-teste-ocr', ?,
+                       'EXTRAIDO_PENDENTE_REVISAO', ?)""",
+            (client_id, now, json.dumps({
+                "inconsistencias": [],
+                "linhas_ocr_rejeitadas": [
+                    {"pagina": 3, "texto": "01/2004 1.23? ,00"},
+                    {"pagina": 5, "texto": "02/2004 9.8?0,00"},
+                ],
+                "paginas_ocr_solicitadas": [3, 5],
+                "paginas_ocr": [3, 5],
+            })),
+        )
+
+    findings = auditar_cnis_cliente(db, client_id)
+    rejected = next(
+        item for item in findings if item["codigo"] == "OCR_LINHAS_REJEITADAS"
+    )
+    assert rejected["arquivo_origem"] == "CNIS-ocr-teste.pdf"
+    assert rejected["paginas_origem"] == [3, 5]
+    assert "01/2004 1.23?" in rejected["trecho_origem"]
