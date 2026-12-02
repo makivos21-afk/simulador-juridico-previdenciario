@@ -681,7 +681,10 @@ def test_divisor_minimo_108_respeita_janela_temporal_da_ec103_e_lei14331():
     acquired_before_reform = avaliar_divisor_minimo_108(
         "1990-01-01", "2019-11-12", "APOSENTADORIA_PROGRAMADA"
     )
-    assert before_law["status"] == "NAO_APLICAVEL_PERIODO_EC103_ANTERIOR_LEI14331"
+    assert before_law["status"] == "PENDENTE_TEMA_1499_STF"
+    assert before_law["divisor_minimo_meses"] is None
+    assert "Tema 1.499" in before_law["fundamento"]
+    assert "suspensão nacional" in before_law["observacao"]
     assert before_law["divisor_minimo_meses"] is None
     assert after_law["divisor_minimo_meses"] == 108
     assert acquired_before_reform["status"] == "PENDENTE_ANALISE_DIVISOR_HISTORICO_60"
@@ -772,5 +775,17 @@ def test_divisor_historico_60_nao_ultrapassa_janela_antes_da_reforma():
     result = avaliar_divisor_minimo_108(
         "1990-01-01", "2019-11-13", "APOSENTADORIA_PROGRAMADA"
     )
-    assert result["status"] == "NAO_APLICAVEL_PERIODO_EC103_ANTERIOR_LEI14331"
+    assert result["status"] == "PENDENTE_TEMA_1499_STF"
     assert result["divisor_minimo_meses"] is None
+    assert "Tema 1.499" in result["fundamento"]
+    assert result["divisor_minimo_meses"] is None
+
+def test_tema_1499_stf_impede_conclusao_definitiva_sobre_divisor_ec103():
+    result = avaliar_divisor_minimo_108(
+        "1990-01-01", "2021-06-30", "APOSENTADORIA_PROGRAMADA"
+    )
+    assert result["status"] == "PENDENTE_TEMA_1499_STF"
+    assert result["aplicavel"] is False
+    assert result["divisor_minimo_meses"] is None
+    assert "RE 1.624.991" in result["fundamento"]
+    assert "suspensão nacional" in result["observacao"]
