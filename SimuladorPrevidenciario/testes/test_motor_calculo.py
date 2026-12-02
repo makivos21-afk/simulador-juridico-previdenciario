@@ -585,3 +585,41 @@ def test_memoria_media_bloqueia_fator_teto_minimo_e_marco_ausentes():
     assert any("abaixo do salário mínimo" in item for item in row["pendencias"])
     assert any("Marco do PBC" in item for item in memoria["pendencias"])
 
+def test_tempo_para_fator_previdenciario_aplica_acrescimos_art29_paragrafo9():
+    dias = int(30 * 365.2425)
+    base = Decimal(dias) / Decimal("365.2425")
+
+    assert tempo_para_fator_previdenciario(dias, "M") == base
+    assert tempo_para_fator_previdenciario(dias, "F") == base + Decimal("5")
+    assert tempo_para_fator_previdenciario(dias, "M", True) == base + Decimal("5")
+    # Para professora, o acréscimo legal é de dez anos, não 5 + 10.
+    assert tempo_para_fator_previdenciario(dias, "F", True) == base + Decimal("10")
+
+
+def test_fator_previdenciario_rgps_usa_tempo_ajustado_e_aliquota_legal():
+    dias = int(30 * 365.2425)
+    idade = Decimal("58.5")
+    expectativa = Decimal("25.0")
+    tempo_ajustado = tempo_para_fator_previdenciario(dias, "F")
+    esperado = fator_previdenciario(
+        tempo_ajustado, idade, expectativa, Decimal("0.31")
+    )
+
+    assert fator_previdenciario_rgps(
+        dias, idade, expectativa, "F"
+    ) == esperado
+
+
+def test_fator_previdenciario_rgps_exige_dados_validos():
+    with pytest.raises(ValueError, match="inteiro não negativo"):
+        tempo_para_fator_previdenciario(-1, "M")
+    with pytest.raises(ValueError, match="inteiro não negativo"):
+        tempo_para_fator_previdenciario(12.5, "M")
+    with pytest.raises(ValueError, match="Sexo deve ser M ou F"):
+        tempo_para_fator_previdenciario(1000, "X")
+    with pytest.raises(ValueError, match="booleana"):
+        tempo_para_fator_previdenciario(1000, "F", "sim")
+    with pytest.raises(ValueError, match="Expectativa de sobrevida"):
+        fator_previdenciario_rgps(
+            1000, Decimal("60"), Decimal("0"), "M"
+        )
