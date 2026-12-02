@@ -24,7 +24,7 @@ jobs:
         working-directory: SimuladorPrevidenciario
         run: |
           chmod +x installer/build_macos.sh
-          APP_VERSION=0.5.0-dev ./installer/build_macos.sh
+          APP_VERSION=0.6.0-dev ./installer/build_macos.sh
 
       - name: Publicar DMG
         uses: actions/upload-artifact@v4
