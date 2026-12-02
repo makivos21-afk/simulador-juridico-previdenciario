@@ -684,7 +684,7 @@ def test_divisor_minimo_108_respeita_janela_temporal_da_ec103_e_lei14331():
     assert before_law["status"] == "NAO_APLICAVEL_PERIODO_EC103_ANTERIOR_LEI14331"
     assert before_law["divisor_minimo_meses"] is None
     assert after_law["divisor_minimo_meses"] == 108
-    assert acquired_before_reform["status"] == "REGRA_HISTORICA_ANTERIOR_EC103"
+    assert acquired_before_reform["status"] == "PENDENTE_ANALISE_DIVISOR_HISTORICO_60"
     assert "60%" in acquired_before_reform["observacao"]
 
 
