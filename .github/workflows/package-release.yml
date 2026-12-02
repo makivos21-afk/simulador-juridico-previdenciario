@@ -34,6 +34,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Preparar dependências e executar a suíte Python
+        working-directory: SimuladorPrevidenciario
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m py_compile app.py database.py leitor_cnis.py motor_calculo.py integracao_calculos.py comparador_cenarios.py gerador_pdf.py restauracao_backup.py restaurar_backup.py importador_tabelas.py importador_tabua_ibge.py base_juridica.py bases_oficiais.py pacote_bases.py dados_historicos_oficiais.py atualizador_fatores_mps.py
+          python -m pytest -q
       - name: Definir versão do pacote
         shell: pwsh
         run: |
