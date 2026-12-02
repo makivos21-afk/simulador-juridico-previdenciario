@@ -900,3 +900,39 @@ def test_migracao_e_cadastro_preservam_especie_e_data_do_fato_gerador(tmp_path: 
         tipo_beneficio="APOSENTADORIA_INCAPACIDADE_PERMANENTE",
     )
     assert db.get_client(client_id)["tipo_beneficio"] == "APOSENTADORIA_INCAPACIDADE_PERMANENTE"
+
+def test_relatorio_pdf_exibe_status_do_divisor_minimo_108(tmp_path: Path) -> None:
+    import fitz
+    from database import Database
+    from gerador_pdf import gerar_relatorio_previdenciario
+
+    db = Database(tmp_path / "pdf-divisor108.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente PDF Divisor",
+        cpf="55566677796",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2022-05-05",
+        tipo_beneficio="APOSENTADORIA_PROGRAMADA",
+        data_fato_gerador="2022-05-05",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2022-05-04', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    output = tmp_path / "relatorio-divisor108.pdf"
+    gerar_relatorio_previdenciario(db, client_id, output)
+    with fitz.open(output) as document:
+        content = "\n".join(page.get_text() for page in document)
+
+    assert "Divisor mínimo de 108 meses: APLICAVEL" in content
+    assert "05/05/2022" in content
+    assert "RMI não foi calculada" in content
