@@ -475,7 +475,7 @@ def test_regra_permanente_pos_reforma_pode_exceder_100_por_cento_sem_superar_tet
     )
     permanente = next(
         item for item in resultados
-        if item.regra == "Regra permanente — aposentadoria urbana por idade"
+        if item.regra == "Regra permanente — aposentadoria urbana por idade (art. 19)"
     )
     assert permanente.elegivel
     assert permanente.media_centavos == 200_000

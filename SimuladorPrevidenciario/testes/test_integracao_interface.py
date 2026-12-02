@@ -196,7 +196,7 @@ def test_previa_usa_apenas_vinculos_c_e_salarios_revisados(tmp_path: Path) -> No
     assert any("vínculo mais antigo não revisado" in warning for warning in result["avisos"])
     permanent = next(
         item for item in result["regras"]
-        if item.regra == "Regra permanente — aposentadoria urbana por idade"
+        if item.regra == "Regra permanente — aposentadoria urbana por idade (art. 19)"
     )
     assert any("20 anos" in warning for warning in permanent.observacoes)
     assert result["rmi_disponivel"] is False

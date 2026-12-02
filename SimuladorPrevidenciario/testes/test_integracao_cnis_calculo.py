@@ -111,7 +111,7 @@ def test_vinculo_mais_antigo_pendente_impede_confirmar_primeira_filiacao_posteri
     )
     permanent = next(
         item for item in result["regras"]
-        if item.regra == "Regra permanente — aposentadoria urbana por idade"
+        if item.regra == "Regra permanente — aposentadoria urbana por idade (art. 19)"
     )
     assert any(
         "20 anos" in warning
