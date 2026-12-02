@@ -115,3 +115,41 @@ def test_diagnostico_nao_projeta_recolhimentos_futuros():
     result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", minimums, None, rules)
     assert result["resumo"]["carencia_conservadora_meses"] == 120
     assert "Não projeta contribuições futuras" in result["observacao"]
+
+
+
+def test_auditoria_carencia_lista_competencias_contadas_e_bloqueios():
+    person = Segurado("1980-01-01", "M", "1990-01-01")
+    periods = [Periodo("1990-01-01", "2026-12-02")]
+    salaries = [
+        Salario("1999-12", 100_000),
+        Salario("2019-11", 100_000),
+        Salario("2019-11", 80_000),  # concomitância: soma antes de contar
+        Salario("2019-12", 100_000),  # abaixo do mínimo cadastrado
+        Salario("2020-01", 200_000),  # sem salário mínimo cadastrado
+        Salario("2020-02", 150_000),  # atinge o mínimo
+        Salario("2027-01", 200_000),  # posterior à data de referência
+        Salario("2020-03", 0),  # não é salário positivo
+        Salario("2020-04", 250_000, descartar=True),  # descartado
+    ]
+    minimums = {
+        "2019-11": 150_000,
+        "2019-12": 150_000,
+        "2020-02": 150_000,
+    }
+    rules = avaliar_regras(
+        person, periods, salaries, "2026-12-02",
+        salario_minimo_por_competencia=minimums,
+    )
+    result = diagnosticar_requisitos_regras(
+        person, periods, salaries, "2026-12-02", minimums, None, rules,
+    )
+
+    audit = result["auditoria_carencia"]
+    assert audit["competencias_contadas"] == ["1999-12", "2019-11", "2020-02"]
+    assert audit["competencias_abaixo_minimo"] == ["2019-12"]
+    assert audit["competencias_sem_salario_minimo"] == ["2020-01"]
+    assert audit["competencias_concomitantes"] == ["2019-11"]
+    assert audit["quantidade_competencias_contadas"] == result["resumo"]["carencia_conservadora_meses"]
+    assert result["auditoria_carencia_direito_adquirido"]["competencias_contadas"] == ["1999-12"]
+    assert "não são tratadas como ausência de contribuição" in audit["observacao"]

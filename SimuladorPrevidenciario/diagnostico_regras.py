@@ -28,6 +28,81 @@ from motor_calculo import (
 )
 
 
+def _auditar_carencia_documental(
+    salarios: list[Salario],
+    salario_minimo_por_competencia: dict[str, int],
+    ate: str,
+) -> dict[str, Any]:
+    """Expõe as competências que compõem a contagem conservadora de carência.
+
+    Replica os filtros de carencia_meses: salário válido, positivo, não
+    descartado, até a data-limite; competências desde 11/2019 também precisam
+    alcançar o salário mínimo cadastrado. Não presume contribuição em mês
+    sem lançamento e não transforma ausência de tabela em valor zero.
+    """
+    limite_competencia = _d(ate).strftime("%Y-%m")
+    totais: dict[str, int] = {}
+    lancamentos_por_competencia: dict[str, int] = {}
+    lancamentos_positivos = 0
+
+    for salario in salarios:
+        competencia = str(salario.competencia)
+        valor = int(salario.valor_centavos)
+        if (
+            not salario.valido
+            or salario.descartar
+            or competencia > limite_competencia
+            or valor <= 0
+        ):
+            continue
+        totais[competencia] = totais.get(competencia, 0) + valor
+        lancamentos_por_competencia[competencia] = (
+            lancamentos_por_competencia.get(competencia, 0) + 1
+        )
+        lancamentos_positivos += 1
+
+    contadas: list[str] = []
+    abaixo_minimo: list[str] = []
+    sem_minimo: list[str] = []
+    for competencia, total in sorted(totais.items()):
+        if competencia >= "2019-11":
+            minimo = salario_minimo_por_competencia.get(competencia)
+            if minimo is None:
+                sem_minimo.append(competencia)
+                continue
+            if total < int(minimo):
+                abaixo_minimo.append(competencia)
+                continue
+        contadas.append(competencia)
+
+    concomitantes = sorted(
+        competencia
+        for competencia, quantidade in lancamentos_por_competencia.items()
+        if quantidade > 1
+    )
+    return {
+        "status": "AUDITORIA_DOCUMENTAL_CONSERVADORA",
+        "data_limite": _d(ate).isoformat(),
+        "quantidade_lancamentos_positivos": lancamentos_positivos,
+        "quantidade_competencias_com_remuneracao_positiva": len(totais),
+        "quantidade_competencias_contadas": len(contadas),
+        "quantidade_competencias_abaixo_minimo": len(abaixo_minimo),
+        "quantidade_competencias_sem_salario_minimo": len(sem_minimo),
+        "quantidade_competencias_concomitantes": len(concomitantes),
+        "competencias_contadas": contadas,
+        "competencias_abaixo_minimo": abaixo_minimo,
+        "competencias_sem_salario_minimo": sem_minimo,
+        "competencias_concomitantes": concomitantes,
+        "observacao": (
+            "A lista reproduz a contagem conservadora do motor com os salários "
+            "válidos recebidos nesta análise. Competências sem lançamento não "
+            "são tratadas como ausência de contribuição; competências sem "
+            "salário mínimo cadastrado ou abaixo do mínimo não entram nesta "
+            "contagem. Lançamentos concomitantes formam uma única competência."
+        ),
+    }
+
+
 def diagnosticar_requisitos_regras(
     segurado: Segurado,
     periodos: list[Periodo],
@@ -68,6 +143,12 @@ def diagnosticar_requisitos_regras(
     tempo_pre = _years_days(tempo_pre_dias)
     carencia = carencia_meses(salarios, minimos, data_referencia)
     carencia_pre = carencia_meses(salarios, minimos, "2019-10-31")
+    auditoria_carencia = _auditar_carencia_documental(salarios, minimos, data_referencia)
+    auditoria_carencia_pre = _auditar_carencia_documental(salarios, minimos, "2019-10-31")
+    if auditoria_carencia["quantidade_competencias_contadas"] != carencia:
+        raise AssertionError("A auditoria documental divergiu da contagem de carência do motor.")
+    if auditoria_carencia_pre["quantidade_competencias_contadas"] != carencia_pre:
+        raise AssertionError("A auditoria pré-reforma divergiu da contagem de carência do motor.")
 
     primeira = _d(segurado.primeira_filiacao) if segurado.primeira_filiacao else None
     filiado_pre = bool(primeira and primeira < REFORMA)
@@ -298,6 +379,8 @@ def diagnosticar_requisitos_regras(
             "primeira_filiacao_confirmada": primeira.isoformat() if primeira else None,
         },
         "regras": diagnosticos,
+        "auditoria_carencia": auditoria_carencia,
+        "auditoria_carencia_direito_adquirido": auditoria_carencia_pre,
         "observacao": (
             "Diagnóstico calculado somente com vínculos e remunerações validados. "
             "Não projeta contribuições futuras; data de idade mínima não é data "

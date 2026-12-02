@@ -1,4 +1,4 @@
-# Status geral do projeto — 0.7.0-dev
+# Status geral do projeto — 0.8.0-dev
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
 
@@ -125,3 +125,13 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - A tela de cálculos mostra a quantidade de pendências e detalha requisito por requisito ao selecionar uma regra.
 - O diagnóstico é salvo na fotografia do planejamento. Não projeta contribuições futuras, não cria carência, não inclui períodos pendentes/especiais/rurais e não libera RMI.
 - Nova versão de desenvolvimento: 0.7.0-dev.
+
+
+## Atualização funcional — 02/12/2026 (0.8.0-dev)
+
+- O diagnóstico de carência agora registra uma trilha documental por competência, identificando meses contados, meses abaixo do salário mínimo cadastrado, meses sem tabela mínima disponível e competências concomitantes.
+- A contagem é confrontada automaticamente com a função de carência do motor; qualquer divergência interrompe o diagnóstico em vez de exibir números incompatíveis.
+- Nas regras de direito adquirido, a interface exibe a trilha limitada a 31/10/2019; nas demais regras, exibe a trilha até a data de referência.
+- A trilha não presume contribuição em competência sem lançamento, não atribui valor zero à tabela ausente e não transforma o demonstrativo em prova de carência ou concessão.
+- A interface continua sem liberar RMI; a auditoria lista somente os salários válidos recebidos pela análise, mantendo os filtros de revisão e seleção de vínculos existentes.
+- Próxima versão de desenvolvimento: 0.8.0-dev. A homologação jurídica e o teste visual em Windows permanecem pendentes.

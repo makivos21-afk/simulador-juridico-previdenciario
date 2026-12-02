@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.7.0-dev"
+APP_VERSION = "0.8.0-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -3098,6 +3098,36 @@ class PrevidenciarioApp:
                 lines.append(f"[{marker}] {requirement.get('nome', requirement.get('codigo', 'Requisito'))}")
                 lines.append("  " + str(requirement.get("descricao") or "Conferir requisito."))
             lines.append("A análise não acrescenta meses futuros nem presume novos recolhimentos.")
+        calculation_result = getattr(self, "last_calculation_result", {}) or {}
+        diagnostic_package = calculation_result.get("diagnostico_requisitos") or {}
+        audit_key = (
+            "auditoria_carencia_direito_adquirido"
+            if rule.regra.startswith("Direito adquirido")
+            else "auditoria_carencia"
+        )
+        carencia_audit = diagnostic_package.get(audit_key) or {}
+        if carencia_audit:
+            lines.extend([
+                "",
+                "TRILHA DOCUMENTAL DA CARÊNCIA",
+                f"Data-limite: {carencia_audit.get('data_limite', '—')}",
+                f"Competências contadas: {carencia_audit.get('quantidade_competencias_contadas', 0)}",
+                f"Competências abaixo do salário mínimo: {carencia_audit.get('quantidade_competencias_abaixo_minimo', 0)}",
+                f"Competências sem salário mínimo cadastrado: {carencia_audit.get('quantidade_competencias_sem_salario_minimo', 0)}",
+                f"Competências concomitantes (contadas uma vez): {carencia_audit.get('quantidade_competencias_concomitantes', 0)}",
+                str(carencia_audit.get("observacao") or ""),
+            ])
+            for label, key in (
+                ("Contadas", "competencias_contadas"),
+                ("Abaixo do mínimo", "competencias_abaixo_minimo"),
+                ("Sem tabela de salário mínimo", "competencias_sem_salario_minimo"),
+                ("Concomitantes", "competencias_concomitantes"),
+            ):
+                values = carencia_audit.get(key) or []
+                if values:
+                    lines.append(f"{label}: " + ", ".join(values[:24]))
+                    if len(values) > 24:
+                        lines.append(f"... mais {len(values) - 24} competências.")
         lines.append("RMI: não apresentada como definitiva nesta prévia.")
         trace_key = "memoria_media_80" if rule.regra.startswith("Direito adquirido") else "memoria_media_100"
         calculation_result = getattr(self, "last_calculation_result", {}) or {}
