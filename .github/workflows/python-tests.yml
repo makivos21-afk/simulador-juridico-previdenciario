@@ -1,4 +1,4 @@
-name: Python tests
+name: Python tests and module compilation
 
 on:
   push:
