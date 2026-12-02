@@ -1013,3 +1013,33 @@ def test_migracao_v9_preserva_clientes_e_adiciona_campos_do_divisor_108(tmp_path
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(clientes)")}
         assert {"tipo_beneficio", "data_fato_gerador"} <= columns
         assert conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0] == 1
+
+def test_integracao_mantem_tema_1499_pendente_sem_aplicar_divisor_automaticamente(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+
+    db = Database(tmp_path / "tema1499.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Tema 1499", cpf="55566677797",
+        data_nascimento="1960-01-01", sexo="M", der="2021-06-30",
+        tipo_beneficio="APOSENTADORIA_PROGRAMADA",
+        data_fato_gerador="2021-06-30",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2021-06-29', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, "2021-06-30")
+
+    assert result["primeira_filiacao_confirmada"] == "1990-01-01"
+    assert result["divisor_minimo_108"]["status"] == "PENDENTE_TEMA_1499_STF"
+    assert result["memoria_media_100"]["divisor_minimo_meses"] is None
+    assert any("Tema 1.499" in item for item in result["avisos"])
+    assert result["rmi_disponivel"] is False
