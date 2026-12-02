@@ -54,12 +54,11 @@ if (-not $Iscc) {
     throw "Inno Setup 6 não foi encontrado. Instale-o na máquina de compilação."
 }
 
-$VersionArgument = "/DAppVersion=$env:APP_VERSION"
 $InstallerScript = Join-Path $PSScriptRoot "windows.iss"
-Write-Host "Compilando instalador Inno Setup..."
+Write-Host "Compilando instalador Inno Setup com APP_VERSION=$env:APP_VERSION..."
 $OutputDirectory = Join-Path $ProjectRoot "release-assets"
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-& $Iscc $VersionArgument $InstallerScript
+& $Iscc $InstallerScript
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup falhou com código $LASTEXITCODE." }
 
 $ExpectedInstaller = Join-Path $ProjectRoot "release-assets\SimuladorJuridicoPrevidenciarioSetup.exe"
