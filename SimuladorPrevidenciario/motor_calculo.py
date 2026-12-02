@@ -324,10 +324,10 @@ def avaliar_divisor_minimo_108(
     if event < DIVISOR_108_DATA_REFORMA:
         return {
             **base,
-            "status": "REGRA_HISTORICA_ANTERIOR_EC103",
+            "status": "PENDENTE_ANALISE_DIVISOR_HISTORICO_60",
             "aplicavel": False,
             "fundamento": "Lei 9.876/1999, art. 3º, § 2º; IN PRES/INSS 128/2022, art. 230.",
-            "observacao": "Fato gerador anterior à EC 103/2019. O divisor histórico de 60% é análise separada e não foi calculado por esta regra.",
+            "observacao": "Fato gerador anterior à EC 103/2019. Verifique separadamente os requisitos de filiação até 28/11/1999 e direito adquirido até 12/11/2019 para eventual divisor histórico de 60%; esta função não decide nem calcula essa regra.",
         }
     if event < DIVISOR_108_DATA_INICIO:
         return {
