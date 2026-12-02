@@ -498,6 +498,24 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
             "Fundamento para conferência: " + escape(str(divisor_info["fundamento"])),
             styles["small"],
         ))
+    historical_60 = result.get("divisor_historico_60") or {}
+    historical_60_text = (
+        "Divisor histórico de 60% — Lei 9.876/1999: "
+        f"{historical_60.get('status') or 'NÃO AVALIADO'}. "
+        f"DIB: {historical_60.get('data_dib') or 'não informada'}. "
+        f"Período julho/1994 até DIB: "
+        f"{historical_60.get('periodo_decorrido_meses') or '—'} meses. "
+        f"Piso teórico de 60%: "
+        f"{historical_60.get('piso_teorico_60_porcento_meses') or '—'} meses."
+    )
+    story.append(_p(escape(historical_60_text), styles["body"]))
+    if historical_60.get("observacao"):
+        story.append(_p(escape(str(historical_60["observacao"])), styles["small"]))
+    if historical_60.get("fundamento"):
+        story.append(_p(
+            "Fundamento para conferência: " + escape(str(historical_60["fundamento"])),
+            styles["small"],
+        ))
     _append_salary_memory(
         story,
         "Média do PBC — 100% das competências válidas",
