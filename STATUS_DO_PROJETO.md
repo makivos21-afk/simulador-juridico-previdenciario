@@ -1,6 +1,9 @@
-# Status geral do projeto — 0.6.0-dev
+# Status geral do projeto — 0.6.1-dev
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+
+- A versão 0.6.1-dev acrescenta validação de consistência da extração CNIS: identifica salários divergentes na mesma sequência/competência sem escolher um valor, sinaliza competências fora do período do vínculo, detecta sequência CNIS repetida e período de vínculo invertido. Alertas são mostrados nos detalhes do documento e armazenados no JSON de auditoria; valores/datas permanecem inalterados e pendentes de revisão. Quando a sequência de vínculo aparece em mais de um registro, a remuneração fica sem vínculo associado automaticamente.
+
 
 ## Implementado no código
 

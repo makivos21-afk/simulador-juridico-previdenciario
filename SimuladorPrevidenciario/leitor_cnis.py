@@ -92,6 +92,7 @@ class Vinculo:
     situacao_beneficio: Optional[str] = None
     texto_original: str = ""
     confianca: str = "BAIXA"
+    avisos_validacao: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -105,6 +106,7 @@ class Remuneracao:
     tipo_lancamento: str = "REMUNERACAO"  # REMUNERACAO ou CONTRIBUICAO
     texto_original: str = ""
     confianca: str = "MEDIA"
+    avisos_validacao: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -121,6 +123,7 @@ class CNISResult:
     paginas_ocr: list[int] = field(default_factory=list)
     paginas_ocr_solicitadas: list[int] = field(default_factory=list)
     linhas_ocr_rejeitadas: list[dict[str, Any]] = field(default_factory=list)
+    inconsistencias: list[dict[str, Any]] = field(default_factory=list)
     versao_leitor: str = APP_VERSION
 
     def to_dict(self, incluir_texto_bruto: bool = True) -> dict[str, Any]:
@@ -885,6 +888,118 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
     return parsed
 
 
+
+def _validate_extracted_records(
+    vinculos: list[Vinculo],
+    remuneracoes: list[Remuneracao],
+) -> list[dict[str, Any]]:
+    """Aponta ambiguidades de extração sem alterar valores nem presumir correções."""
+    findings: list[dict[str, Any]] = []
+    links_by_sequence: dict[int, list[Vinculo]] = {}
+    for link in vinculos:
+        link.avisos_validacao = []
+        if link.sequencia is not None:
+            links_by_sequence.setdefault(int(link.sequencia), []).append(link)
+        if link.data_inicio and link.data_fim and link.data_fim < link.data_inicio:
+            message = (
+                "A data final do vínculo é anterior à data inicial. Confira as duas datas "
+                "no PDF original; nenhuma delas foi ajustada automaticamente."
+            )
+            link.avisos_validacao.append(message)
+            link.confianca = "BAIXA"
+            findings.append({
+                "codigo": "PERIODO_VINCULO_INVERTIDO",
+                "severidade": "REVISAO_OBRIGATORIA",
+                "sequencia_cnis": link.sequencia,
+                "descricao": message,
+            })
+
+    ambiguous_sequences: set[int] = set()
+    for sequence, links in links_by_sequence.items():
+        if len(links) > 1:
+            ambiguous_sequences.add(sequence)
+            message = (
+                f"A sequência CNIS {sequence} aparece em {len(links)} registros de vínculo. "
+                "As remunerações dessa sequência não serão associadas automaticamente a nenhum deles."
+            )
+            for link in links:
+                link.avisos_validacao.append(message)
+                link.confianca = "BAIXA"
+            for remuneration in remuneracoes:
+                if remuneration.sequencia_vinculo == sequence:
+                    remuneration.avisos_validacao.append(message)
+                    remuneration.confianca = "BAIXA"
+            findings.append({
+                "codigo": "SEQUENCIA_CNIS_REPETIDA",
+                "severidade": "REVISAO_OBRIGATORIA",
+                "sequencia_cnis": sequence,
+                "quantidade_registros": len(links),
+                "descricao": message,
+            })
+
+    groups: dict[tuple[int, str, str], list[Remuneracao]] = {}
+    for item in remuneracoes:
+        item.avisos_validacao = list(item.avisos_validacao or [])
+        if item.sequencia_vinculo is not None:
+            key = (int(item.sequencia_vinculo), str(item.competencia), str(item.tipo_lancamento))
+            groups.setdefault(key, []).append(item)
+
+    for (sequence, competence, launch_type), rows in groups.items():
+        distinct_salaries = sorted({
+            int(row.salario_contribuicao_centavos)
+            for row in rows
+            if row.salario_contribuicao_centavos is not None
+        })
+        if len(distinct_salaries) > 1:
+            message = (
+                f"Há valores diferentes de salário de contribuição para a sequência {sequence}, "
+                f"competência {competence}. Os valores foram preservados como alternativas e "
+                "nenhum foi escolhido automaticamente."
+            )
+            for row in rows:
+                row.avisos_validacao.append(message)
+                row.confianca = "BAIXA"
+            findings.append({
+                "codigo": "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
+                "severidade": "REVISAO_OBRIGATORIA",
+                "sequencia_cnis": sequence,
+                "competencia": competence,
+                "tipo_lancamento": launch_type,
+                "quantidade_registros": len(rows),
+                "valores_centavos": distinct_salaries,
+                "descricao": message,
+            })
+
+    for item in remuneracoes:
+        sequence = item.sequencia_vinculo
+        if sequence is None or int(sequence) in ambiguous_sequences:
+            continue
+        links = links_by_sequence.get(int(sequence), [])
+        if len(links) != 1 or links[0].natureza_registro == "BENEFICIO":
+            continue
+        competence = str(item.competencia or "")
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competence):
+            continue
+        link = links[0]
+        start_month = (link.data_inicio or "")[:7]
+        end_month = (link.data_fim or "")[:7]
+        if (start_month and competence < start_month) or (end_month and competence > end_month):
+            message = (
+                f"A competência {competence} está fora do período cadastrado para o vínculo "
+                f"da sequência {sequence} ({start_month or 'início não identificado'} a "
+                f"{end_month or 'em aberto'}). Confira o PDF; o período não foi alterado."
+            )
+            item.avisos_validacao.append(message)
+            findings.append({
+                "codigo": "COMPETENCIA_FORA_DO_PERIODO_DO_VINCULO",
+                "severidade": "CONFERIR",
+                "sequencia_cnis": sequence,
+                "competencia": competence,
+                "descricao": message,
+            })
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Serviço público do leitor
 # ---------------------------------------------------------------------------
@@ -905,7 +1020,13 @@ def read_cnis(pdf_path: str | Path) -> CNISResult:
             if item.confianca == "ALTA":
                 item.confianca = "MEDIA"
 
+    inconsistencias = _validate_extracted_records(vinculos, remuneracoes)
     warnings = list(extraction_warnings)
+    if inconsistencias:
+        warnings.append(
+            f"A validação automática identificou {len(inconsistencias)} alerta(s) de consistência. "
+            "Os valores originais foram preservados; confira os detalhes antes de revisar os registros."
+        )
     if not insured.nome:
         warnings.append("Nome do segurado não identificado automaticamente; conferir a primeira página.")
     if not insured.cpf and not insured.nit:
@@ -957,6 +1078,7 @@ def read_cnis(pdf_path: str | Path) -> CNISResult:
         paginas_ocr=ocr_pages,
         paginas_ocr_solicitadas=ocr_requested_pages,
         linhas_ocr_rejeitadas=ocr_rejected,
+        inconsistencias=inconsistencias,
     )
 
 
@@ -1086,6 +1208,12 @@ def save_to_database(
         )
         document_id = int(cursor.lastrowid)
 
+        sequence_counts: dict[int, int] = {}
+        for extracted_link in result.vinculos:
+            if extracted_link.sequencia is not None:
+                sequence_counts[extracted_link.sequencia] = (
+                    sequence_counts.get(extracted_link.sequencia, 0) + 1
+                )
         link_ids: dict[int, int] = {}
         inserted_links = 0
         skipped_links = 0
@@ -1103,6 +1231,7 @@ def save_to_database(
                     "indicadores": link.indicadores,
                     "texto_original": link.texto_original,
                     "confianca_extracao": link.confianca,
+                    "avisos_validacao": list(link.avisos_validacao or []),
                     "origem_ocr": bool(result.paginas_ocr),
                 },
                 ensure_ascii=False,
@@ -1136,7 +1265,7 @@ def save_to_database(
                 ),
             )
             link_id = int(cursor.lastrowid)
-            if link.sequencia is not None:
+            if link.sequencia is not None and sequence_counts.get(link.sequencia) == 1:
                 link_ids[link.sequencia] = link_id
             inserted_links += 1
 
@@ -1158,6 +1287,7 @@ def save_to_database(
                     "documento_cnis_id": document_id,
                     "texto_original": remuneration.texto_original,
                     "confianca_extracao": remuneration.confianca,
+                    "avisos_validacao": list(remuneration.avisos_validacao or []),
                     "indicadores": remuneration.indicadores,
                     "origem_ocr": bool(result.paginas_ocr),
                 },
@@ -1201,6 +1331,8 @@ def save_to_database(
                 "paginas_ocr": result.paginas_ocr,
                 "paginas_ocr_solicitadas": result.paginas_ocr_solicitadas,
                 "linhas_ocr_rejeitadas_quantidade": len(result.linhas_ocr_rejeitadas),
+                "inconsistencias_quantidade": len(result.inconsistencias),
+                "inconsistencias": result.inconsistencias,
             }, ensure_ascii=False), now),
         )
 
@@ -1215,6 +1347,7 @@ def save_to_database(
         "paginas_ocr": result.paginas_ocr,
         "paginas_ocr_solicitadas": result.paginas_ocr_solicitadas,
         "linhas_ocr_rejeitadas": len(result.linhas_ocr_rejeitadas),
+        "inconsistencias_quantidade": len(result.inconsistencias),
         "status": "PENDENTE_CONFERENCIA",
     }
 

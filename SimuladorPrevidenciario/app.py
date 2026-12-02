@@ -214,6 +214,34 @@ def cnis_ocr_status_label(
     return "OCR local: não necessário; texto extraível do PDF."
 
 
+def cnis_validation_findings_text(findings: list[dict[str, Any]], limit: int = 80) -> str:
+    """Formata alertas de extração para conferência humana, sem ocultar alternativas."""
+    items = [item for item in (findings or []) if isinstance(item, dict)]
+    if not items:
+        return "Nenhum alerta adicional de consistência foi identificado."
+    lines: list[str] = []
+    for item in items[:max(1, int(limit))]:
+        severity = str(item.get("severidade") or "CONFERIR")
+        code = str(item.get("codigo") or "ALERTA")
+        details = []
+        if item.get("sequencia_cnis") is not None:
+            details.append(f"seq. {item['sequencia_cnis']}")
+        if item.get("competencia"):
+            details.append(f"competência {item['competencia']}")
+        values = item.get("valores_centavos")
+        if isinstance(values, list) and values:
+            details.append("valores preservados: " + ", ".join(money(int(value)) for value in values))
+        context = " | ".join(details)
+        prefix = f"[{severity}] {code}"
+        if context:
+            prefix += f" — {context}"
+        description = str(item.get("descricao") or "Conferir o registro no documento original.")
+        lines.append(prefix + "\\n  " + description)
+    if len(items) > limit:
+        lines.append(f"... e mais {len(items) - limit} alerta(s).")
+    return "\\n".join(lines)
+
+
 def iso_date_or_none(value: str, label: str, required: bool = False) -> Optional[str]:
     raw = value.strip()
     if not raw:
@@ -1023,6 +1051,7 @@ class PrevidenciarioApp:
                 f"Documento registrado como pendente de revisão.\n\n"
                 f"Vínculos incluídos: {saved['vinculos_inseridos']}\n"
                 f"Remunerações incluídas: {saved['remuneracoes_inseridas']}\n"
+                f"Alertas adicionais de consistência: {saved.get('inconsistencias_quantidade', 0)}\n"
                 f"PDF original copiado para a pasta de dados do aplicativo:\n{saved['arquivo_armazenado']}\n"
                 f"Registros ignorados por falta de dados essenciais: {saved['vinculos_ignorados'] + saved['remuneracoes_ignoradas']}\n"
                 f"Páginas lidas: {result.paginas}\n"
@@ -1670,6 +1699,8 @@ class PrevidenciarioApp:
         ocr_pages = data.get("paginas_ocr", []) or []
         ocr_rejected = data.get("linhas_ocr_rejeitadas", []) or []
         ocr_requested_pages = data.get("paginas_ocr_solicitadas", []) or []
+        inconsistencies = data.get("inconsistencias", []) or []
+        validation_summary = cnis_validation_findings_text(inconsistencies)
         ocr_summary = cnis_ocr_status_label(
             ocr_pages, data.get("avisos", []), ocr_requested_pages
         )
@@ -1691,7 +1722,8 @@ class PrevidenciarioApp:
             f"{ocr_summary}\n\n"
             f"Segurado identificado: {insured.get('nome') or 'não identificado'}\n"
             f"CPF: {insured.get('cpf') or 'não identificado'}\nNIT: {insured.get('nit') or 'não identificado'}\n\n"
-            f"Vínculos extraídos: {len(data.get('vinculos', []))}\nRemunerações extraídas: {len(data.get('remuneracoes', []))}\n\n"
+            f"Vínculos extraídos: {len(data.get('vinculos', []))}\nRemunerações extraídas: {len(data.get('remuneracoes', []))}\n"
+            f"Alertas adicionais de consistência: {len(inconsistencies)}\n{validation_summary}\n\n"
             "Avisos:\n• " + "\n• ".join(data.get("avisos", []))
         )
         win = tk.Toplevel(self.root)

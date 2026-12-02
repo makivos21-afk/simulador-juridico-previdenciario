@@ -66,3 +66,74 @@ def test_competencia_fora_de_tabela_nao_vira_salario_automaticamente() -> None:
     extracted = leitor_cnis._parse_remunerations(text, set())
 
     assert extracted == []
+
+
+
+def test_validador_preserva_salarios_conflitantes_sem_escolher_um_valor() -> None:
+    link = leitor_cnis.Vinculo(
+        sequencia=9, data_inicio="2018-01-01", data_fim="2022-12-31",
+        natureza_registro="VINCULO",
+    )
+    first = leitor_cnis.Remuneracao(
+        sequencia_vinculo=9, competencia="2020-03",
+        salario_contribuicao_centavos=250000,
+    )
+    second = leitor_cnis.Remuneracao(
+        sequencia_vinculo=9, competencia="2020-03",
+        salario_contribuicao_centavos=275000,
+    )
+    findings = leitor_cnis._validate_extracted_records([link], [first, second])
+    assert first.salario_contribuicao_centavos == 250000
+    assert second.salario_contribuicao_centavos == 275000
+    assert first.confianca == second.confianca == "BAIXA"
+    assert first.avisos_validacao == second.avisos_validacao
+    assert findings[0]["codigo"] == "SALARIOS_CONFLITANTES_NA_COMPETENCIA"
+    assert findings[0]["valores_centavos"] == [250000, 275000]
+
+
+def test_validador_nao_confunde_contribuicoes_concomitantes_de_sequencias_distintas() -> None:
+    first_link = leitor_cnis.Vinculo(
+        sequencia=1, data_inicio="2019-01-01", natureza_registro="VINCULO"
+    )
+    second_link = leitor_cnis.Vinculo(
+        sequencia=2, data_inicio="2019-01-01", natureza_registro="VINCULO"
+    )
+    first = leitor_cnis.Remuneracao(
+        sequencia_vinculo=1, competencia="2020-03", salario_contribuicao_centavos=250000
+    )
+    second = leitor_cnis.Remuneracao(
+        sequencia_vinculo=2, competencia="2020-03", salario_contribuicao_centavos=275000
+    )
+    findings = leitor_cnis._validate_extracted_records([first_link, second_link], [first, second])
+    assert findings == []
+    assert first.confianca == second.confianca == "MEDIA"
+
+
+def test_validador_sinaliza_competencia_fora_do_periodo_sem_corrigir_vinculo() -> None:
+    link = leitor_cnis.Vinculo(
+        sequencia=3, data_inicio="2015-02-01", data_fim="2019-11-30",
+        natureza_registro="VINCULO",
+    )
+    salary = leitor_cnis.Remuneracao(
+        sequencia_vinculo=3, competencia="2014-12", salario_contribuicao_centavos=180000
+    )
+    findings = leitor_cnis._validate_extracted_records([link], [salary])
+    assert link.data_inicio == "2015-02-01"
+    assert salary.competencia == "2014-12"
+    assert findings[0]["codigo"] == "COMPETENCIA_FORA_DO_PERIODO_DO_VINCULO"
+    assert salary.avisos_validacao
+
+
+def test_validador_bloqueia_associacao_automatica_quando_sequencia_se_repete() -> None:
+    links = [
+        leitor_cnis.Vinculo(sequencia=4, data_inicio="2018-01-01", data_fim="2019-12-31"),
+        leitor_cnis.Vinculo(sequencia=4, data_inicio="2020-01-01", data_fim="2021-12-31"),
+    ]
+    salary = leitor_cnis.Remuneracao(
+        sequencia_vinculo=4, competencia="2020-02", salario_contribuicao_centavos=200000
+    )
+    findings = leitor_cnis._validate_extracted_records(links, [salary])
+    assert any(item["codigo"] == "SEQUENCIA_CNIS_REPETIDA" for item in findings)
+    assert all(link.confianca == "BAIXA" for link in links)
+    assert salary.confianca == "BAIXA"
+    assert salary.avisos_validacao

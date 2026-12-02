@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="Simulador Jurídico Previdenciário"
-APP_VERSION="${APP_VERSION:-0.6.0-dev}"
+APP_VERSION="${APP_VERSION:-0.6.1-dev}"
 APP_BUNDLE="dist/${APP_NAME}.app"
 DMG_PATH="release-assets/Simulador_Juridico_Previdenciario_${APP_VERSION}_macOS.dmg"
 

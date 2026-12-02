@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update
+from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1634,3 +1634,22 @@ def test_revisao_em_lote_rejeita_identificadores_e_status_invalidos(tmp_path: Pa
         db.update_remuneration_review_status(client_id, [1], "APROVADO")
     with pytest.raises(ValueError, match="Identificador de competência inválido"):
         db.update_remuneration_review_status(client_id, [True], "REVISADO")
+
+
+
+def test_detalhe_de_importacao_formata_alertas_e_preserva_valores_alternativos() -> None:
+    formatted = cnis_validation_findings_text([
+        {
+            "codigo": "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
+            "severidade": "REVISAO_OBRIGATORIA",
+            "sequencia_cnis": 7,
+            "competencia": "2020-03",
+            "valores_centavos": [250000, 275000],
+            "descricao": "Dois valores foram preservados sem escolha automática.",
+        }
+    ])
+    assert "REVISAO_OBRIGATORIA" in formatted
+    assert "2020-03" in formatted
+    assert "R$ 2.500,00" in formatted
+    assert "R$ 2.750,00" in formatted
+    assert "sem escolha automática" in formatted

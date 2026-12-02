@@ -183,3 +183,32 @@ def test_importacao_cnis_recusa_pdf_alterado_apos_leitura(tmp_path: Path) -> Non
     assert links == 0
     assert salaries == 0
     assert not stored_dir.exists()
+
+
+
+def test_importacao_nao_associa_remuneracao_a_sequencia_cnis_ambigua(tmp_path: Path) -> None:
+    db = Database(tmp_path / "sequencia-ambigua.sqlite3")
+    client_id = _client(db)
+    source_pdf = tmp_path / "cnis-sequencia-ambigua.pdf"
+    source_pdf.write_bytes(b"%PDF-1.4\\nCNIS TESTE SEQUENCIA AMBIGUA\\n%%EOF")
+    result = _result(source_pdf)
+    result.vinculos.append(
+        leitor_cnis.Vinculo(
+            sequencia=4, empregador="SEGUNDO REGISTRO SINTETICO",
+            tipo_filiado="EMPREGADO", data_inicio="2021-01-01",
+            data_fim="2022-12-31", natureza_registro="VINCULO", confianca="MEDIA",
+        )
+    )
+    result.remuneracoes = [result.remuneracoes[0]]
+    result.inconsistencias = leitor_cnis._validate_extracted_records(
+        result.vinculos, result.remuneracoes
+    )
+    saved = leitor_cnis.save_to_database(result, client_id, db)
+    with db.connection() as conn:
+        salary = conn.execute(
+            "SELECT vinculo_id, observacoes FROM remuneracoes WHERE cliente_id=?", (client_id,)
+        ).fetchone()
+    assert saved["inconsistencias_quantidade"] == 1
+    assert salary is not None
+    assert salary["vinculo_id"] is None
+    assert "SEQUENCIA_CNIS_REPETIDA" in salary["observacoes"]
