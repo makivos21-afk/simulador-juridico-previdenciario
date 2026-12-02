@@ -611,6 +611,7 @@ def test_fator_previdenciario_rgps_usa_tempo_ajustado_e_aliquota_legal():
 
 
 def test_fator_previdenciario_rgps_exige_dados_validos():
+    import pytest
     with pytest.raises(ValueError, match="inteiro não negativo"):
         tempo_para_fator_previdenciario(-1, "M")
     with pytest.raises(ValueError, match="inteiro não negativo"):
