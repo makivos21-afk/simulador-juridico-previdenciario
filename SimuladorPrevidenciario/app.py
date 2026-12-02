@@ -205,6 +205,7 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "avisos": list(result.get("avisos") or []),
         "memoria_media_100": result.get("memoria_media_100") or {},
         "memoria_media_80": result.get("memoria_media_80") or {},
+        "divisor_minimo_108": result.get("divisor_minimo_108") or {},
         "regras": rules,
     }
 
@@ -704,6 +705,26 @@ class PrevidenciarioApp:
             {"key": "der", "label": "DER (opcional)", "hint": "Data de entrada do requerimento: AAAA-MM-DD."},
             {"key": "dib", "label": "DIB (opcional)", "hint": "Data de início do benefício: AAAA-MM-DD."},
             {
+                "key": "tipo_beneficio",
+                "label": "Espécie para cálculo da média",
+                "type": "combo",
+                "values": [
+                    "NAO_INFORMADO",
+                    "APOSENTADORIA_PROGRAMADA",
+                    "APOSENTADORIA_ESPECIAL",
+                    "APOSENTADORIA_RURAL",
+                    "APOSENTADORIA_INCAPACIDADE_PERMANENTE",
+                    "OUTRA_APOSENTADORIA",
+                ],
+                "default": "NAO_INFORMADO",
+                "hint": "Necessário para avaliar a exceção do divisor mínimo de 108 meses. O aplicativo não presume a espécie.",
+            },
+            {
+                "key": "data_fato_gerador",
+                "label": "Data do fato gerador (opcional)",
+                "hint": "Data comprovada documentalmente (AAAA-MM-DD). Não é preenchida automaticamente pela DER ou DIB.",
+            },
+            {
                 "key": "pbc_marco",
                 "label": "Marco legal do PBC — IN 128/2022, art. 222",
                 "type": "combo",
@@ -724,6 +745,7 @@ class PrevidenciarioApp:
             initial["pbc_marco"] = PBC_MARCO_ROTULOS.get(
                 client.get("pbc_marco") or "DER", PBC_MARCO_ROTULOS["DER"]
             )
+        initial.setdefault("tipo_beneficio", "NAO_INFORMADO")
         dialog = FormDialog(self.root, "Editar cliente" if client else "Novo cliente", fields, initial)
         self.root.wait_window(dialog)
         return dialog.result
@@ -740,6 +762,8 @@ class PrevidenciarioApp:
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
                 pbc_marco=codigo_marco_pbc(data.get("pbc_marco", "DER")),
                 pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
+                tipo_beneficio=str(data.get("tipo_beneficio", "NAO_INFORMADO")),
+                data_fato_gerador=iso_date_or_none(str(data.get("data_fato_gerador", "")), "Data do fato gerador"),
                 observacoes=str(data.get("observacoes", "")),
             )
             self._set_client(client_id)
@@ -776,6 +800,8 @@ class PrevidenciarioApp:
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
                 pbc_marco=codigo_marco_pbc(data.get("pbc_marco", "DER")),
                 pbc_data=iso_date_or_none(str(data.get("pbc_data", "")), "Data do marco do PBC"),
+                tipo_beneficio=str(data.get("tipo_beneficio", "NAO_INFORMADO")),
+                data_fato_gerador=iso_date_or_none(str(data.get("data_fato_gerador", "")), "Data do fato gerador"),
                 observacoes=str(data.get("observacoes", "")),
             )
             if self.selected_client_id == client_id:
@@ -2683,13 +2709,24 @@ class PrevidenciarioApp:
         lines.append(f"Pontuação estimada: {rule.pontos:.4f}")
         lines.append("RMI: não apresentada como definitiva nesta prévia.")
         trace_key = "memoria_media_80" if rule.regra.startswith("Direito adquirido") else "memoria_media_100"
-        trace = (getattr(self, "last_calculation_result", {}) or {}).get(trace_key) or {}
+        calculation_result = getattr(self, "last_calculation_result", {}) or {}
+        trace = calculation_result.get(trace_key) or {}
+        divisor_info = calculation_result.get("divisor_minimo_108") or {}
         lines.extend([
+            "",
+            "DIVISOR MÍNIMO DE 108 MESES",
+            f"Status: {divisor_info.get('status', 'NÃO AVALIADO')}",
+            f"Espécie: {divisor_info.get('tipo_beneficio', '—')}",
+            f"Fato gerador: {divisor_info.get('data_fato_gerador') or 'não informado'}",
+            f"Divisor mínimo: {divisor_info.get('divisor_minimo_meses') or 'não aplicável/não confirmado'}",
+            str(divisor_info.get('observacao') or ""),
             "",
             f"MEMÓRIA DA MÉDIA — PERCENTIL {trace.get('percentil', '—')}%",
             f"Status da média: {trace.get('status', 'não disponível')}",
             f"Competências no PBC: {trace.get('quantidade_competencias', 0)}",
             f"Competências selecionadas: {trace.get('quantidade_selecionadas', 0)}",
+            f"Divisor mínimo de meses: {trace.get('divisor_minimo_meses') or '—'}",
+            f"Divisor utilizado na média: {trace.get('divisor_utilizado_meses') or '—'}",
             f"Média prévia: {money(trace.get('media_previa_centavos'))}",
         ])
         if trace.get("linhas"):
