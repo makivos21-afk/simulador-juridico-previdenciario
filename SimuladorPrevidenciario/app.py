@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.6.3-dev"
+APP_VERSION = "0.7.0-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -318,6 +318,7 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "memoria_media_80": result.get("memoria_media_80") or {},
         "divisor_minimo_108": result.get("divisor_minimo_108") or {},
         "regras": rules,
+        "diagnostico_requisitos": result.get("diagnostico_requisitos") or {},
     }
 
 
@@ -2708,9 +2709,20 @@ class PrevidenciarioApp:
 
         self.calc_tree.delete(*self.calc_tree.get_children())
         self.calc_rule_objects = {}
+        diagnostics = result.get("diagnostico_requisitos") or {}
+        self.calc_rule_diagnostics = {
+            item.get("regra"): item
+            for item in diagnostics.get("regras", [])
+            if isinstance(item, dict) and item.get("regra")
+        }
         for index, rule in enumerate(result["regras"]):
             iid = str(index)
-            status = "Requisitos identificados" if rule.elegivel else "Não identificados na base"
+            diagnostic = self.calc_rule_diagnostics.get(rule.regra, {})
+            if rule.elegivel:
+                status = "Requisitos atendidos"
+            else:
+                pending = int(diagnostic.get("quantidade_pendencias", 0))
+                status = f"{pending} pendência(s)" if diagnostic else "Conferir dados"
             points = f"{rule.pontos:.2f}".replace(".", ",")
             time_years = f"{rule.tempo_dias / 365.2425:.2f}".replace(".", ",")
             self.calc_tree.insert("", "end", iid=iid, values=(
@@ -3068,6 +3080,24 @@ class PrevidenciarioApp:
         lines.append(f"Tempo contado: {rule.tempo_dias} dias")
         lines.append(f"Idade em anos completos: {rule.idade_anos}")
         lines.append(f"Pontuação estimada: {rule.pontos:.4f}")
+        diagnostic = getattr(self, "calc_rule_diagnostics", {}).get(rule.regra, {})
+        if diagnostic:
+            requirements = diagnostic.get("requisitos", [])
+            lines.extend([
+                "",
+                "DIAGNÓSTICO MATEMÁTICO DOS REQUISITOS",
+                f"Status: {diagnostic.get('status', 'não avaliado')}",
+                f"Requisitos atendidos: {len(requirements) - int(diagnostic.get('quantidade_pendencias', 0))} de {len(requirements)}",
+            ])
+            for requirement in requirements:
+                state = requirement.get("status", "PENDENTE")
+                marker = "OK" if state == "ATENDIDO" else (
+                    "DADO AUSENTE" if state == "DADO_NAO_CONFIRMADO" else
+                    "NÃO SE ENQUADRA" if state in {"NAO_SE_ENQUADRA", "NAO_ATENDIDO"} else "FALTA"
+                )
+                lines.append(f"[{marker}] {requirement.get('nome', requirement.get('codigo', 'Requisito'))}")
+                lines.append("  " + str(requirement.get("descricao") or "Conferir requisito."))
+            lines.append("A análise não acrescenta meses futuros nem presume novos recolhimentos.")
         lines.append("RMI: não apresentada como definitiva nesta prévia.")
         trace_key = "memoria_media_80" if rule.regra.startswith("Direito adquirido") else "memoria_media_100"
         calculation_result = getattr(self, "last_calculation_result", {}) or {}

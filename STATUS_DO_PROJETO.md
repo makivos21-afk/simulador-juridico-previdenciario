@@ -1,4 +1,4 @@
-# Status geral do projeto — 0.6.3-dev
+# Status geral do projeto — 0.7.0-dev
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
 
@@ -114,3 +114,14 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - Marcadores simultâneos de categorias diferentes e menções rurais sem categoria previdenciária expressa geram alerta de revisão obrigatória, reduzem a confiança do vínculo e deixam o tipo de filiado sem classificação automática.
 - A tela de importação agora mostra os primeiros alertas detalhados de consistência, além da quantidade, para que o advogado veja o motivo concreto da pendência.
 - Nenhuma categoria é corrigida por inferência; o texto original permanece disponível para conferência.
+
+
+
+## Atualização funcional — 02/12/2026 (0.7.0-dev)
+
+- Criado diagnóstico numérico por regra urbana geral: tempo apurado/faltante, carência conservadora apurada/faltante, idade mínima com data exata, pontuação atual/faltante e conferência da primeira filiação.
+- O diagnóstico detalha direito adquirido, transição por pontos, idade progressiva, pedágios de 50% e 100%, transição etária do art. 18 e regra permanente do art. 19.
+- Para o pedágio de 50%, informa a janela de mais de zero e menos de dois anos faltantes em 12/11/2019.
+- A tela de cálculos mostra a quantidade de pendências e detalha requisito por requisito ao selecionar uma regra.
+- O diagnóstico é salvo na fotografia do planejamento. Não projeta contribuições futuras, não cria carência, não inclui períodos pendentes/especiais/rurais e não libera RMI.
+- Nova versão de desenvolvimento: 0.7.0-dev.

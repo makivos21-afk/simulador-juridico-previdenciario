@@ -18,6 +18,7 @@ from motor_calculo import (
     Salario,
     Segurado,
     avaliar_regras,
+    diagnosticar_requisitos_regras,
     memoria_media_beneficio,
     avaliar_divisor_minimo_108,
     avaliar_divisor_historico_60,
@@ -826,6 +827,9 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         piso_beneficio_centavos=piso_beneficio,
         teto_beneficio_centavos=teto_beneficio,
     )
+    diagnostico_requisitos = diagnosticar_requisitos_regras(
+        segurado, periods, salaries, referencia, minimums, annual_rule, rules
+    )
     # Não deixar um valor interno do motor escapar para a prévia/histórico.
     # Cada regra mantém seus requisitos, média técnica e observações, mas a RMI
     # só é serializada quando a camada de integração estiver formalmente homologada.
@@ -966,6 +970,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "piso_beneficio_centavos": piso_beneficio,
         "teto_beneficio_centavos": teto_beneficio,
         "regras": rules,
+        "diagnostico_requisitos": diagnostico_requisitos,
         "memoria_media_100": memoria_media_100,
         "memoria_media_80": memoria_media_80,
         "divisor_minimo_108": divisor_minimo_108,

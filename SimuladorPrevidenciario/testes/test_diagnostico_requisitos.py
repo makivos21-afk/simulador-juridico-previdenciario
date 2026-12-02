@@ -1,0 +1,116 @@
+from __future__ import annotations
+from decimal import Decimal
+from motor_calculo import Periodo, Salario, Segurado, avaliar_regras
+from diagnostico_regras import diagnosticar_requisitos_regras
+
+
+def _salaries(year: int, month: int, count: int):
+    rows = []
+    for _ in range(count):
+        rows.append(Salario(f"{year:04d}-{month:02d}", 200_000))
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+    return rows
+
+
+def _minimums(rows):
+    return {x.competencia: 150_000 for x in rows if x.competencia >= "2019-11"}
+
+
+def _diag(result, name):
+    return next(x for x in result["regras"] if x["regra"] == name)
+
+
+def _req(diag, code):
+    return next(x for x in diag["requisitos"] if x["codigo"] == code)
+
+
+def test_calcula_tempo_pontos_e_carencia_faltantes_2026():
+    person = Segurado("1970-01-01", "F", "2001-01-01")
+    periods = [Periodo("2001-01-01", "2026-12-01")]
+    salaries = _salaries(2012, 1, 120)
+    minimums = _minimums(salaries)
+    rules = avaliar_regras(person, periods, salaries, "2026-12-01", salario_minimo_por_competencia=minimums)
+    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", minimums, None, rules)
+    points = _diag(result, "Transição — pontos (2026)")
+    assert Decimal(_req(points, "TEMPO_CONTRIBUICAO")["faltante"].split()[0]) > 4
+    assert _req(points, "PONTUACAO")["exigido"] == "93.0000 pontos"
+    assert Decimal(_req(points, "PONTUACAO")["faltante"].split()[0]) > 0
+    assert _req(points, "CARENCIA")["apurado"] == "120 competências"
+    assert _req(points, "CARENCIA")["faltante"] == "60 competências"
+    assert points["quantidade_pendencias"] == 3
+
+
+def test_data_exata_em_que_completa_idade_progressiva():
+    person = Segurado("1967-06-02", "F", "1990-01-01")
+    periods = [Periodo("1990-01-01", "2026-12-01")]
+    salaries = _salaries(2011, 1, 180)
+    minimums = _minimums(salaries)
+    rules = avaliar_regras(person, periods, salaries, "2026-12-01", salario_minimo_por_competencia=minimums)
+    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", minimums, None, rules)
+    age = _req(_diag(result, "Transição — idade mínima progressiva (2026)"), "IDADE_MINIMA")
+    assert age["data_alvo"] == "2026-12-02"
+    assert age["faltante"] == "1 dias até a idade mínima"
+
+
+def test_art18_com_requisitos_atendidos():
+    person = Segurado("1960-01-01", "F", "1980-01-01")
+    periods = [Periodo("1980-01-01", "1995-01-01")]
+    salaries = _salaries(1980, 1, 180)
+    rules = avaliar_regras(person, periods, salaries, "2026-12-01")
+    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", {}, None, rules)
+    art18 = _diag(result, "Transição — aposentadoria por idade (art. 18, 2026)")
+    assert art18["elegivel"] is True
+    assert art18["status"] == "REQUISITOS_ATENDIDOS"
+    assert art18["quantidade_pendencias"] == 0
+
+
+def test_pedagio50_mostra_janela_e_tempo_com_adicional():
+    person = Segurado("1960-01-01", "M", "1986-01-01")
+    periods = [Periodo("1986-01-01", "2026-12-01")]
+    salaries = _salaries(1986, 1, 240)
+    rules = avaliar_regras(person, periods, salaries, "2026-12-01")
+    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", {}, None, rules)
+    ped50 = _diag(result, "Transição — pedágio de 50%")
+    assert _req(ped50, "JANELA_PEDAGIO_50")["status"] == "ATENDIDO"
+    assert _req(ped50, "TEMPO_CONTRIBUICAO")["status"] == "ATENDIDO"
+    assert ped50["elegivel"] is True
+
+
+def test_art19_exige_e_reconhece_filiacao_posterior_a_reforma():
+    person = Segurado("1950-01-01", "M", "2020-01-01")
+    periods = [Periodo("2020-01-01", "2040-01-01")]
+    salaries = _salaries(2020, 1, 240)
+    minimums = _minimums(salaries)
+    rules = avaliar_regras(person, periods, salaries, "2070-01-01", salario_minimo_por_competencia=minimums)
+    result = diagnosticar_requisitos_regras(person, periods, salaries, "2070-01-01", minimums, None, rules)
+    permanent = _diag(result, "Regra permanente — aposentadoria urbana por idade (art. 19)")
+    assert permanent["elegivel"] is True
+    assert _req(permanent, "PRIMEIRA_FILIACAO")["status"] == "ATENDIDO"
+    assert permanent["quantidade_pendencias"] == 0
+
+
+def test_diagnostico_concorda_com_elegibilidade_do_motor():
+    person = Segurado("1965-07-15", "F", "1990-01-01")
+    periods = [Periodo("1990-01-01", "2026-12-01")]
+    salaries = _salaries(2011, 1, 180)
+    minimums = _minimums(salaries)
+    rules = avaliar_regras(person, periods, salaries, "2026-12-01", salario_minimo_por_competencia=minimums)
+    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", minimums, None, rules)
+    by_name = {x["regra"]: x for x in result["regras"]}
+    assert set(by_name) == {x.regra for x in rules}
+    for rule in rules:
+        assert by_name[rule.regra]["elegivel"] == rule.elegivel
+        if rule.elegivel:
+            assert by_name[rule.regra]["quantidade_pendencias"] == 0
+
+
+def test_diagnostico_nao_projeta_recolhimentos_futuros():
+    person = Segurado("1970-01-01", "F", "2001-01-01")
+    periods = [Periodo("2001-01-01", "2026-12-01")]
+    salaries = _salaries(2012, 1, 120)
+    rules = avaliar_regras(person, periods, salaries, "2026-12-01")
+    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", {}, None, rules)
+    assert result["resumo"]["carencia_conservadora_meses"] == 120
+    assert "Não projeta contribuições futuras" in result["observacao"]
