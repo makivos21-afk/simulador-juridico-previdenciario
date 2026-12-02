@@ -157,6 +157,7 @@ def month_or_raise(value: str) -> str:
 
 def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
     """Cria fotografia auditável da prévia sem duplicar CPF, nome ou outros dados pessoais."""
+    rmi_snapshot_permitted = result.get("rmi_disponivel") is True
     rules = []
     for rule in result.get("regras", []):
         rules.append({
@@ -169,7 +170,11 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
             "media_centavos": rule.media_centavos,
             "coeficiente": str(rule.coeficiente) if rule.coeficiente is not None else None,
             "fator_previdenciario": str(rule.fator_previdenciario) if rule.fator_previdenciario is not None else None,
-            "rmi_centavos": rule.rmi_centavos,
+            "rmi_centavos": (
+                rule.rmi_centavos
+                if rmi_snapshot_permitted
+                else None
+            ),
             "observacoes": list(rule.observacoes or []),
         })
     idade = result.get("idade") or (None, None, None)
