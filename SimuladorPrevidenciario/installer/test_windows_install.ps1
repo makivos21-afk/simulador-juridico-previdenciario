@@ -31,7 +31,7 @@ function Assert-TestDatabase {
 }
 
 function Assert-InstalledOcrModels {
-    $modelsDirectory = Join-Path $InstallRoot "_internal\\rapidocr\\models"
+    $modelsDirectory = Join-Path $InstallRoot "_internal\rapidocr\models"
     $requiredModels = @(
         "PP-OCRv6_det_small.onnx",
         "PP-OCRv6_rec_small.onnx",
