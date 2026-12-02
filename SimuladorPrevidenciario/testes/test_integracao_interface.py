@@ -435,7 +435,7 @@ def test_snapshot_do_planejamento_nao_duplica_dados_pessoais() -> None:
         media_centavos=None,
         coeficiente=None,
         fator_previdenciario=None,
-        rmi_centavos=None,
+        rmi_centavos=345678,
         observacoes=["Falta confirmar vínculo."],
     )
     result = {
@@ -446,9 +446,20 @@ def test_snapshot_do_planejamento_nao_duplica_dados_pessoais() -> None:
         "tempo_anos_decimal": Decimal("0.27"),
         "carencia_meses": 2,
         "regras": [rule],
+        "rmi_disponivel": False,
         "avisos": [],
     }
     snapshot = montar_snapshot_calculo(result)
+    assert snapshot["rmi_disponivel"] is False
+    assert snapshot["regras"][0]["rmi_centavos"] is None
+
+    # A fotografia pode preservar uma RMI somente se a camada declarar
+    # explicitamente a homologação; a ausência da flag nunca libera números.
+    result["rmi_disponivel"] = True
+    homologated_snapshot = montar_snapshot_calculo(result)
+    assert homologated_snapshot["regras"][0]["rmi_centavos"] == 345678
+
+    result["rmi_disponivel"] = False
     serialized = json.dumps(snapshot, ensure_ascii=False)
     assert "12345678901" not in serialized
     assert "Pessoa Teste" not in serialized
@@ -770,3 +781,41 @@ def test_comparador_cenarios_recusa_data_anterior_a_der_cadastrada(tmp_path: Pat
     )
     with pytest.raises(ValueError, match="anterior à DER cadastrada"):
         comparar_cenarios_por_data(db, client_id, ["2025-12-31", "2027-01-01"])
+
+def test_integracao_suprime_rmi_numerica_enquanto_modalidade_nao_homologada(tmp_path: Path, monkeypatch) -> None:
+    import integracao_calculos
+    from motor_calculo import ResultadoRegra
+
+    db = Database(tmp_path / "rmi-bloqueada.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Teste RMI", cpf="77788899900",
+        data_nascimento="1960-01-01", sexo="M", der="2026-12-01",
+    )
+    simulated_rule = ResultadoRegra(
+        regra="Regra sintética de teste",
+        elegivel=True,
+        data_implemento="2026-12-01",
+        tempo_dias=35 * 365,
+        idade_anos=66,
+        pontos=Decimal("101.0"),
+        media_centavos=250000,
+        coeficiente=Decimal("0.80"),
+        fator_previdenciario=None,
+        rmi_centavos=200000,
+        observacoes=[],
+    )
+    monkeypatch.setattr(
+        integracao_calculos,
+        "avaliar_regras",
+        lambda *args, **kwargs: [simulated_rule],
+    )
+
+    result = integracao_calculos.analisar_cliente(
+        db, client_id, data_referencia="2026-12-01"
+    )
+
+    assert result["rmi_disponivel"] is False
+    assert result["regras"][0].rmi_centavos is None
+    assert any("RMI numérica suprimida" in item for item in result["regras"][0].observacoes)
+    assert any("RMI não liberada na integração" in item for item in result["avisos"])
