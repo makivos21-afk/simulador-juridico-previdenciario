@@ -819,3 +819,84 @@ def test_integracao_suprime_rmi_numerica_enquanto_modalidade_nao_homologada(tmp_
     assert result["regras"][0].rmi_centavos is None
     assert any("RMI numérica suprimida" in item for item in result["regras"][0].observacoes)
     assert any("RMI não liberada na integração" in item for item in result["avisos"])
+
+def test_integracao_aplica_divisor_108_apenas_com_filiacao_especie_e_fato_gerador_confirmados(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+
+    db = Database(tmp_path / "divisor108.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Divisor 108", cpf="55566677793",
+        data_nascimento="1960-01-01", sexo="M", der="2022-05-05",
+        tipo_beneficio="APOSENTADORIA_PROGRAMADA",
+        data_fato_gerador="2022-05-05",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2022-05-04', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, "2022-05-05")
+    assert result["primeira_filiacao_confirmada"] == "1990-01-01"
+    assert result["divisor_minimo_108"]["status"] == "APLICAVEL"
+    assert result["memoria_media_100"]["divisor_minimo_meses"] == 108
+    assert result["memoria_media_80"]["divisor_minimo_meses"] is None
+    assert result["rmi_disponivel"] is False
+
+
+def test_integracao_mantem_divisor_108_pendente_quando_fato_gerador_ausente(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+
+    db = Database(tmp_path / "divisor108-pendente.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Divisor Pendente", cpf="55566677794",
+        data_nascimento="1960-01-01", sexo="M", der="2022-05-05",
+        tipo_beneficio="APOSENTADORIA_PROGRAMADA",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2022-05-04', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, "2022-05-05")
+    assert result["divisor_minimo_108"]["status"] == "PENDENTE_FATO_GERADOR"
+    assert result["memoria_media_100"]["divisor_minimo_meses"] is None
+    assert any("Divisor mínimo de 108 meses não avaliado" in item for item in result["avisos"])
+    assert result["rmi_disponivel"] is False
+
+
+def test_migracao_e_cadastro_preservam_especie_e_data_do_fato_gerador(tmp_path: Path) -> None:
+    db = Database(tmp_path / "cadastro-fato-gerador.sqlite3")
+    db.initialize(seed=False)
+    with db.connection() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(clientes)")}
+    assert {"tipo_beneficio", "data_fato_gerador"} <= columns
+
+    client_id = db.add_client(
+        nome="Cliente Cadastro Benefício", cpf="55566677795",
+        data_nascimento="1960-01-01", sexo="F",
+        tipo_beneficio="APOSENTADORIA_ESPECIAL",
+        data_fato_gerador="2024-02-01",
+    )
+    client = db.get_client(client_id)
+    assert client["tipo_beneficio"] == "APOSENTADORIA_ESPECIAL"
+    assert client["data_fato_gerador"] == "2024-02-01"
+
+    db.update_client(
+        client_id,
+        tipo_beneficio="APOSENTADORIA_INCAPACIDADE_PERMANENTE",
+    )
+    assert db.get_client(client_id)["tipo_beneficio"] == "APOSENTADORIA_INCAPACIDADE_PERMANENTE"
