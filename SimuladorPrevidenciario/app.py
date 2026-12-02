@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.6.2-dev"
+APP_VERSION = "0.6.3-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -1066,6 +1066,11 @@ class PrevidenciarioApp:
             )
             if result.avisos:
                 detail += "\n\nAvisos da leitura:\n• " + "\n• ".join(result.avisos[:8])
+            if result.inconsistencias:
+                detail += (
+                    "\n\nDetalhes dos alertas para conferência (primeiros 8):\n"
+                    + cnis_validation_findings_text(result.inconsistencias, limit=8)
+                )
             messagebox.showinfo("Importação concluída", detail, parent=self.root)
             self.show_vinculos()
         except (CNISReaderError, OSError, ValueError, sqlite3.Error) as exc:

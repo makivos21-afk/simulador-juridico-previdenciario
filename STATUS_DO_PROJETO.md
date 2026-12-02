@@ -1,4 +1,4 @@
-# Status geral do projeto — 0.6.2-dev
+# Status geral do projeto — 0.6.3-dev
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
 
@@ -104,3 +104,13 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 
 - A tela de competências ganhou filtros rápidos: todas, sem vínculo associado, com vínculo associado e pendentes de revisão. O filtro de pendências considera o status de validação e a ausência de salário identificado; nenhum registro é alterado ao filtrar. Os fragmentos SQL são de uma lista fechada e valores desconhecidos são rejeitados.
 - Próxima versão de desenvolvimento do pacote: 0.5.2-dev.
+
+
+
+## Atualização funcional — 02/12/2026 (0.6.3-dev)
+
+- A classificação automática do tipo de filiado passou a exigir marcadores textuais específicos. A palavra "rural", isoladamente, não é mais interpretada como prova de segurado especial; "empregado rural" continua classificado como empregado.
+- O leitor reconhece MEI/microempreendedor individual como contribuinte individual quando a expressão consta no bloco do CNIS.
+- Marcadores simultâneos de categorias diferentes e menções rurais sem categoria previdenciária expressa geram alerta de revisão obrigatória, reduzem a confiança do vínculo e deixam o tipo de filiado sem classificação automática.
+- A tela de importação agora mostra os primeiros alertas detalhados de consistência, além da quantidade, para que o advogado veja o motivo concreto da pendência.
+- Nenhuma categoria é corrigida por inferência; o texto original permanece disponível para conferência.

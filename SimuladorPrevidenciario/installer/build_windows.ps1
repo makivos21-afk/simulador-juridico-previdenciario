@@ -4,7 +4,7 @@ $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectRoot
 
 if (-not $env:APP_VERSION) {
-    $env:APP_VERSION = "0.6.2-dev"
+    $env:APP_VERSION = "0.6.3-dev"
 }
 
 Write-Host "Preparando Simulador Jurídico Previdenciário $env:APP_VERSION"

@@ -172,3 +172,54 @@ def test_auditoria_registra_data_final_impossivel_e_rebaixa_confianca() -> None:
     assert findings[0]["codigo"] == "DATA_VINCULO_INVALIDA"
     assert findings[0]["campos"] == ["data_fim"]
     assert links[0].avisos_validacao
+
+
+
+def test_classificador_nao_confunde_trabalhador_rural_com_segurado_especial() -> None:
+    assert leitor_cnis._classify_filiado("TRABALHADOR RURAL") is None
+    assert leitor_cnis._classify_filiado("EMPREGADO RURAL") == "EMPREGADO"
+    assert leitor_cnis._classify_filiado("SEGURADO ESPECIAL - REGIME DE ECONOMIA FAMILIAR") == "SEGURADO_ESPECIAL"
+
+
+def test_classificador_reconhece_mei_como_contribuinte_individual() -> None:
+    assert leitor_cnis._classify_filiado("MICROEMPREENDEDOR INDIVIDUAL - MEI") == "CONTRIBUINTE_INDIVIDUAL"
+    assert leitor_cnis._classify_filiado("MEI") == "CONTRIBUINTE_INDIVIDUAL"
+
+
+def test_classificador_nao_escolhe_entre_marcadores_de_categorias_conflitantes() -> None:
+    assert leitor_cnis._classify_filiado("EMPREGADO E FACULTATIVO") is None
+
+
+def test_validador_sinaliza_enquadramento_rural_ambiguo_sem_presumir_segurado_especial() -> None:
+    link = leitor_cnis.Vinculo(
+        sequencia=12,
+        tipo_filiado=leitor_cnis._classify_filiado("TRABALHADOR RURAL"),
+        data_inicio="2010-01-01",
+        natureza_registro="VINCULO",
+        texto_original="12 TRABALHADOR RURAL 01/01/2010",
+        confianca="MEDIA",
+    )
+    findings = leitor_cnis._validate_extracted_records([link], [])
+
+    assert link.tipo_filiado is None
+    assert link.confianca == "BAIXA"
+    assert link.avisos_validacao
+    assert findings[0]["codigo"] == "CATEGORIA_RURAL_AMBIGUA"
+    assert findings[0]["severidade"] == "REVISAO_OBRIGATORIA"
+
+
+def test_validador_sinaliza_marcadores_de_categoria_conflitantes() -> None:
+    link = leitor_cnis.Vinculo(
+        sequencia=13,
+        tipo_filiado=None,
+        data_inicio="2010-01-01",
+        natureza_registro="VINCULO",
+        texto_original="13 EMPREGADO FACULTATIVO 01/01/2010",
+        confianca="MEDIA",
+    )
+    findings = leitor_cnis._validate_extracted_records([link], [])
+
+    assert link.tipo_filiado is None
+    assert link.confianca == "BAIXA"
+    assert findings[0]["codigo"] == "CATEGORIAS_FILIADO_CONFLITANTES"
+    assert findings[0]["categorias_detectadas"] == ["FACULTATIVO", "EMPREGADO"]

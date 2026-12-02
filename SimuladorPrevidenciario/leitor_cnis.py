@@ -596,20 +596,78 @@ def _sequence_blocks(text: str) -> list[tuple[int, str]]:
     return [(seq, " ".join(part for part in lines_part if part)) for seq, lines_part in blocks]
 
 
-def _classify_filiado(text: str) -> Optional[str]:
+def _filiado_category_signals(text: str) -> list[str]:
+    """Identifica somente marcadores textuais específicos de categoria.
+
+    A palavra "rural", isoladamente, não comprova a condição de segurado
+    especial: pode descrever empregado rural, empregador ou atividade.
+    """
     value = _fold(text)
-    patterns = [
-        (r"EMPREGADO DOMESTICO|DOMESTICO", "EMPREGADO_DOMESTICO"),
-        (r"EMPREGADO|AGENTE PUBLICO", "EMPREGADO"),
-        (r"CONTRIBUINTE INDIVIDUAL|AUTONOMO|EMPRESARIO", "CONTRIBUINTE_INDIVIDUAL"),
-        (r"FACULTATIVO", "FACULTATIVO"),
-        (r"TRABALHADOR AVULSO|AVULSO", "TRABALHADOR_AVULSO"),
-        (r"SEGURADO ESPECIAL|RURAL", "SEGURADO_ESPECIAL"),
-        (r"BENEFICIO|AUXILIO|APOSENTADORIA|PENSAO", "BENEFICIO"),
-    ]
-    for pattern, category in patterns:
-        if re.search(pattern, value):
-            return category
+    signals: list[str] = []
+
+    domestic = bool(re.search(
+        r"\b(?:EMPREGADO|TRABALHADOR)\s+DOMESTICO\b|\bDOMESTICO\b",
+        value,
+    ))
+    if domestic:
+        signals.append("EMPREGADO_DOMESTICO")
+
+    if re.search(
+        r"\bCONTRIBUINTE\s+INDIVIDUAL\b|\bAUTONOMO\b|\bEMPRESARIO\b|"
+        r"\bMICROEMPREENDEDOR\s+INDIVIDUAL\b|\bMEI\b",
+        value,
+    ):
+        signals.append("CONTRIBUINTE_INDIVIDUAL")
+    if re.search(r"\bFACULTATIVO\b", value):
+        signals.append("FACULTATIVO")
+    if re.search(r"\bTRABALHADOR\s+AVULSO\b|\bAVULSO\b", value):
+        signals.append("TRABALHADOR_AVULSO")
+    if re.search(
+        r"\bSEGURADO\s+ESPECIAL\b|\bREGIME\s+DE\s+ECONOMIA\s+FAMILIAR\b",
+        value,
+    ):
+        signals.append("SEGURADO_ESPECIAL")
+    if not domestic and re.search(r"\bEMPREGADO\b|\bAGENTE\s+PUBLICO\b", value):
+        signals.append("EMPREGADO")
+    if re.search(r"\bBENEFICIO\b|\bAUXILIO\b|\bAPOSENTADORIA\b|\bPENSAO\b", value):
+        signals.append("BENEFICIO")
+    return signals
+
+
+def _classify_filiado(text: str) -> Optional[str]:
+    signals = _filiado_category_signals(text)
+    # Marcadores simultâneos de categorias diferentes exigem revisão.
+    return signals[0] if len(signals) == 1 else None
+
+
+def _filiado_classification_alert(text: str) -> Optional[dict[str, Any]]:
+    """Cria alerta quando o texto não permite enquadramento automático seguro."""
+    value = _fold(text)
+    signals = _filiado_category_signals(text)
+    if len(signals) > 1:
+        categories = ", ".join(signals)
+        return {
+            "codigo": "CATEGORIAS_FILIADO_CONFLITANTES",
+            "severidade": "REVISAO_OBRIGATORIA",
+            "categorias_detectadas": signals,
+            "descricao": (
+                "O bloco do CNIS contém marcadores de categorias diferentes "
+                f"({categories}). O tipo de filiado ficou sem classificação automática; "
+                "confira o vínculo no documento original."
+            ),
+        }
+    if not signals and re.search(r"\bRURAL\b|\bRURICOLA\b", value):
+        return {
+            "codigo": "CATEGORIA_RURAL_AMBIGUA",
+            "severidade": "REVISAO_OBRIGATORIA",
+            "categorias_detectadas": [],
+            "descricao": (
+                "O texto menciona atividade rural, mas não identifica expressamente "
+                "a categoria previdenciária. A palavra 'rural' não comprova, sozinha, "
+                "a condição de segurado especial. Confira se o caso é de empregado, "
+                "contribuinte individual ou segurado especial."
+            ),
+        }
     return None
 
 
@@ -901,6 +959,14 @@ def _validate_extracted_records(
         link.avisos_validacao = []
         if link.sequencia is not None:
             links_by_sequence.setdefault(int(link.sequencia), []).append(link)
+        category_alert = _filiado_classification_alert(link.texto_original)
+        if category_alert:
+            link.avisos_validacao.append(category_alert["descricao"])
+            link.confianca = "BAIXA"
+            findings.append({
+                **category_alert,
+                "sequencia_cnis": link.sequencia,
+            })
         if link.data_inicio and link.data_fim and link.data_fim < link.data_inicio:
             message = (
                 "A data final do vínculo é anterior à data inicial. Confira as duas datas "
