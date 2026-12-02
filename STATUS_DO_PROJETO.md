@@ -176,3 +176,9 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - O anexo exibe referência, período analisado, agente informado, critério, medições, metodologia, habitualidade/permanência, informações de EPI/EPC, responsável técnico e status da conferência.
 - O texto do PDF esclarece que **METADADOS_CONFERIDOS** significa somente conferência da transcrição. Não afirma exposição comprovada, eficácia de proteção, enquadramento especial ou tempo reconhecido.
 - A emissão não altera a prévia urbana, o tempo, a carência ou a RMI. Teste automatizado gera o PDF e confere os dados e ressalvas.
+
+
+### Correção de saída do relatório técnico — 02/12/2026
+
+- A consulta de documentos técnicos foi centralizada na camada de banco e o PDF passou a renderizar cada registro como um bloco textual próprio, evitando depender de uma tabela larga para exibir dados extensos.
+- O teste verifica primeiro a recuperação do documento por cliente e, depois, sua presença no texto extraído do PDF.

@@ -185,6 +185,10 @@ def test_pdf_lista_documentos_tecnicos_sem_reconhecer_atividade_especial(tmp_pat
         registro_profissional="Registro fictício",
         status_conferencia="METADADOS_CONFERIDOS",
     )
+    registered = db.list_special_documents_for_client(client_id)
+    assert len(registered) == 1
+    assert registered[0]["identificacao"] == "PPP eletrônico fictício 2026"
+
     destination = tmp_path / "relatorio-documentos-especiais.pdf"
     gerar_relatorio_previdenciario(db, client_id, destination)
 

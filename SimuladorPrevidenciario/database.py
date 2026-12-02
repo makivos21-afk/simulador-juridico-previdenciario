@@ -1353,6 +1353,19 @@ class Database:
             ).fetchall()
             return [dict(row) for row in rows]
 
+    def list_special_documents_for_client(self, client_id: int) -> list[dict[str, Any]]:
+        """Lista registros técnicos dos vínculos pertencentes ao cliente informado."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """SELECT d.*, v.id AS link_id
+                   FROM documentos_atividade_especial d
+                   JOIN vinculos v ON v.id=d.vinculo_id
+                   WHERE v.cliente_id=?
+                   ORDER BY v.data_inicio, v.id, d.periodo_inicio, d.id""",
+                (int(client_id),),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
     def update_special_document(
         self, client_id: int, vinculo_id: int, document_id: int, **fields: Any,
     ) -> None:
