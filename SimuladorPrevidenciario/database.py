@@ -35,6 +35,14 @@ from dados_historicos_oficiais import seed_historico_oficial
 
 APP_FOLDER = "SimuladorPrevidenciario"
 DB_FILENAME = "simulador_previdenciario.sqlite3"
+TIPOS_BENEFICIO_CLIENTE = {
+    "NAO_INFORMADO",
+    "APOSENTADORIA_PROGRAMADA",
+    "APOSENTADORIA_ESPECIAL",
+    "APOSENTADORIA_RURAL",
+    "APOSENTADORIA_INCAPACIDADE_PERMANENTE",
+    "OUTRA_APOSENTADORIA",
+}
 PBC_MARCOS_VALIDOS = {
     "DER", "DAT", "DII", "ACIDENTE",
     "DIREITO_ADQUIRIDO_EC20",
@@ -47,7 +55,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 DATA_ACESSO = "2026-12-01"
 
 
@@ -424,6 +432,8 @@ CREATE TABLE IF NOT EXISTS clientes (
     dib                 TEXT,
     pbc_marco           TEXT NOT NULL DEFAULT 'DER',
     pbc_data            TEXT,
+    tipo_beneficio      TEXT NOT NULL DEFAULT 'NAO_INFORMADO',
+    data_fato_gerador   TEXT,
     observacoes         TEXT,
     criado_em           TEXT NOT NULL,
     atualizado_em       TEXT NOT NULL
@@ -613,6 +623,8 @@ class Database:
             "clientes": {
                 "pbc_marco": "TEXT NOT NULL DEFAULT 'DER'",
                 "pbc_data": "TEXT",
+                "tipo_beneficio": "TEXT NOT NULL DEFAULT 'NAO_INFORMADO'",
+                "data_fato_gerador": "TEXT",
             },
             "vinculos": {
                 "especie_beneficio": "TEXT",
@@ -941,6 +953,8 @@ class Database:
         dib: Optional[str] = None,
         pbc_marco: str = "DER",
         pbc_data: Optional[str] = None,
+        tipo_beneficio: str = "NAO_INFORMADO",
+        data_fato_gerador: Optional[str] = None,
         observacoes: Optional[str] = None,
     ) -> int:
         nome = (nome or "").strip()
@@ -956,6 +970,13 @@ class Database:
         if pbc_marco_clean not in PBC_MARCOS_VALIDOS:
             raise ValueError("Marco do PBC inválido.")
         pbc_data_iso = self._date_iso(pbc_data, "Data do marco do PBC") if pbc_data else None
+        tipo_beneficio_clean = str(tipo_beneficio or "NAO_INFORMADO").strip().upper()
+        if tipo_beneficio_clean not in TIPOS_BENEFICIO_CLIENTE:
+            raise ValueError("Tipo de benefício inválido.")
+        data_fato_gerador_iso = (
+            self._date_iso(data_fato_gerador, "Data do fato gerador")
+            if data_fato_gerador else None
+        )
         if pbc_marco_clean in PBC_DATAS_LEGAIS:
             expected_date = PBC_DATAS_LEGAIS[pbc_marco_clean]
             if pbc_data_iso and pbc_data_iso != expected_date:
@@ -968,15 +989,20 @@ class Database:
             cursor = conn.execute(
                 """INSERT INTO clientes
                    (nome, cpf, data_nascimento, sexo, der, dib, pbc_marco, pbc_data,
-                    observacoes, criado_em, atualizado_em)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    tipo_beneficio, data_fato_gerador, observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (nome, cpf_digits, nascimento, sexo, der_iso, dib_iso,
-                 pbc_marco_clean, pbc_data_iso, observacoes, now, now),
+                 pbc_marco_clean, pbc_data_iso, tipo_beneficio_clean,
+                 data_fato_gerador_iso, observacoes, now, now),
             )
             return int(cursor.lastrowid)
 
     def update_client(self, client_id: int, **fields: Any) -> None:
-        allowed = {"nome", "cpf", "data_nascimento", "sexo", "der", "dib", "pbc_marco", "pbc_data", "observacoes"}
+        allowed = {
+            "nome", "cpf", "data_nascimento", "sexo", "der", "dib",
+            "pbc_marco", "pbc_data", "tipo_beneficio", "data_fato_gerador",
+            "observacoes",
+        }
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Campos não permitidos: {', '.join(sorted(unknown))}")
@@ -993,10 +1019,14 @@ class Database:
             cleaned["data_nascimento"] = self._date_iso(cleaned["data_nascimento"], "Data de nascimento")
         if "sexo" in cleaned and cleaned["sexo"] not in {"M", "F", "NAO_INFORMADO"}:
             raise ValueError("Sexo deve ser M, F ou NAO_INFORMADO.")
-        for field in ("der", "dib", "pbc_data"):
+        for field in ("der", "dib", "pbc_data", "data_fato_gerador"):
             if field in cleaned and cleaned[field]:
                 label = "Data do marco do PBC" if field == "pbc_data" else field.upper()
                 cleaned[field] = self._date_iso(cleaned[field], label)
+        if "tipo_beneficio" in cleaned:
+            cleaned["tipo_beneficio"] = str(cleaned["tipo_beneficio"] or "NAO_INFORMADO").strip().upper()
+            if cleaned["tipo_beneficio"] not in TIPOS_BENEFICIO_CLIENTE:
+                raise ValueError("Tipo de benefício inválido.")
         if "pbc_marco" in cleaned:
             cleaned["pbc_marco"] = str(cleaned["pbc_marco"] or "DER").strip().upper()
             if cleaned["pbc_marco"] not in PBC_MARCOS_VALIDOS:
