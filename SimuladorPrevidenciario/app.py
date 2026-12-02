@@ -27,7 +27,7 @@ from typing import Any, Optional
 from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
 from integracao_calculos import analisar_cliente
-from comparador_cenarios import comparar_cenarios_por_data
+from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
 from motor_calculo import VERSAO_MOTOR
 from gerador_pdf import gerar_relatorio_previdenciario, gerar_relatorio_comparacao_cenarios
 from restauracao_backup import restaurar_backup
@@ -2290,26 +2290,9 @@ class PrevidenciarioApp:
             scenario = scenario_by_id.get(selection[0])
             if not scenario:
                 return
-            lines = [
-                f"Cenário: {scenario['data_referencia']}",
-                f"Idade: {scenario['idade'][0]} anos, {scenario['idade'][1]} meses e {scenario['idade'][2]} dias",
-                f"Tempo contado: {scenario['tempo_dias']} dias ({scenario['tempo_anos_decimal']} anos)",
-                f"Carência registrada: {scenario['carencia_meses_registrados']} meses",
-                "", "REGRAS COM REQUISITOS IDENTIFICADOS:",
-            ]
-            if scenario["regras_elegiveis_na_data"]:
-                for rule in scenario["regras_elegiveis_na_data"]:
-                    lines.append(
-                        f"• {rule['regra']} — tempo {rule['tempo_dias']} dias; "
-                        f"idade {rule['idade_anos']} anos; pontos {rule['pontos']}."
-                    )
-            else:
-                lines.append("Nenhuma regra geral teve todos os requisitos identificados nesta data.")
-            lines.extend(["", "PENDÊNCIAS E ALERTAS:"])
-            lines.extend("• " + item for item in scenario["avisos"][:20])
             detail.configure(state="normal")
             detail.delete("1.0", "end")
-            detail.insert("1.0", "\n".join(lines))
+            detail.insert("1.0", formatar_detalhe_cenario(scenario))
             detail.configure(state="disabled")
 
         tree.bind("<<TreeviewSelect>>", show_scenario)
