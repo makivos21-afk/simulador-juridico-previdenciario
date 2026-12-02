@@ -128,7 +128,7 @@ def remuneration_filter_clause(filter_name: str) -> str:
 
 
 def remuneration_review_update(status: str, updated_at: str) -> dict[str, str]:
-    """Monta uma transição explícita e reversível do estado de revisão da competência."""
+    """Gera apenas campos de controle; não altera salário, vínculo ou indicadores."""
     allowed = {"REVISADO", "PENDENTE_CONFERENCIA"}
     normalized = str(status or "").strip()
     timestamp = str(updated_at or "").strip()
