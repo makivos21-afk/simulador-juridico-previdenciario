@@ -1232,19 +1232,11 @@ def test_auditoria_divisor60_nao_promove_remuneracao_com_vinculo_pendente(tmp_pa
     )
     now = Database._now()
     with db.connection() as conn:
-        conn.execute(
+        cursor = conn.execute(
             """INSERT INTO vinculos (
                    cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
                    incluir_calculo, status_revisao, criado_em, atualizado_em
-               ) VALUES (?, 'COMUM', '1990-01-01', '1994-06-30', 'EMPREGADO',
-                         1, 'REVISADO', ?, ?)""",
-            (client_id, now, now),
-        )
-        pending_link = conn.execute(
-            """INSERT INTO vinculos (
-                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
-                   incluir_calculo, status_revisao, criado_em, atualizado_em
-               ) VALUES (?, 'COMUM', '1994-07-01', '2020-03-14', 'EMPREGADO',
+               ) VALUES (?, 'COMUM', '1990-01-01', '2020-03-14', 'EMPREGADO',
                          1, 'PENDENTE', ?, ?)""",
             (client_id, now, now),
         )
@@ -1253,7 +1245,7 @@ def test_auditoria_divisor60_nao_promove_remuneracao_com_vinculo_pendente(tmp_pa
                    cliente_id, vinculo_id, competencia, valor_centavos,
                    origem, status_validacao, criado_em, atualizado_em
                ) VALUES (?, ?, '1994-07', 100000, 'CNIS', 'REVISADO', ?, ?)""",
-            (client_id, pending_link.lastrowid, now, now),
+            (client_id, cursor.lastrowid, now, now),
         )
 
     result = analisar_cliente(db, client_id, "2018-06-10")
@@ -1309,4 +1301,4 @@ def test_pdf_mostra_auditoria_parcial_das_competencias_do_divisor60(tmp_path: Pa
 
     assert "Auditoria documental parcial de competências" in content
     assert "3 competência(s) com remuneração positiva" in content
-    assert "completude do período não foi confirmada" in content.lower()
+    assert "Completude do período não foi confirmada" in content

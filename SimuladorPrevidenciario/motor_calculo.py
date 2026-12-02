@@ -359,9 +359,12 @@ def avaliar_divisor_minimo_108(
             "observacao": (
                 "Para fatos geradores de 13/11/2019 a 04/05/2022, a TNU (Tema 353) e "
                 "a Segunda Turma do STJ (REsp 2.193.427/RS) afastaram o divisor mínimo. "
-                "Contudo, o STF reconheceu repercussão geral no Tema 1.499 (RE 1.624.991) "
-                "e determinou suspensão nacional dos processos, sem julgamento de mérito "
-                "até a última consulta. O sistema não fixa divisor de 60% ou 108 meses "
+                "Contudo, o STF reconheceu repercussão geral no Tema 1.499 (RE 1.624.991). "
+                "O andamento público consultado em 02/12/2026 registra o reconhecimento em "
+                "14/11/2026 e um pedido de suspensão nacional, mas a última movimentação "
+                "listada é de 27/11/2026 e não apresenta decisão expressa de deferimento "
+                "da suspensão nem julgamento de mérito. O pedido não é tratado como decisão. "
+                "O sistema não fixa divisor de 60% ou 108 meses "
                 "como conclusão definitiva; exige revisão jurídica do caso e mantém a RMI bloqueada."
             ),
         }
