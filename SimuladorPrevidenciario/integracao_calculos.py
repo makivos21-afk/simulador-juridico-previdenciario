@@ -20,6 +20,7 @@ from motor_calculo import (
     avaliar_regras,
     memoria_media_beneficio,
     avaliar_divisor_minimo_108,
+    avaliar_divisor_historico_60,
     carencia_meses,
     dias_contribuicao,
     fim_mes_anterior,
@@ -682,6 +683,33 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
             "fundamento": "Lei 14.331/2022, art. 3º (art. 135-A da Lei 8.213/1991).",
             "observacao": f"Divisor 108 bloqueado por inconsistência de dados: {exc}",
         }
+    try:
+        divisor_historico_60 = avaliar_divisor_historico_60(
+            confirmed_first_affiliation,
+            client.get("data_fato_gerador"),
+            client.get("tipo_beneficio"),
+            client.get("dib"),
+        )
+    except (TypeError, ValueError) as exc:
+        divisor_historico_60 = {
+            "status": "DADOS_INCONSISTENTES",
+            "aplicavel": False,
+            "tipo_beneficio": client.get("tipo_beneficio") or "NAO_INFORMADO",
+            "primeira_filiacao_confirmada": confirmed_first_affiliation,
+            "data_fato_gerador": client.get("data_fato_gerador"),
+            "data_dib": client.get("dib"),
+            "periodo_decorrido_meses": None,
+            "piso_teorico_60_porcento_meses": None,
+            "divisor_final_meses": None,
+            "fundamento": "Lei 9.876/1999, art. 3º, § 2º; IN PRES/INSS 128/2022, art. 230.",
+            "observacao": f"Trilha histórica de 60% bloqueada por inconsistência: {exc}",
+        }
+    if divisor_historico_60["status"].startswith("PENDENTE_") or divisor_historico_60["status"] == "DADOS_INCONSISTENTES":
+        warnings.append(
+            "Divisor histórico de 60% não concluído: "
+            + str(divisor_historico_60["observacao"])
+        )
+
     if divisor_minimo_108["status"].startswith("PENDENTE_") or divisor_minimo_108["status"] == "DADOS_INCONSISTENTES":
         warnings.append(
             "Divisor mínimo de 108 meses não avaliado: "
@@ -744,6 +772,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "memoria_media_100": memoria_media_100,
         "memoria_media_80": memoria_media_80,
         "divisor_minimo_108": divisor_minimo_108,
+        "divisor_historico_60": divisor_historico_60,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
         "avisos": warnings,
