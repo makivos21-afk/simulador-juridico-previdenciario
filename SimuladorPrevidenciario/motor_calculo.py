@@ -382,6 +382,157 @@ def avaliar_divisor_minimo_108(
     }
 
 
+DIVISOR_HISTORICO_60_DATA_LIMITE = date(2019, 11, 12)
+TIPOS_DIVISOR_HISTORICO_60 = {
+    "APOSENTADORIA_POR_IDADE",
+    "APOSENTADORIA_POR_TEMPO_CONTRIBUICAO",
+    "APOSENTADORIA_ESPECIAL",
+}
+
+
+def avaliar_divisor_historico_60(
+    primeira_filiacao_confirmada: Optional[str],
+    data_fato_gerador: Optional[str],
+    tipo_beneficio: Optional[str],
+    data_dib: Optional[str],
+) -> dict[str, Any]:
+    """Gera trilha de auditoria do divisor histórico de 60%, sem aplicá-lo.
+
+    A lei vincula o piso a 60% do período de julho/1994 até a DIB, com limite
+    de 100% de todo o período contributivo. A IN 128/2022 também disciplina
+    a hipótese em que há entre 60% e 80% de competências contributivas.
+    Como a série contributiva completa e sua classificação ainda exigem
+    conferência documental, esta função apresenta apenas o piso teórico e
+    nunca o envia à média nem à emissão de RMI.
+    """
+    kind = str(tipo_beneficio or "NAO_INFORMADO").strip().upper()
+    base: dict[str, Any] = {
+        "status": "PENDENTE",
+        "aplicavel": False,
+        "tipo_beneficio": kind,
+        "primeira_filiacao_confirmada": primeira_filiacao_confirmada,
+        "data_fato_gerador": data_fato_gerador,
+        "data_dib": data_dib,
+        "periodo_decorrido_meses": None,
+        "piso_teorico_60_porcento_meses": None,
+        "divisor_final_meses": None,
+        "fundamento": (
+            "Lei 9.876/1999, art. 3º, caput e § 2º; "
+            "IN PRES/INSS 128/2022, art. 230, §§ 1º e 2º."
+        ),
+    }
+    if not primeira_filiacao_confirmada:
+        return {
+            **base,
+            "status": "PENDENTE_PRIMEIRA_FILIACAO",
+            "observacao": "A primeira filiação não foi documentalmente confirmada; o divisor histórico de 60% não foi presumido.",
+        }
+    if not data_fato_gerador:
+        return {
+            **base,
+            "status": "PENDENTE_FATO_GERADOR",
+            "observacao": "Informe a data documental do fato gerador. DER e DIB não substituem esse dado.",
+        }
+
+    try:
+        filiation = date.fromisoformat(str(primeira_filiacao_confirmada))
+        event = date.fromisoformat(str(data_fato_gerador))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "Primeira filiação e fato gerador devem estar no formato AAAA-MM-DD."
+        ) from exc
+    if event < filiation:
+        raise ValueError("O fato gerador não pode ser anterior à primeira filiação confirmada.")
+
+    if event > DIVISOR_HISTORICO_60_DATA_LIMITE:
+        if event == date(2019, 11, 13):
+            return {
+                **base,
+                "status": "PENDENTE_LIMITE_EC103",
+                "observacao": (
+                    "O fato gerador coincide com 13/11/2019, data da Reforma. "
+                    "A incidência do regime anterior ou posterior exige conferência "
+                    "documental específica; nenhum divisor histórico foi aplicado."
+                ),
+            }
+        return {
+            **base,
+            "status": "NAO_APLICAVEL_REGRA_HISTORICA_60",
+            "observacao": (
+                "O fato gerador é posterior ao marco anterior à EC 103/2019. "
+                "Esta trilha não aplica o divisor histórico do art. 3º, § 2º, "
+                "da Lei 9.876/1999; confira separadamente as regras posteriores."
+            ),
+        }
+
+    if filiation > date(1999, 11, 28):
+        return {
+            **base,
+            "status": "NAO_APLICAVEL_FILIAÇÃO_POSTERIOR_LEI9876",
+            "observacao": (
+                "A primeira filiação ocorreu após 28/11/1999; o regime transitório "
+                "do art. 3º da Lei 9.876/1999 não incide por esse critério temporal."
+            ),
+        }
+
+    if kind not in TIPOS_DIVISOR_HISTORICO_60:
+        return {
+            **base,
+            "status": "PENDENTE_TIPO_BENEFICIO",
+            "observacao": (
+                "O divisor histórico do art. 3º, § 2º, refere-se a aposentadoria "
+                "por idade, por tempo de contribuição ou especial. A espécie "
+                "cadastrada não permite identificar uma dessas hipóteses."
+            ),
+        }
+
+    if not data_dib:
+        return {
+            **base,
+            "status": "PENDENTE_DIB",
+            "observacao": (
+                "A regra utiliza o período decorrido de julho de 1994 até a DIB, "
+                "não a DER nem a data do fato gerador. Informe a DIB documentalmente."
+            ),
+        }
+
+    try:
+        dib = date.fromisoformat(str(data_dib))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("DIB deve estar no formato AAAA-MM-DD.") from exc
+    if dib < date(1994, 7, 1):
+        raise ValueError("A DIB não pode anteceder julho de 1994 nesta trilha histórica.")
+    if dib < event:
+        return {
+            **base,
+            "status": "DADOS_INCONSISTENTES",
+            "observacao": "A DIB informada é anterior ao fato gerador cadastrado; confira os documentos.",
+        }
+
+    elapsed_months = (dib.year - 1994) * 12 + dib.month - 7 + 1
+    theoretical_floor = (Decimal(elapsed_months) * Decimal("0.60")).quantize(
+        Decimal("0.01")
+    )
+    return {
+        **base,
+        "status": "PENDENTE_VALIDAR_PERIODO_CONTRIBUTIVO",
+        "aplicavel": False,
+        "data_dib": dib.isoformat(),
+        "periodo_decorrido_meses": elapsed_months,
+        "piso_teorico_60_porcento_meses": str(theoretical_floor),
+        "observacao": (
+            f"Com a DIB em {dib.isoformat()}, o período de julho/1994 até a DIB "
+            f"corresponde a {elapsed_months} meses; 60% equivale teoricamente a "
+            f"{theoretical_floor} meses. O divisor final não foi definido: a lei "
+            "limita o piso a 100% de todo o período contributivo e a IN 128/2022, "
+            "art. 230, § 1º, prevê média aritmética simples quando há entre 60% e "
+            "80% de contribuições no período. A quantidade de competências "
+            "contributivas ainda precisa ser validada por documentos; este valor "
+            "não é aplicado à memória salarial nem libera RMI."
+        ),
+    }
+
+
 def memoria_media_beneficio(
     salarios: Iterable[Salario],
     der: str,
