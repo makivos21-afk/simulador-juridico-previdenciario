@@ -1671,3 +1671,58 @@ def test_detalhe_de_importacao_mostra_datas_invalidas_e_campo_afetado() -> None:
     assert "data_inicio" in formatted
     assert "data_fim" in formatted
     assert "31/02/2020" in formatted
+
+
+
+def test_pdf_inclui_triagem_documental_especial_rural_professor_e_pcd(tmp_path: Path) -> None:
+    import fitz
+    from gerador_pdf import gerar_relatorio_previdenciario
+
+    db = Database(tmp_path / "pdf-triagem-modalidades.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente PDF Modalidades",
+        cpf="55566677804",
+        data_nascimento="1965-04-23",
+        sexo="F",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    rows = [
+        ("ESPECIAL", "1990-01-01", "2000-12-31", "EMPREGADO", 25, 0, 0, 0),
+        ("RURAL", "1985-01-01", "1990-12-31", "SEGURADO_ESPECIAL", None, 1, 0, 0),
+        ("MAGISTERIO", "2001-01-01", "2020-12-31", "EMPREGADO", None, 0, 1, 0),
+        ("PCD", "2005-01-01", "2026-12-01", "EMPREGADO", None, 0, 0, 1),
+    ]
+    with db.connection() as conn:
+        for category, start, end, affiliate, degree, rural, teacher, pcd in rows:
+            conn.execute(
+                """
+                INSERT INTO vinculos (
+                    cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                    especial_grau, rural, magisterio, pcd, incluir_calculo,
+                    status_revisao, criado_em, atualizado_em
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'REVISADO', ?, ?)
+                """,
+                (
+                    client_id, category, start, end, affiliate, degree,
+                    rural, teacher, pcd, now, now,
+                ),
+            )
+
+    output = tmp_path / "triagem-modalidades.pdf"
+    gerar_relatorio_previdenciario(db, client_id, output)
+    assert output.exists()
+    with fitz.open(output) as document:
+        text = " ".join(" ".join(page.get_text().split()) for page in document)
+
+    assert "Triagem documental" in text
+    assert "Atividade especial" in text
+    assert "PPP" in text and "LTCAT" in text
+    assert "Atividade rural" in text
+    assert "autodeclaração rural" in text
+    assert "Professor" in text and "efetivo exercício de magistério" in text
+    assert "Pessoa com deficiência" in text
+    assert "avaliação médica e funcional" in text
+    assert "Documentação não homologada" in text
+    assert "Tempo reconhecido automaticamente nesta triagem: nenhum" in text

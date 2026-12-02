@@ -1,4 +1,4 @@
-# Status geral do projeto — 0.8.0-dev
+# Status geral do projeto — 0.8.1-dev
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
 
@@ -148,3 +148,12 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - Professor: exige prova das funções efetivas de magistério e do nível de ensino previsto na regra; fundamento nos arts. 15, 16, 19 e 20 da EC 103/2019.
 - PcD: destaca início provável, grau e alterações, períodos com/sem deficiência e avaliação médica e funcional; fundamento nos arts. 2º a 7º da LC 142/2013.
 - Esta etapa não calcula direito, tempo especial/rural/professor/PcD, carência dessas modalidades ou RMI. Os checklists organizam a análise profissional e não substituem a prova e a perícia legalmente exigidas.
+
+
+## Relatório PDF com triagem de modalidades — 02/12/2026 (0.8.1-dev)
+
+- O relatório previdenciário passou a exibir a triagem de atividade especial, rural, professor e PcD por vínculo, com período, status, dados a conferir, documentos e fundamento legal.
+- O PDF informa explicitamente que a triagem não reconhece tempo nem carência e que nenhum período foi somado automaticamente.
+- A nova seção usa os mesmos dados e status produzidos pela integração do aplicativo, evitando um relatório divergente da tela.
+- Foi acrescentado teste que gera o PDF, extrai seu texto e confirma a presença dos quatro checklists e do aviso de não reconhecimento automático.
+- A versão do aplicativo e os workflows de pacote passam a usar 0.8.1-dev. A emissão de RMI permanece bloqueada.

@@ -439,6 +439,94 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
         ),
     ])
 
+    # Triagem documental separada: estes períodos não são somados à regra urbana.
+    non_urban_periods = result.get("periodos_nao_urbanos") or []
+    story.append(_p("Triagem documental — modalidades fora da prévia urbana", styles["section"]))
+    story.append(_p(
+        "Os marcadores de atividade especial, rural, magistério ou PcD apenas organizam a conferência. "
+        "Não comprovam enquadramento, não reconhecem tempo ou carência e não substituem laudos, "
+        "documentos contemporâneos, avaliação legal ou análise profissional.",
+        styles["body"],
+    ))
+    modality_rows = [[
+        _p("VÍNCULO / PERÍODO", styles["white"]),
+        _p("MODALIDADE / STATUS", styles["white"]),
+        _p("PENDÊNCIAS E DOCUMENTOS", styles["white"]),
+        _p("TEMPO", styles["white"]),
+    ]]
+    status_labels = {
+        "EXCLUIDO_DA_SIMULACAO": "Excluído da simulação",
+        "PENDENTE_REVISAO_DO_VINCULO": "Pendente de revisão do vínculo",
+        "DATAS_INVALIDAS": "Corrigir datas do vínculo",
+        "REVISAO_DOCUMENTAL_ESPECIFICA_NECESSARIA": "Revisão específica necessária",
+        "CORRIGIR_DATAS_DO_VINCULO": "Corrigir datas do vínculo",
+        "NAO_HOMOLOGADO_DOCUMENTACAO_NAO_ESTRUTURADA": "Documentação não homologada",
+    }
+    modality_count = 0
+    for period in non_urban_periods:
+        for triage in period.get("triagens_modalidade") or []:
+            modality_count += 1
+            start_label = _fmt_date(period.get("data_inicio"))
+            end_label = _fmt_date(period.get("data_fim")) if period.get("data_fim") else "em aberto"
+            link_label = (
+                f"#{period.get('vinculo_id') or '—'}<br/>"
+                f"{escape(start_label)} a {escape(end_label)}"
+            )
+            title = escape(str(triage.get("titulo") or triage.get("modalidade") or "Modalidade"))
+            status = status_labels.get(
+                str(triage.get("status") or ""),
+                str(triage.get("status") or "Pendente"),
+            )
+            details = [f"Período cadastrado: {start_label} a {end_label}"]
+            details.extend(
+                "Conferir: " + str(item)
+                for item in (triage.get("dados_a_conferir") or [])[:5]
+            )
+            details.extend(
+                "Documento: " + str(item)
+                for item in (triage.get("documentos_para_conferir") or [])[:4]
+            )
+            if triage.get("fundamento_legal"):
+                details.append("Fundamento: " + str(triage["fundamento_legal"]))
+            detail_cell = _p("<br/>".join(escape(item) for item in details), styles["small"])
+            modality_rows.append([
+                _p(link_label, styles["table"]),
+                _p(title + "<br/><b>" + escape(status) + "</b>", styles["small"]),
+                detail_cell,
+                _p("Não reconhecido", styles["table_bold"]),
+            ])
+    if modality_count == 0:
+        modality_rows.append([
+            _p("Nenhum período sinalizado para triagem específica nesta análise.", styles["small"]),
+            "",
+            "",
+            _p("—", styles["table"]),
+        ])
+    modality_table = Table(
+        modality_rows,
+        colWidths=[34 * mm, 44 * mm, 76 * mm, 20 * mm],
+        repeatRows=1,
+    )
+    modality_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.extend([
+        modality_table,
+        Spacer(1, 2 * mm),
+        _p(
+            f"Modalidades sinalizadas: {modality_count}. Tempo reconhecido automaticamente nesta triagem: "
+            "nenhum. Os períodos permanecem fora da prévia urbana até análise específica e validação documental.",
+            styles["small"],
+        ),
+    ])
+
     story.append(PageBreak())
     story.append(_p("Vínculos e registros considerados", styles["section"]))
     link_rows = [[_p("CATEGORIA", styles["white"]), _p("ESPÉCIE", styles["white"]), _p("EMPREGADOR / DESCRIÇÃO", styles["white"]), _p("INÍCIO", styles["white"]), _p("FIM", styles["white"]), _p("STATUS", styles["white"])]]
