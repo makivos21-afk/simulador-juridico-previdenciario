@@ -348,10 +348,20 @@ def avaliar_divisor_minimo_108(
     if event < DIVISOR_108_DATA_INICIO:
         return {
             **base,
-            "status": "NAO_APLICAVEL_PERIODO_EC103_ANTERIOR_LEI14331",
+            "status": "PENDENTE_TEMA_1499_STF",
             "aplicavel": False,
-            "fundamento": "STJ, REsp 2.193.427/RS, julgamento de 18/08/2026.",
-            "observacao": "Para fatos geradores de 13/11/2019 a 04/05/2022, não se aplica o divisor mínimo de 108 meses; o divisor histórico de 60% também não pode ser transplantado automaticamente para esse período.",
+            "fundamento": (
+                "EC 103/2019, art. 26, § 6º; TNU, Tema 353; STJ, REsp 2.193.427/RS; "
+                "STF, Tema 1.499, RE 1.624.991."
+            ),
+            "observacao": (
+                "Para fatos geradores de 13/11/2019 a 04/05/2022, a TNU (Tema 353) e "
+                "a Segunda Turma do STJ (REsp 2.193.427/RS) afastaram o divisor mínimo. "
+                "Contudo, o STF reconheceu repercussão geral no Tema 1.499 (RE 1.624.991) "
+                "e determinou suspensão nacional dos processos, sem julgamento de mérito "
+                "até a última consulta. O sistema não fixa divisor de 60% ou 108 meses "
+                "como conclusão definitiva; exige revisão jurídica do caso e mantém a RMI bloqueada."
+            ),
         }
     if filiation > DIVISOR_108_ULTIMA_FILIACAO:
         return {
