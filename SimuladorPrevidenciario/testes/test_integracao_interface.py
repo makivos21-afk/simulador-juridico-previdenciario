@@ -1043,3 +1043,68 @@ def test_integracao_mantem_tema_1499_pendente_sem_aplicar_divisor_automaticament
     assert result["memoria_media_100"]["divisor_minimo_meses"] is None
     assert any("Tema 1.499" in item for item in result["avisos"])
     assert result["rmi_disponivel"] is False
+
+def test_integracao_audita_divisor_historico_com_dib_sem_confundir_der_fato_gerador(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+
+    db = Database(tmp_path / "historico60-dib.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Histórico 60", cpf="55566677798",
+        data_nascimento="1960-01-01", sexo="M",
+        der="2018-06-10", dib="2020-03-15",
+        tipo_beneficio="APOSENTADORIA_POR_IDADE",
+        data_fato_gerador="2018-06-10",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2018-06-09', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, "2018-06-10")
+    history = result["divisor_historico_60"]
+
+    assert history["status"] == "PENDENTE_VALIDAR_PERIODO_CONTRIBUTIVO"
+    assert history["data_dib"] == "2020-03-15"
+    assert history["data_fato_gerador"] == "2018-06-10"
+    assert history["periodo_decorrido_meses"] == 309
+    assert result["memoria_media_80"]["divisor_minimo_meses"] is None
+    assert history["divisor_final_meses"] is None
+    assert result["rmi_disponivel"] is False
+
+
+def test_integracao_nao_usa_der_como_dib_na_trilha_historica_60(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+
+    db = Database(tmp_path / "historico60-sem-dib.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente sem DIB", cpf="55566677799",
+        data_nascimento="1960-01-01", sexo="F",
+        der="2018-06-10",
+        tipo_beneficio="APOSENTADORIA_ESPECIAL",
+        data_fato_gerador="2018-06-10",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2018-06-09', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, "2018-06-10")
+
+    assert result["divisor_historico_60"]["status"] == "PENDENTE_DIB"
+    assert result["divisor_historico_60"]["data_dib"] is None
+    assert result["divisor_historico_60"]["periodo_decorrido_meses"] is None
+    assert result["rmi_disponivel"] is False
