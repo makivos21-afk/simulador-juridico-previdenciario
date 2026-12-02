@@ -529,7 +529,7 @@ def test_memoria_media_audita_concomitantes_teto_e_fatores():
         salarios,
         "2020-02-29",
         teto_por_competencia={"2020-01": 25000, "2020-02": 40000},
-        salario_minimo_por_competencia={"2020-01": 104500, "2020-02": 104500},
+        salario_minimo_por_competencia={"2020-01": 25000, "2020-02": 25000},
     )
 
     janeiro, fevereiro = memoria["linhas"]
