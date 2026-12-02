@@ -42,6 +42,7 @@ from typing import Any, Iterable, Optional
 
 APP_VERSION = "2.0.0-etapa2"
 DATE_RE = re.compile(r"\b\d{2}/\d{2}/\d{4}\b")
+DATE_CANDIDATE_RE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{4}\b")
 COMPETENCIA_RE = re.compile(r"(?<![\d/])(0[1-9]|1[0-2])/(19\d{2}|20\d{2})\b")
 MONEY_RE = re.compile(r"(?<![\w/])(?:R\$\s*)?\(?-?\d{1,3}(?:\.\d{3})*,\d{2}\)?|(?<![\w/])(?:R\$\s*)?\(?-?\d+,\d{2}\)?")
 NIT_RE = re.compile(r"\b\d{3}\.?\d{5}\.?\d{2}-?\d\b")
@@ -579,7 +580,7 @@ def _sequence_blocks(text: str) -> list[tuple[int, str]]:
             relations_section_seen = True
         # Ignora títulos repetidos de página, cabeçalhos e numeração de página.
         seq_match = re.match(r"^(\d{1,3})\s+(.+)$", line)
-        starts_sequence = bool(seq_match and (DATE_RE.search(line) or NIT_RE.search(line) or CNPJ_RE.search(line)))
+        starts_sequence = bool(seq_match and (DATE_CANDIDATE_RE.search(line) or NIT_RE.search(line) or CNPJ_RE.search(line)))
         standalone_seq = bool(relations_section_seen and re.fullmatch(r"\d{1,3}", line))
         if starts_sequence or standalone_seq:
             flush()
@@ -613,7 +614,7 @@ def _classify_filiado(text: str) -> Optional[str]:
 
 
 def _parse_relation_block(sequence: int, block: str) -> Optional[Vinculo]:
-    dates = list(DATE_RE.finditer(block))
+    dates = list(DATE_CANDIDATE_RE.finditer(block))
     if not dates:
         return None
     start = _parse_date_br(dates[0].group(0))
@@ -1000,6 +1001,58 @@ def _validate_extracted_records(
     return findings
 
 
+
+def _validate_relation_date_tokens(
+    text: str,
+    vinculos: list[Vinculo],
+) -> list[dict[str, Any]]:
+    """Registra datas impossíveis em blocos de vínculo sem descartar o alerta.
+
+    Uma data inválida no início pode impedir a criação do vínculo; uma data final
+    inválida pode parecer um vínculo em aberto. Em ambos os casos, o texto não é
+    corrigido e o alerta fica no documento CNIS para revisão.
+    """
+    links_by_sequence: dict[int, list[Vinculo]] = {}
+    for link in vinculos:
+        if link.sequencia is not None:
+            links_by_sequence.setdefault(int(link.sequencia), []).append(link)
+
+    findings: list[dict[str, Any]] = []
+    seen: set[tuple[int, tuple[str, ...]]] = set()
+    for sequence, block in _sequence_blocks(text):
+        tokens = [match.group(0) for match in DATE_CANDIDATE_RE.finditer(block)]
+        invalid = [token for token in tokens if _parse_date_br(token) is None]
+        if not invalid:
+            continue
+        key = (int(sequence), tuple(invalid))
+        if key in seen:
+            continue
+        seen.add(key)
+        fields: list[str] = []
+        for index, token in enumerate(tokens):
+            if token not in invalid:
+                continue
+            field_name = "data_inicio" if index == 0 else "data_fim" if index == 1 else "outra_data"
+            if field_name not in fields:
+                fields.append(field_name)
+        message = (
+            f"O registro de vínculo da sequência {sequence} contém data(s) impossível(is) ou inválida(s): "
+            f"{', '.join(invalid)}. Confira o documento original; nenhuma data foi corrigida."
+        )
+        for link in links_by_sequence.get(int(sequence), []):
+            link.avisos_validacao.append(message)
+            link.confianca = "BAIXA"
+        findings.append({
+            "codigo": "DATA_VINCULO_INVALIDA",
+            "severidade": "REVISAO_OBRIGATORIA",
+            "sequencia_cnis": int(sequence),
+            "campos": fields,
+            "datas_invalidas": invalid,
+            "descricao": message,
+        })
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Serviço público do leitor
 # ---------------------------------------------------------------------------
@@ -1021,6 +1074,7 @@ def read_cnis(pdf_path: str | Path) -> CNISResult:
                 item.confianca = "MEDIA"
 
     inconsistencias = _validate_extracted_records(vinculos, remuneracoes)
+    inconsistencias.extend(_validate_relation_date_tokens(text, vinculos))
     warnings = list(extraction_warnings)
     if inconsistencias:
         warnings.append(

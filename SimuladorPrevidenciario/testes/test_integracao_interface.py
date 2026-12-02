@@ -1653,3 +1653,21 @@ def test_detalhe_de_importacao_formata_alertas_e_preserva_valores_alternativos()
     assert "R$ 2.500,00" in formatted
     assert "R$ 2.750,00" in formatted
     assert "sem escolha automática" in formatted
+
+
+
+def test_detalhe_de_importacao_mostra_datas_invalidas_e_campo_afetado() -> None:
+    formatted = cnis_validation_findings_text([
+        {
+            "codigo": "DATA_VINCULO_INVALIDA",
+            "severidade": "REVISAO_OBRIGATORIA",
+            "sequencia_cnis": 2,
+            "campos": ["data_inicio", "data_fim"],
+            "datas_invalidas": ["31/02/2020"],
+            "descricao": "Confira as datas no PDF.",
+        }
+    ])
+    assert "DATA_VINCULO_INVALIDA" in formatted
+    assert "data_inicio" in formatted
+    assert "data_fim" in formatted
+    assert "31/02/2020" in formatted

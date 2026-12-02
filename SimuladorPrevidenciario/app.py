@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.6.0-dev"
+APP_VERSION = "0.6.2-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -231,6 +231,12 @@ def cnis_validation_findings_text(findings: list[dict[str, Any]], limit: int = 8
         values = item.get("valores_centavos")
         if isinstance(values, list) and values:
             details.append("valores preservados: " + ", ".join(money(int(value)) for value in values))
+        date_fields = item.get("campos")
+        if isinstance(date_fields, list) and date_fields:
+            details.append("campos: " + ", ".join(str(value) for value in date_fields))
+        invalid_dates = item.get("datas_invalidas")
+        if isinstance(invalid_dates, list) and invalid_dates:
+            details.append("datas inválidas: " + ", ".join(str(value) for value in invalid_dates))
         context = " | ".join(details)
         prefix = f"[{severity}] {code}"
         if context:

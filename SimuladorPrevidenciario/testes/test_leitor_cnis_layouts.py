@@ -137,3 +137,38 @@ def test_validador_bloqueia_associacao_automatica_quando_sequencia_se_repete() -
     assert all(link.confianca == "BAIXA" for link in links)
     assert salary.confianca == "BAIXA"
     assert salary.avisos_validacao
+
+
+
+def test_auditoria_registra_data_inicial_impossivel_sem_criar_vinculo() -> None:
+    text = (
+        "EXTRATO PREVIDENCIARIO CNIS\\n"
+        "RELACOES PREVIDENCIARIAS\\n"
+        "1 EMPRESA TESTE 31/02/2020 31/12/2020 EMPREGADO"
+    )
+    links = leitor_cnis._parse_vinculos(text)
+    findings = leitor_cnis._validate_relation_date_tokens(text, links)
+
+    assert links == []
+    assert len(findings) == 1
+    assert findings[0]["codigo"] == "DATA_VINCULO_INVALIDA"
+    assert findings[0]["campos"] == ["data_inicio"]
+    assert findings[0]["datas_invalidas"] == ["31/02/2020"]
+
+
+def test_auditoria_registra_data_final_impossivel_e_rebaixa_confianca() -> None:
+    text = (
+        "EXTRATO PREVIDENCIARIO CNIS\\n"
+        "RELACOES PREVIDENCIARIAS\\n"
+        "2 EMPRESA TESTE 01/01/2020 31/02/2020 EMPREGADO CNPJ 12.345.678/0001-99"
+    )
+    links = leitor_cnis._parse_vinculos(text)
+    findings = leitor_cnis._validate_relation_date_tokens(text, links)
+
+    assert len(links) == 1
+    assert links[0].data_inicio == "2020-01-01"
+    assert links[0].data_fim is None
+    assert links[0].confianca == "BAIXA"
+    assert findings[0]["codigo"] == "DATA_VINCULO_INVALIDA"
+    assert findings[0]["campos"] == ["data_fim"]
+    assert links[0].avisos_validacao
