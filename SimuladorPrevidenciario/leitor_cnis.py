@@ -1288,6 +1288,16 @@ def save_to_database(
                     "texto_original": remuneration.texto_original,
                     "confianca_extracao": remuneration.confianca,
                     "avisos_validacao": list(remuneration.avisos_validacao or []),
+                    "codigos_alerta_validacao": [
+                        str(finding.get("codigo"))
+                        for finding in result.inconsistencias
+                        if finding.get("codigo")
+                        and finding.get("sequencia_cnis") == remuneration.sequencia_vinculo
+                        and (
+                            not finding.get("competencia")
+                            or finding.get("competencia") == remuneration.competencia
+                        )
+                    ],
                     "indicadores": remuneration.indicadores,
                     "origem_ocr": bool(result.paginas_ocr),
                 },
