@@ -787,3 +787,66 @@ def test_tema_1499_stf_impede_conclusao_definitiva_sobre_divisor_ec103():
     assert result["divisor_minimo_meses"] is None
     assert "RE 1.624.991" in result["fundamento"]
     assert "suspensão nacional" in result["observacao"]
+
+def test_divisor_historico_60_usa_dib_separada_da_der_e_do_fato_gerador():
+    result = avaliar_divisor_historico_60(
+        "1990-01-01",
+        "2018-06-10",
+        "APOSENTADORIA_POR_IDADE",
+        "2020-03-15",
+    )
+    assert result["status"] == "PENDENTE_VALIDAR_PERIODO_CONTRIBUTIVO"
+    assert result["data_fato_gerador"] == "2018-06-10"
+    assert result["data_dib"] == "2020-03-15"
+    expected_months = (2020 - 1994) * 12 + (3 - 7) + 1
+    assert result["periodo_decorrido_meses"] == expected_months
+    assert result["piso_teorico_60_porcento_meses"] == str(
+        (Decimal(expected_months) * Decimal("0.60")).quantize(Decimal("0.01"))
+    )
+    assert result["divisor_final_meses"] is None
+    assert result["aplicavel"] is False
+
+
+def test_divisor_historico_60_exige_dib_e_nao_reaproveita_der():
+    result = avaliar_divisor_historico_60(
+        "1990-01-01",
+        "2018-06-10",
+        "APOSENTADORIA_ESPECIAL",
+        None,
+    )
+    assert result["status"] == "PENDENTE_DIB"
+    assert result["periodo_decorrido_meses"] is None
+    assert result["piso_teorico_60_porcento_meses"] is None
+    assert "não a DER" in result["observacao"]
+
+
+def test_divisor_historico_60_exige_especie_historica_explicita():
+    result = avaliar_divisor_historico_60(
+        "1990-01-01",
+        "2018-06-10",
+        "APOSENTADORIA_PROGRAMADA",
+        "2019-01-01",
+    )
+    assert result["status"] == "PENDENTE_TIPO_BENEFICIO"
+    assert result["divisor_final_meses"] is None
+
+
+def test_divisor_historico_60_nao_se_aplica_a_filiacao_apos_28_11_1999():
+    result = avaliar_divisor_historico_60(
+        "1999-11-29",
+        "2010-01-01",
+        "APOSENTADORIA_POR_IDADE",
+        "2018-01-01",
+    )
+    assert result["status"] == "NAO_APLICAVEL_FILIAÇÃO_POSTERIOR_LEI9876"
+
+
+def test_divisor_historico_60_mantem_limite_ec103_em_pendencia():
+    result = avaliar_divisor_historico_60(
+        "1990-01-01",
+        "2019-11-13",
+        "APOSENTADORIA_POR_IDADE",
+        "2020-01-01",
+    )
+    assert result["status"] == "PENDENTE_LIMITE_EC103"
+    assert result["divisor_final_meses"] is None
