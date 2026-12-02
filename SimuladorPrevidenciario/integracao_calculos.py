@@ -19,6 +19,7 @@ from motor_calculo import (
     Segurado,
     avaliar_regras,
     memoria_media_beneficio,
+    avaliar_divisor_minimo_108,
     carencia_meses,
     dias_contribuicao,
     fim_mes_anterior,
@@ -664,6 +665,22 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         )
     # A memória separa a média geral (100%) do cálculo histórico de direito
     # adquirido (80%), mantendo fatores e tetos ausentes como pendências.
+    divisor_minimo_108 = avaliar_divisor_minimo_108(
+        confirmed_first_affiliation,
+        client.get("data_fato_gerador"),
+        client.get("tipo_beneficio"),
+    )
+    if divisor_minimo_108["status"].startswith("PENDENTE_"):
+        warnings.append(
+            "Divisor mínimo de 108 meses não avaliado: "
+            + str(divisor_minimo_108["observacao"])
+        )
+    elif divisor_minimo_108["aplicavel"]:
+        warnings.append(
+            "Divisor mínimo de 108 meses aplicável à média: "
+            "o denominador da memória de 100% não será inferior a 108."
+        )
+
     memoria_media_100 = memoria_media_beneficio(
         salaries,
         pbc_fim,
@@ -671,6 +688,10 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         teto_por_competencia=ceilings,
         salario_minimo_por_competencia=minimums,
         pbc_habilitado=pbc_media_habilitada,
+        divisor_minimo_meses=(
+            divisor_minimo_108["divisor_minimo_meses"]
+            if divisor_minimo_108["aplicavel"] else None
+        ),
     )
     fim_pbc_80 = min(pbc_fim, "2019-10-31")
     memoria_media_80 = memoria_media_beneficio(
@@ -710,6 +731,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "regras": rules,
         "memoria_media_100": memoria_media_100,
         "memoria_media_80": memoria_media_80,
+        "divisor_minimo_108": divisor_minimo_108,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
         "avisos": warnings,
