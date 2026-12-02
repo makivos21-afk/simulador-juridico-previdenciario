@@ -463,22 +463,52 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append(f"{pending_links} vínculo(s) marcados C, mas ainda pendentes de revisão documental, foram mantidos fora da contagem.")
 
     first_affiliation = min(first_dates) if first_dates else None
-    confirmed_salary_months = [
-        r["competencia"] for r in all_salaries
-        if r.get("status_validacao") == "REVISADO" and not r.get("descartar")
-        and not r.get("salario_contribuicao_ausente") and r.get("competencia")
-    ]
-    if not confirmed_first_dates and confirmed_salary_months:
-        confirmed_first_dates.append(min(confirmed_salary_months) + "-01")
-    confirmed_first_affiliation = min(confirmed_first_dates) if confirmed_first_dates else None
+    earliest_confirmed_link = (
+        min(confirmed_first_dates) if confirmed_first_dates else None
+    )
+    # Competência salarial, mesmo revisada, não comprova a data da primeira
+    # filiação. E um vínculo mais antigo ainda pendente impede concluir que
+    # uma data posterior revisada seja efetivamente a primeira filiação.
+    if (
+        first_affiliation
+        and earliest_confirmed_link
+        and earliest_confirmed_link == first_affiliation
+    ):
+        confirmed_first_affiliation = earliest_confirmed_link
+    else:
+        confirmed_first_affiliation = None
+
+    has_reviewed_salary_months = any(
+        r.get("status_validacao") == "REVISADO"
+        and not r.get("descartar")
+        and not r.get("salario_contribuicao_ausente")
+        and r.get("competencia")
+        for r in all_salaries
+    )
     if first_affiliation:
         warnings.append(f"Primeira filiação extraída dos registros: {first_affiliation}. Confira se o CNIS/documentos anteriores estão completos.")
         if not confirmed_first_affiliation:
-            warnings.append("A primeira filiação ainda não foi confirmada como revisada. Para segurado homem, a prévia adota 20 anos na regra permanente até confirmação documental da filiação anterior à reforma.")
-        elif confirmed_first_affiliation != first_affiliation:
-            warnings.append(f"Primeira filiação confirmada para uso na regra permanente: {confirmed_first_affiliation}; há registro mais antigo ainda não revisado.")
+            warnings.append(
+                "Primeira filiação não confirmada: há vínculo mais antigo não revisado "
+                "ou não existe vínculo revisado que confirme a primeira data. Salários "
+                "ou competências isoladas, mesmo revisados, não comprovam a primeira filiação. "
+                "Para regras que dependem desse marco, o motor mantém a hipótese conservadora."
+            )
+        else:
+            warnings.append(
+                f"Primeira filiação confirmada por vínculo revisado: {confirmed_first_affiliation}. "
+                "Confira se CNIS e documentos anteriores estão completos."
+            )
     else:
-        warnings.append("Não foi possível identificar automaticamente a primeira filiação; revise os períodos do CNIS e documentos anteriores.")
+        warnings.append(
+            "Não foi possível identificar automaticamente a primeira filiação por vínculo. "
+            "Revise os períodos do CNIS e documentos anteriores."
+        )
+        if has_reviewed_salary_months:
+            warnings.append(
+                "Há remunerações revisadas, mas uma competência salarial isolada não "
+                "comprova a data da primeira filiação ao RGPS."
+            )
 
     salaries: list[Salario] = []
     pending_salaries = 0
