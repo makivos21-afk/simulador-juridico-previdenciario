@@ -1754,7 +1754,7 @@ class PrevidenciarioApp:
         messagebox.showinfo(
             "Tábua oficial importada",
             f"Fonte HTTPS oficial confirmada. Foram gravadas {result['registros_importados']} "
-            f"idades da tábua IBGE {result['ano_tabu']}.\\nSHA-256: {result['sha256']}\\n\\n"
+            f"idades da tábua IBGE {result['ano_tabu']}.\nSHA-256: {result['sha256']}\n\n"
             "A metodologia de idade no fator previdenciário e a homologação da modalidade "
             "ainda precisam ser concluídas; a RMI continua bloqueada.",
             parent=self.root,
@@ -1783,7 +1783,7 @@ class PrevidenciarioApp:
         messagebox.showwarning(
             "Tábua importada — fonte pendente",
             f"Foram lidas {result['registros_importados']} idades e registrado o "
-            f"SHA-256 {result['sha256']}.\\n\\n"
+            f"SHA-256 {result['sha256']}.\n\n"
             "Como o arquivo foi escolhido manualmente, a origem não foi confirmada "
             "pelo aplicativo. Essa série fica pendente e NÃO pode ser usada no fator. "
             "Use a opção de download direto do IBGE para verificar a fonte.",
@@ -1821,7 +1821,7 @@ class PrevidenciarioApp:
         messagebox.showinfo(
             "Tábua importada",
             f"Foram importadas {result['registros_importados']} idades da tábua "
-            f"unissex IBGE {result['ano_tabu']}.\\nSHA-256: {result['sha256']}\\n\\n"
+            f"unissex IBGE {result['ano_tabu']}.\nSHA-256: {result['sha256']}\n\n"
             "A expectativa de sobrevida ainda depende da validação da metodologia "
             "da idade no fator previdenciário. A RMI continua bloqueada.",
             parent=self.root,
@@ -2346,13 +2346,13 @@ class PrevidenciarioApp:
                 )
                 messagebox.showinfo(
                     "Comparação exportada",
-                    f"Relatório comparativo preliminar criado em:\\n{saved}\\n\\nA média/RMI não é projetada nesta comparação.",
+                    f"Relatório comparativo preliminar criado em:\n{saved}\n\nA média/RMI não é projetada nesta comparação.",
                     parent=window,
                 )
             except Exception as exc:
                 messagebox.showerror(
                     "Falha ao exportar comparação",
-                    f"Não foi possível gerar o PDF.\\n\\n{type(exc).__name__}: {exc}",
+                    f"Não foi possível gerar o PDF.\n\n{type(exc).__name__}: {exc}",
                     parent=window,
                 )
 
@@ -2712,7 +2712,7 @@ class PrevidenciarioApp:
                     if item.get("carencia_requer_conferencia_data_requerimento")
                     else "Carência: não sugerida automaticamente por esta triagem."
                 )
-                + "\\nNenhum dia ou mês foi incorporado automaticamente ao cálculo."
+                + "\nNenhum dia ou mês foi incorporado automaticamente ao cálculo."
             )
             detail.configure(state="normal")
             detail.delete("1.0", "end")

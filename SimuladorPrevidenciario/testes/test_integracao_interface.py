@@ -1364,7 +1364,7 @@ def test_relatorio_pdf_comparacao_cenarios_mostra_dados_e_premissas(tmp_path: Pa
     saved = gerar_relatorio_comparacao_cenarios(comparison, output, "Cliente Teste")
     assert saved.exists()
     with fitz.open(saved) as document:
-        content = "\\n".join(page.get_text() for page in document)
+        content = " ".join(" ".join(page.get_text().split()) for page in document)
 
     assert "Relatório comparativo de cenários previdenciários" in content
     assert "Cliente: Cliente Teste" in content
