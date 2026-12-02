@@ -264,6 +264,10 @@ def test_relatorio_pdf_preliminar_e_exportado_com_alerta_de_rmi(tmp_path: Path) 
     assert "O INPC é uma série estatística mensal" in content
     assert "bases históricas de INPC" not in content
     assert "planalto.gov.br" in content
+    assert "Memória de cálculo da média salarial por competência" in content
+    assert "Média do PBC — 100% das competências válidas" in content
+    assert "Média histórica — seleção dos 80% maiores salários" in content
+    assert "Nenhuma remuneração válida foi localizada" in content
 
 
 
@@ -623,3 +627,71 @@ def test_status_ocr_distingue_sucesso_falha_e_nao_necessario() -> None:
         ["Falha no OCR da página 3: erro no modelo."],
         [2, 3],
     ) == "OCR concluído nas páginas 2; não concluído nas páginas 3. Confira os avisos."
+
+def test_relatorio_pdf_exibe_memoria_mensal_da_media(monkeypatch, tmp_path: Path) -> None:
+    import fitz
+    import gerador_pdf
+
+    db = Database(tmp_path / "memoria.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Memória",
+        cpf="55566677789",
+        data_nascimento="1965-04-23",
+        sexo="M",
+        der="2027-01-01",
+    )
+    original_analyze = gerador_pdf.analisar_cliente
+
+    def analyze_with_memory(database, selected_id):
+        result = original_analyze(database, selected_id)
+        result["memoria_media_100"] = {
+            "percentil": "100",
+            "status": "CALCULAVEL_PARA_CONFERENCIA",
+            "quantidade_competencias": 2,
+            "quantidade_selecionadas": 2,
+            "media_previa_centavos": 31750,
+            "linhas": [
+                {
+                    "competencia": "2020-01",
+                    "quantidade_lancamentos": 2,
+                    "salarios_concomitantes_centavos": 30000,
+                    "salario_minimo_centavos": 25000,
+                    "teto_historico_centavos": 25000,
+                    "fator_correcao": "1.10000000",
+                    "salario_corrigido_centavos": 27500,
+                    "incluida_na_media": True,
+                    "pendencias": [],
+                },
+                {
+                    "competencia": "2020-02",
+                    "quantidade_lancamentos": 1,
+                    "salarios_concomitantes_centavos": 30000,
+                    "salario_minimo_centavos": 25000,
+                    "teto_historico_centavos": 40000,
+                    "fator_correcao": "1.20000000",
+                    "salario_corrigido_centavos": 36000,
+                    "incluida_na_media": True,
+                    "pendencias": [],
+                },
+            ],
+            "pendencias": [],
+            "ignoradas": [],
+            "observacao": "Memória técnica para conferência.",
+        }
+        return result
+
+    monkeypatch.setattr(gerador_pdf, "analisar_cliente", analyze_with_memory)
+    output = gerador_pdf.gerar_relatorio_previdenciario(
+        db, client_id, tmp_path / "relatorio-memoria.pdf"
+    )
+
+    with fitz.open(output) as pdf:
+        content = "\n".join(page.get_text() for page in pdf)
+    assert "2020-01" in content
+    assert "2020-02" in content
+    assert "1.10000000" in content
+    assert "R$ 275,00" in content
+    assert "R$ 360,00" in content
+    assert "Média matemática prévia" in content
+    assert "não equivale a RMI" in content

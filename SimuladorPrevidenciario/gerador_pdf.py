@@ -79,6 +79,8 @@ def _styles() -> dict[str, ParagraphStyle]:
         "small": ParagraphStyle("PrevSmall", parent=base["BodyText"], fontName=FONT, fontSize=7.2, leading=9.5, textColor=MUTED, spaceAfter=3, wordWrap="CJK"),
         "table": ParagraphStyle("PrevTable", parent=base["BodyText"], fontName=FONT, fontSize=7.1, leading=9, textColor=colors.HexColor("#27364B")),
         "table_bold": ParagraphStyle("PrevTableBold", parent=base["BodyText"], fontName=FONT_BOLD, fontSize=7.1, leading=9, textColor=NAVY),
+        "micro": ParagraphStyle("PrevMicro", parent=base["BodyText"], fontName=FONT, fontSize=5.8, leading=7.2, textColor=colors.HexColor("#27364B"), wordWrap="CJK"),
+        "micro_bold": ParagraphStyle("PrevMicroBold", parent=base["BodyText"], fontName=FONT_BOLD, fontSize=5.8, leading=7.2, textColor=NAVY, wordWrap="CJK"),
         "white": ParagraphStyle("PrevWhite", parent=base["BodyText"], fontName=FONT_BOLD, fontSize=8, leading=10, textColor=colors.white),
         "callout": ParagraphStyle("PrevCallout", parent=base["BodyText"], fontName=FONT_BOLD, fontSize=8.4, leading=12, textColor=colors.HexColor("#7A5612")),
         "center": ParagraphStyle("PrevCenter", parent=base["BodyText"], fontName=FONT, fontSize=7.4, leading=9, alignment=TA_CENTER, textColor=MUTED),
@@ -101,6 +103,133 @@ def _header_footer(canvas, doc) -> None:
     canvas.drawString(18 * mm, 10 * mm, "SIMULADOR JURÍDICO PREVIDENCIÁRIO • RELATÓRIO PRELIMINAR")
     canvas.drawRightString(width - 18 * mm, 10 * mm, f"Página {doc.page}")
     canvas.restoreState()
+
+
+
+def _fmt_money_cents(value: Any) -> str:
+    if value is None:
+        return "—"
+    amount = int(value) / 100
+    return "R$ " + f"{amount:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _append_salary_memory(
+    story: list[Any],
+    title: str,
+    memory: dict[str, Any] | None,
+    styles: dict[str, ParagraphStyle],
+) -> None:
+    """Acrescenta ao PDF a trilha mensal da média, inclusive quando bloqueada."""
+    memory = memory if isinstance(memory, dict) else {}
+    status = str(memory.get("status") or "NÃO DISPONÍVEL")
+    percentil = str(memory.get("percentil") or "—")
+    count = int(memory.get("quantidade_competencias") or 0)
+    selected = int(memory.get("quantidade_selecionadas") or 0)
+    average = memory.get("media_previa_centavos")
+    average_text = _fmt_money_cents(average) if average is not None else "não calculada"
+
+    story.append(_p(escape(title), styles["section"]))
+    status_color = GREEN_BG if status == "CALCULAVEL_PARA_CONFERENCIA" else AMBER_BG
+    summary = (
+        f"<b>Status:</b> {escape(status)} &nbsp; "
+        f"<b>Percentil:</b> {escape(percentil)}% &nbsp; "
+        f"<b>Competências:</b> {count} &nbsp; "
+        f"<b>Selecionadas:</b> {selected} &nbsp; "
+        f"<b>Média matemática prévia:</b> {escape(average_text)}"
+    )
+    summary_table = Table(
+        [[_p(summary, styles["body"])]],
+        colWidths=[174 * mm],
+        style=TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), status_color),
+            ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+            ("LEFTPADDING", (0, 0), (-1, -1), 7),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]),
+    )
+    story.extend([summary_table, Spacer(1, 1.5 * mm)])
+
+    rows = list(memory.get("linhas") or [])
+    if rows:
+        header = [
+            "COMPETÊNCIA", "LANÇ.", "SOMA CONCOMITANTE", "MÍNIMO", "TETO HIST.",
+            "FATOR MPS", "CORRIGIDO", "NA MÉDIA", "PENDÊNCIA",
+        ]
+        table_rows = [[_p(label, styles["micro_bold"]) for label in header]]
+        for item in rows:
+            issues = item.get("pendencias") or []
+            included = item.get("incluida_na_media")
+            included_label = (
+                "SIM" if included is True
+                else "NÃO" if included is False
+                else "PENDENTE"
+            )
+            factor = item.get("fator_correcao")
+            table_rows.append([
+                _p(escape(str(item.get("competencia") or "—")), styles["micro"]),
+                _p(str(item.get("quantidade_lancamentos") or 0), styles["micro"]),
+                _p(_fmt_money_cents(item.get("salarios_concomitantes_centavos")), styles["micro"]),
+                _p(_fmt_money_cents(item.get("salario_minimo_centavos")), styles["micro"]),
+                _p(_fmt_money_cents(item.get("teto_historico_centavos")), styles["micro"]),
+                _p(escape(str(factor)) if factor is not None else "ausente", styles["micro"]),
+                _p(_fmt_money_cents(item.get("salario_corrigido_centavos")), styles["micro"]),
+                _p(included_label, styles["micro"]),
+                _p(escape(" ".join(str(x) for x in issues)) if issues else "—", styles["micro"]),
+            ])
+        detail_table = Table(
+            table_rows,
+            colWidths=[14 * mm, 9 * mm, 24 * mm, 20 * mm, 22 * mm, 20 * mm, 24 * mm, 14 * mm, 27 * mm],
+            repeatRows=1,
+            splitByRow=1,
+        )
+        detail_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+            ("INNERGRID", (0, 0), (-1, -1), 0.25, BORDER),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, PALE]),
+        ]))
+        story.extend([detail_table, Spacer(1, 1.5 * mm)])
+    else:
+        story.append(_p(
+            "Nenhuma remuneração válida foi localizada para compor a memória deste recorte.",
+            styles["small"],
+        ))
+
+    pending = list(memory.get("pendencias") or [])
+    if pending:
+        story.append(_p("Pendências que impedem a média:", styles["table_bold"]))
+        for issue in pending[:30]:
+            story.append(_p("• " + escape(str(issue)), styles["small"]))
+        if len(pending) > 30:
+            story.append(_p(f"Mais {len(pending) - 30} pendências registradas na memória.", styles["small"]))
+
+    ignored = list(memory.get("ignoradas") or [])
+    if ignored:
+        story.append(_p(
+            f"Registros fora do recorte/da seleção: {len(ignored)}. "
+            "As competências e motivos permanecem registrados no histórico do planejamento.",
+            styles["small"],
+        ))
+        for item in ignored[:20]:
+            story.append(_p(
+                f"• {escape(str(item.get('competencia') or '—'))}: "
+                f"{escape(str(item.get('motivo') or 'motivo não informado'))}",
+                styles["small"],
+            ))
+        if len(ignored) > 20:
+            story.append(_p(f"Mais {len(ignored) - 20} registros ignorados não exibidos nesta página.", styles["small"]))
+
+    if memory.get("observacao"):
+        story.append(_p(escape(str(memory["observacao"])), styles["small"]))
+    story.append(Spacer(1, 3 * mm))
 
 
 def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: str | Path) -> Path:
@@ -341,6 +470,28 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
         f"descartadas: {int(salary_stats['descartadas'] or 0)}.", styles["small"]
     ))
 
+    story.append(PageBreak())
+    story.append(_p("Memória de cálculo da média salarial por competência", styles["section"]))
+    story.append(_p(
+        "Demonstrativo de conferência: as remunerações concomitantes são agregadas por competência, "
+        "comparadas ao teto histórico e atualizadas pelo fator MPS da referência. Competências sem dado "
+        "oficial ou com pendência ficam identificadas; média prévia não equivale a RMI nem a cálculo homologado.",
+        styles["body"],
+    ))
+    _append_salary_memory(
+        story,
+        "Média do PBC — 100% das competências válidas",
+        result.get("memoria_media_100"),
+        styles,
+    )
+    _append_salary_memory(
+        story,
+        "Média histórica — seleção dos 80% maiores salários",
+        result.get("memoria_media_80"),
+        styles,
+    )
+
+    story.append(PageBreak())
     story.append(_p("Pendências, limitações e alertas", styles["section"]))
     warnings = list(result["avisos"])
 
