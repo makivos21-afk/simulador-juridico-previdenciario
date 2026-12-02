@@ -1,0 +1,65 @@
+name: Validar tábua oficial IBGE 2025
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - feature/tabua-ibge-rgps-unisex
+    paths:
+      - "SimuladorPrevidenciario/importador_tabua_ibge.py"
+      - "SimuladorPrevidenciario/database.py"
+      - ".github/workflows/validate-ibge-tabua.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Obter código
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependência XLSX
+        run: python -m pip install "openpyxl>=3.1.5"
+
+      - name: Baixar e validar tábua real do IBGE
+        working-directory: SimuladorPrevidenciario
+        run: |
+          python - <<'PY'
+          from decimal import Decimal
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          from database import Database
+          from importador_tabua_ibge import baixar_e_importar_tabua_ibge_rgps
+
+          with TemporaryDirectory(prefix="validacao_ibge_rgps_") as temp_dir:
+              database = Database(Path(temp_dir) / "validacao.sqlite3")
+              database.initialize(seed=False)
+              result = baixar_e_importar_tabua_ibge_rgps(database, timeout=30)
+
+              assert result["fonte_verificada"] is True
+              assert result["status"] == "COMPLETO_NO_PERIODO_DECLARADO"
+              assert result["registros_importados"] == 81
+              expectation = database.get_expectativa_sobrevida_rgps(2025, 60)
+              assert expectation is not None and expectation > Decimal("0")
+
+              with database.connection() as conn:
+                  count = conn.execute(
+                      "SELECT COUNT(*) FROM tabua_mortalidade_rgps WHERE ano_tabu=2025"
+                  ).fetchone()[0]
+              assert count == 81
+
+              print("Tábua oficial IBGE 2025 validada com sucesso.")
+              print(f"Idades importadas: {count} (0 a 80)")
+              print(f"Expectativa de sobrevida aos 60 anos: {expectation}")
+              print(f"SHA-256: {result['sha256']}")
+          PY
