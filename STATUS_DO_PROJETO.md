@@ -14,7 +14,7 @@ Atualizado em 01/12/2026. Este documento distingue código existente, validaçã
 - Interface desktop para clientes, vínculos, competências, documentos, fontes e prévia de planejamento.
 - Seleção conservadora de vínculos C e remunerações revisadas.
 - Registro de alíquotas, categorias e planos de contribuição; simulação nominal de diferença de 5%/11% para 20%, sem encargos nem validação de elegibilidade.
-- Regras urbanas gerais preliminares e parâmetros anuais de transição com fontes cadastradas.
+- Regras urbanas gerais preliminares e parâmetros anuais de transição com fontes cadastradas, incluindo a separação entre a transição etária do art. 18 (filiação até 12/11/2019, idade feminina progressiva de 60 a 62 anos e 15 anos de contribuição para ambos os sexos) e a regra permanente do art. 19 (primeira filiação pós-Reforma confirmada; 15 anos para mulher e 20 para homem). O cronograma do art. 18 é parametrizado separadamente e coberto por testes de 2020 a 2026.
 - O motor `0.5.0` exige piso previdenciário e teto RGPS oficiais na competência da DIB para exibir qualquer RMI; sem um dos valores, a RMI permanece bloqueada. Quando disponíveis, o resultado é limitado entre o piso e o teto do benefício da DIB. O coeficiente do art. 26, § 2º, aplica 60% + 2 pontos percentuais por ano excedente sem limitador interno artificial de 100% nas hipóteses abrangidas, incluindo regras dos arts. 15, 16, 18 e 19; para mulheres do RGPS, o § 5º fixa o excedente a partir de 15 anos. O resultado final continua limitado pelo teto RGPS da DIB. Os valores oficiais usados ficam registrados na prévia para auditoria. Fundamento: EC 103/2019, art. 26, §§ 1º, 2º e 5º (https://www.planalto.gov.br/ccivil_03/constituicao/emendas/emc/emc103.htm), e Lei 8.213/1991, art. 33, para os limites mínimo e máximo da renda mensal (https://www.planalto.gov.br/ccivil_03/leis/l8213compilado.htm).
 - Catálogo normativo e jurisprudencial versionado, com situação de homologação; atualização da regra especial permanente conforme ADI 6.309 (idade mínima declarada inconstitucional, embargos pendentes).
 - Séries históricas mensais de teto RGPS (07/1994–12/2026, 390 competências) e salário mínimo (11/2019–12/2026, 86 competências), com vigência, fonte e fundamento registrados.
@@ -44,7 +44,7 @@ Instalador Windows 0.5.0-dev: a execução `46757744844` gerou o artefato `insta
 
 - RMI e correção monetária histórica completa por competência.
 - Fator previdenciário ligado à tábua oficial integral e aos parâmetros legais por DER.
-- Direito adquirido completo, 85/95 histórico e transições com todos os requisitos e exceções.
+- Direito adquirido completo, 85/95 histórico, pedágio de 50% com fator previdenciário e transições com todas as exceções; a transição etária do art. 18 e a regra permanente do art. 19 agora estão separadas na prévia urbana geral, mas ainda exigem homologação matemática e documental integral.
 - Professor, aposentadoria especial, PcD, rural/híbrida e incapacidade como módulos completos de cálculo; a ADI 6.309 e os embargos pendentes exigem acompanhamento específico para o regime especial.
 - Complementação/agrupamento abaixo do mínimo com atualização, juros/multa e validação legal; descarte com revalidação; DIB e atrasados. A soma mensal de remunerações concomitantes para carência/média está implementada de forma preliminar, ainda sem homologação do cálculo integral.
 - Série INPC completa no banco local, após geração/importação e conferência do pacote.

@@ -294,6 +294,16 @@ def _progressive_age(sexo: str, ano: int) -> Decimal:
     return min(base, inicio + Decimal("0.5") * Decimal(max(0, ano - 2019)))
 
 
+def _age_transition_art18(sexo: str, ano: int) -> Decimal:
+    """Idade mínima da transição etária do art. 18 da EC 103/2019 (RGPS)."""
+    if sexo == "F":
+        return min(
+            Decimal("62"),
+            Decimal("60") + Decimal("0.5") * Decimal(max(0, ano - 2019)),
+        )
+    return Decimal("65")
+
+
 def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[Salario], der: str,
                    salario_minimo_por_competencia: Optional[dict[str,int]]=None,
                    expectativa_sobrevida: Optional[Decimal]=None,
@@ -374,6 +384,10 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     filiado_ate_reforma = bool(
         segurado.primeira_filiacao
         and _d(segurado.primeira_filiacao) < REFORMA
+    )
+    filiado_pos_reforma_confirmado = bool(
+        segurado.primeira_filiacao
+        and _d(segurado.primeira_filiacao) >= REFORMA
     )
     filiacao_transitoria_obs = [] if filiado_ate_reforma else [
         "Não foi confirmada filiação ao RGPS até 12/11/2019. As regras de transição e o direito adquirido não podem ser marcados como preenchidos sem essa comprovação."
@@ -595,19 +609,40 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         [f"Tempo faltante em 12/11/2019: {faltava:.4f} anos; adicional de 100% do período faltante.", f"Idade mínima: {idade_ped100} anos; coeficiente de 100% da média corrigida."] + filiacao_transitoria_obs,
     )
 
-    idade_perm = Decimal(62 if sexo == "F" else 65)
-    filiado_antes = filiado_ate_reforma
-    tempo_perm = Decimal(15 if sexo == "F" or filiado_antes else 20)
+    idade_art18 = _age_transition_art18(sexo, ano_der)
     add(
-        "Regra permanente — aposentadoria urbana por idade",
-        _meets_minimum_age(segurado.nascimento, der, idade_perm) and anos >= tempo_perm and car >= 180,
+        f"Transição — aposentadoria por idade (art. 18, {ano_der})",
+        filiado_ate_reforma
+        and _meets_minimum_age(segurado.nascimento, der, idade_art18)
+        and anos >= Decimal("15")
+        and car >= 180,
         media100,
         coeficiente_ec103(dias, sexo),
         None,
         [
-            f"Tempo mínimo adotado: {tempo_perm} anos; primeira filiação anterior à reforma: {'sim' if filiado_antes else 'não identificada/Posterior'}; carência mínima: 180 meses.",
-            "Coeficiente do art. 26, §§ 2º e 5º, sem limitador artificial de 100%; o resultado final respeita o teto RGPS da DIB.",
-        ],
+            f"Idade mínima no ano de {ano_der}: {idade_art18} anos; tempo mínimo: 15 anos; carência: 180 meses.",
+            "Exige filiação ao RGPS até 12/11/2019 confirmada por vínculo revisado. A idade feminina aumenta 6 meses por ano desde 2020 até 62 anos.",
+        ] + filiacao_transitoria_obs,
+    )
+
+    idade_perm = Decimal(62 if sexo == "F" else 65)
+    tempo_perm = Decimal(15 if sexo == "F" else 20)
+    permanente_obs = [] if filiado_pos_reforma_confirmado else [
+        "A regra permanente do art. 19 exige primeira filiação ao RGPS após 12/11/2019 documentalmente confirmada; sem essa prova, a regra não é marcada como preenchida."
+    ]
+    add(
+        "Regra permanente — aposentadoria urbana por idade (art. 19)",
+        filiado_pos_reforma_confirmado
+        and _meets_minimum_age(segurado.nascimento, der, idade_perm)
+        and anos >= tempo_perm
+        and car >= 180,
+        media100,
+        coeficiente_ec103(dias, sexo),
+        None,
+        [
+            f"Idade mínima: {idade_perm} anos; tempo mínimo: {tempo_perm} anos; carência: 180 meses.",
+            "Coeficiente do art. 26, §§ 2º e 5º, sem limitador artificial de 100%; a renda mensal final respeita o teto RGPS da DIB.",
+        ] + permanente_obs,
     )
 
     if expectativa_sobrevida is None:

@@ -27,7 +27,7 @@ def test_regras_retorna_cenarios():
 
 
 def test_tabelas_de_transicao_sao_dinamicas_ate_2027():
-    from motor_calculo import _points_requirement, _progressive_age
+    from motor_calculo import _points_requirement, _progressive_age, _age_transition_art18
     assert _points_requirement('F', 2026) == Decimal('93')
     assert _points_requirement('M', 2026) == Decimal('103')
     assert _points_requirement('F', 2027) == Decimal('94')
@@ -36,6 +36,12 @@ def test_tabelas_de_transicao_sao_dinamicas_ate_2027():
     assert _progressive_age('M', 2026) == Decimal('64.5')
     assert _progressive_age('F', 2027) == Decimal('60.0')
     assert _progressive_age('M', 2027) == Decimal('65')
+    assert _age_transition_art18('F', 2020) == Decimal('60.5')
+    assert _age_transition_art18('F', 2021) == Decimal('61.0')
+    assert _age_transition_art18('F', 2022) == Decimal('61.5')
+    assert _age_transition_art18('F', 2023) == Decimal('62')
+    assert _age_transition_art18('F', 2026) == Decimal('62')
+    assert _age_transition_art18('M', 2026) == Decimal('65')
 
 
 def test_pontos_consideram_fracao_de_idade_e_rmi_nao_sai_sem_indice():
@@ -103,6 +109,7 @@ def test_regras_transitorias_nao_concedem_elegibilidade_sem_primeira_filiacao_co
         "Direito adquirido — aposentadoria por idade",
         "Transição — pontos (2026)",
         "Transição — idade mínima progressiva (2026)",
+        "Transição — aposentadoria por idade (art. 18, 2026)",
         "Transição — pedágio de 50%",
         "Transição — pedágio de 100%",
     }
@@ -132,8 +139,62 @@ def test_filiacao_pre_reforma_mantem_avaliacao_das_transicoes():
 
     pontos = next(r for r in resultados if r.regra == "Transição — pontos (2026)")
     progressiva = next(r for r in resultados if r.regra == "Transição — idade mínima progressiva (2026)")
+    art18 = next(r for r in resultados if "aposentadoria por idade (art. 18" in r.regra)
+    permanente = next(r for r in resultados if "art. 19" in r.regra)
     assert pontos.elegivel
     assert progressiva.elegivel
+    assert art18.elegivel
+    assert not permanente.elegivel
+
+
+def test_art18_concede_transicao_por_idade_a_filiado_pre_reforma_com_15_anos():
+    pessoa = Segurado("1960-01-01", "M", "1980-01-01")
+    periodos = [Periodo("1980-01-01", "1995-01-01")]
+    salarios = []
+    year, month = 1980, 1
+    for _ in range(180):
+        salarios.append(Salario(f"{year:04d}-{month:02d}", 150000))
+        month += 1
+        if month == 13:
+            month = 1
+            year += 1
+
+    resultados = avaliar_regras(
+        pessoa,
+        periodos,
+        salarios,
+        "2026-12-01",
+    )
+    art18 = next(r for r in resultados if "aposentadoria por idade (art. 18" in r.regra)
+    permanente = next(r for r in resultados if "art. 19" in r.regra)
+
+    assert art18.elegivel
+    assert art18.tempo_dias >= 15 * 365
+    assert not permanente.elegivel
+    assert art18.rmi_centavos is None  # Sem fatores oficiais, a RMI permanece bloqueada.
+
+
+def test_regra_permanente_art19_exige_filiacao_confirmada_posterior_a_reforma():
+    pessoa = Segurado("2000-01-01", "M", "2020-01-01")
+    periodos = [Periodo("2020-01-01", "2066-12-01")]
+    salarios = _serie_mensal_salarios(2020, 1, 563, 200_000)
+    minimos = {item.competencia: 150_000 for item in salarios}
+    tetos_historicos = {item.competencia: 500_000 for item in salarios}
+
+    resultados = avaliar_regras(
+        pessoa,
+        periodos,
+        salarios,
+        "2066-12-01",
+        salario_minimo_por_competencia=minimos,
+        teto_por_competencia=tetos_historicos,
+        piso_beneficio_centavos=100_000,
+        teto_beneficio_centavos=800_000,
+    )
+    permanente = next(r for r in resultados if "art. 19" in r.regra)
+    art18 = next(r for r in resultados if "aposentadoria por idade (art. 18" in r.regra)
+    assert permanente.elegivel
+    assert not art18.elegivel
 
 
 def test_carencia_soma_salarios_concomitantes_e_conta_competencia_unica():
