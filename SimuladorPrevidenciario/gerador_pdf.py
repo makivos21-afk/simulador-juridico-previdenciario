@@ -482,6 +482,17 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
         "oficial ou com pendência ficam identificadas; média prévia não equivale a RMI nem a cálculo homologado.",
         styles["body"],
     ))
+    divisor_info = result.get("divisor_minimo_108") or {}
+    divisor_status = str(divisor_info.get("status") or "NÃO AVALIADO")
+    divisor_value = divisor_info.get("divisor_minimo_meses")
+    divisor_description = (
+        f"Divisor mínimo de 108 meses: {divisor_status}. "
+        f"Tipo: {divisor_info.get('tipo_beneficio') or 'não informado'}. "
+        f"Fato gerador: {divisor_info.get('data_fato_gerador') or 'não informado'}."
+    )
+    story.append(_p(escape(divisor_description), styles["body"]))
+    if divisor_info.get("observacao"):
+        story.append(_p(escape(str(divisor_info["observacao"])), styles["small"]))
     _append_salary_memory(
         story,
         "Média do PBC — 100% das competências válidas",
