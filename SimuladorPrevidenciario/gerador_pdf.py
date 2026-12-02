@@ -250,6 +250,14 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
             "especie_beneficio, situacao_beneficio, especial_grau, rural, magisterio, pcd "
             "FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id", (client_id,)
         ).fetchall()]
+        special_documents = [dict(row) for row in conn.execute(
+            """SELECT d.*, v.id AS link_id
+               FROM documentos_atividade_especial d
+               JOIN vinculos v ON v.id=d.vinculo_id
+               WHERE v.cliente_id=?
+               ORDER BY v.data_inicio, v.id, d.periodo_inicio, d.id""",
+            (client_id,),
+        ).fetchall()]
         salary_stats = conn.execute(
             """SELECT COUNT(*) total,
                       SUM(CASE WHEN status_validacao='REVISADO' AND descartar=0 AND salario_contribuicao_ausente=0 AND valor_centavos>0 THEN 1 ELSE 0 END) revisadas,
@@ -526,6 +534,93 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
             styles["small"],
         ),
     ])
+
+    # Registros técnicos vinculados: transcrição documental, nunca enquadramento automático.
+    story.append(_p("Documentos técnicos registrados — atividade especial", styles["section"]))
+    story.append(_p(
+        "Os dados abaixo reproduzem informações cadastradas a partir dos documentos. "
+        "METADADOS_CONFERIDOS confirma somente a conferência da transcrição dos campos; "
+        "não comprova a exposição, a eficácia de EPI/EPC, o enquadramento ou o tempo especial. "
+        "PGR/PPRA são documentos de apoio e não substituem automaticamente PPP/LTCAT.",
+        styles["small"],
+    ))
+    technical_rows = [[
+        _p("VÍNCULO / DOCUMENTO", styles["white"]),
+        _p("PERÍODO", styles["white"]),
+        _p("AGENTE / CRITÉRIO", styles["white"]),
+        _p("DADOS TÉCNICOS REGISTRADOS", styles["white"]),
+        _p("STATUS", styles["white"]),
+    ]]
+    for document in special_documents:
+        period_start = _fmt_date(document.get("periodo_inicio"))
+        period_end = _fmt_date(document.get("periodo_fim"))
+        period_label = f"{period_start} a {period_end}"
+        identity = (
+            f"Vínculo #{document.get('link_id')}<br/>"
+            f"{escape(str(document.get('tipo_documento') or 'Documento'))}<br/>"
+            f"{escape(str(document.get('identificacao') or 'Sem identificação'))}"
+        )
+        agent = escape(str(document.get("agente_nocivo") or "Não informado"))
+        criterion = escape(str(document.get("criterio_avaliacao") or "NAO_INFORMADO"))
+        agent_cell = _p(f"{agent}<br/>Critério: {criterion}", styles["small"])
+        technical_details = []
+        measurement = document.get("intensidade_concentracao")
+        unit = document.get("unidade_medida")
+        if measurement or unit:
+            technical_details.append(
+                "Intensidade/concentração: " + " ".join(
+                    escape(str(value)) for value in (measurement, unit) if value
+                )
+            )
+        for label, key in (
+            ("Metodologia", "metodologia"),
+            ("Habitualidade/permanência informada", "exposicao_habitual_permanente"),
+            ("EPI/EPC informado", "epi_epc_resumo"),
+            ("Responsável técnico", "responsavel_tecnico"),
+            ("Registro profissional", "registro_profissional"),
+        ):
+            if document.get(key):
+                technical_details.append(f"{label}: " + escape(str(document[key])))
+        if document.get("data_emissao"):
+            technical_details.append("Emissão: " + _fmt_date(document.get("data_emissao")))
+        if document.get("emissor"):
+            technical_details.append("Emissor: " + escape(str(document["emissor"])))
+        if document.get("observacoes"):
+            technical_details.append("Observações: " + escape(str(document["observacoes"])))
+        details_cell = _p("<br/>".join(technical_details) if technical_details else "Sem dados técnicos adicionais.", styles["small"])
+        status_value = str(document.get("status_conferencia") or "PENDENTE")
+        status_label = {
+            "PENDENTE": "Pendente",
+            "METADADOS_CONFERIDOS": "Metadados conferidos",
+            "DIVERGENCIA": "Divergência",
+        }.get(status_value, status_value)
+        technical_rows.append([
+            _p(identity, styles["small"]),
+            _p(escape(period_label), styles["small"]),
+            agent_cell,
+            details_cell,
+            _p(escape(status_label), styles["table"]),
+        ])
+    if not special_documents:
+        technical_rows.append([
+            _p("Nenhum documento técnico cadastrado.", styles["small"]), "", "", "", "",
+        ])
+    technical_table = Table(
+        technical_rows,
+        colWidths=[32 * mm, 31 * mm, 38 * mm, 52 * mm, 21 * mm],
+        repeatRows=1,
+    )
+    technical_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.extend([technical_table, Spacer(1, 2 * mm)])
 
     story.append(PageBreak())
     story.append(_p("Vínculos e registros considerados", styles["section"]))

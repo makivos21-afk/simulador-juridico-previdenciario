@@ -168,3 +168,11 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - Banco atualizado por migração aditiva para o schema 11, sem apagar dados anteriores. Inclusão, alteração e exclusão dos registros deixam trilha de auditoria antes/depois; cada documento pertence a um vínculo e é removido com ele.
 - A etapa é documental e preparatória. Não altera o motor, não soma dias e não libera RMI.
 - Referências oficiais consultadas: [Lei 8.213/1991, arts. 57 e 58](https://www.planalto.gov.br/ccivil_03/leis/l8213compilado.htm); [Decreto 3.048/1999, arts. 65 e 68](https://www.planalto.gov.br/ccivil_03/decreto/d3048compilado.htm); [INSS — Aposentadoria Especial](https://www.gov.br/inss/pt-br/direitos-e-deveres/aposentadorias/aposentadoria-especial-1); [Ministério do Trabalho — FAQ PGR/LTCAT/PPP](https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/inspecao-do-trabalho/pgr/faq-perguntas-e-respostas-gro-e-pgr-da-nr-01.pdf).
+
+
+## Relatório PDF com documentação técnica — 02/12/2026 (0.8.3-dev)
+
+- O relatório passa a listar os PPPs, LTCATs, formulários antigos, laudos e documentos de apoio registrados por vínculo.
+- O anexo exibe referência, período analisado, agente informado, critério, medições, metodologia, habitualidade/permanência, informações de EPI/EPC, responsável técnico e status da conferência.
+- O texto do PDF esclarece que **METADADOS_CONFERIDOS** significa somente conferência da transcrição. Não afirma exposição comprovada, eficácia de proteção, enquadramento especial ou tempo reconhecido.
+- A emissão não altera a prévia urbana, o tempo, a carência ou a RMI. Teste automatizado gera o PDF e confere os dados e ressalvas.

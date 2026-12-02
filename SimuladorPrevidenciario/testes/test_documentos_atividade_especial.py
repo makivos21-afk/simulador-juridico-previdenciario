@@ -155,3 +155,51 @@ def test_excluir_vinculo_remove_registros_documentais_e_preserva_auditoria(tmp_p
             (document_id,),
         ).fetchone()[0]
     assert audit == 1
+
+
+
+def test_pdf_lista_documentos_tecnicos_sem_reconhecer_atividade_especial(tmp_path):
+    import fitz
+    from gerador_pdf import gerar_relatorio_previdenciario
+
+    db = Database(tmp_path / "pdf-documentos-especiais.sqlite3")
+    db.initialize(seed=True)
+    client_id = _client(db, "Teste A")
+    link_id = _create_link(db, client_id, include_in_calculation=0)
+    db.add_special_document(
+        client_id, link_id,
+        tipo_documento="PPP",
+        identificacao="PPP eletrônico fictício 2026",
+        emissor="Empresa de teste",
+        data_emissao="2026-05-10",
+        periodo_inicio="2000-01-01",
+        periodo_fim="2010-12-31",
+        agente_nocivo="Ruído — dado declarado no PPP",
+        criterio_avaliacao="QUANTITATIVO",
+        intensidade_concentracao="86,5",
+        unidade_medida="dB(A)",
+        metodologia="Técnica declarada no documento",
+        exposicao_habitual_permanente="NAO_INFORMADO",
+        epi_epc_resumo="EPI informado; eficácia não analisada",
+        responsavel_tecnico="Responsável técnico fictício",
+        registro_profissional="Registro fictício",
+        status_conferencia="METADADOS_CONFERIDOS",
+    )
+    destination = tmp_path / "relatorio-documentos-especiais.pdf"
+    gerar_relatorio_previdenciario(db, client_id, destination)
+
+    with fitz.open(destination) as document:
+        content = "\n".join(page.get_text() for page in document)
+
+    assert "Documentos técnicos registrados" in content
+    assert "PPP eletrônico fictício 2026" in content
+    assert "Ruído" in content
+    assert "86,5" in content
+    assert "Metadados conferidos" in content
+    assert "não comprova a exposição" in content
+    with db.connection() as conn:
+        link = conn.execute(
+            "SELECT incluir_calculo, especial_grau FROM vinculos WHERE id=?",
+            (link_id,),
+        ).fetchone()
+    assert tuple(link) == (0, 25)
