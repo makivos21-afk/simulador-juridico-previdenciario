@@ -233,25 +233,21 @@ def media_beneficio(
         )
     )
 
-def coeficiente_ec103(
-    tempo_dias: int,
-    sexo: str,
-    limitar_100: bool = True,
-) -> Decimal:
-    """Coeficiente do art. 26 da EC 103/2019.
+def coeficiente_ec103(tempo_dias: int, sexo: str) -> Decimal:
+    """Coeficiente do art. 26, § 2º, da EC 103/2019.
 
-    O limite de 100% é aplicado por padrão, como proteção das regras de
-    transição. Na regra permanente do art. 19, quando a filiação posterior
-    à Reforma estiver documentalmente confirmada, o percentual pode superar
-    100%, respeitado o teto do benefício na competência da DIB.
+    O texto constitucional não estabelece teto de 100% para o coeficiente
+    dos casos ali enumerados (incluídas as regras dos arts. 15, 16, 18 e 19).
+    O resultado final do benefício continua limitado ao teto do RGPS na DIB.
+    Para mulheres filiadas ao RGPS, o § 5º aplica o excedente sobre 15 anos;
+    para homens, o § 2º usa 20 anos.
     """
     anos = Decimal(tempo_dias) / Decimal("365.2425")
     excedente = max(
         Decimal(0),
         anos - (Decimal(15) if sexo == "F" else Decimal(20)),
     )
-    coeficiente = Decimal("0.60") + excedente * Decimal("0.02")
-    return min(Decimal("1"), coeficiente) if limitar_100 else coeficiente
+    return Decimal("0.60") + excedente * Decimal("0.02")
 
 def fator_previdenciario(tempo_anos: Decimal, idade_anos: Decimal, expectativa_sobrevida: Decimal, aliquota: Decimal=Decimal("0.31")) -> Decimal:
     if expectativa_sobrevida <= 0: raise ValueError("Expectativa de sobrevida deve ser positiva")
@@ -378,10 +374,6 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     filiado_ate_reforma = bool(
         segurado.primeira_filiacao
         and _d(segurado.primeira_filiacao) < REFORMA
-    )
-    filiado_pos_reforma_confirmado = bool(
-        segurado.primeira_filiacao
-        and _d(segurado.primeira_filiacao) >= REFORMA
     )
     filiacao_transitoria_obs = [] if filiado_ate_reforma else [
         "Não foi confirmada filiação ao RGPS até 12/11/2019. As regras de transição e o direito adquirido não podem ser marcados como preenchidos sem essa comprovação."
@@ -610,15 +602,11 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         "Regra permanente — aposentadoria urbana por idade",
         _meets_minimum_age(segurado.nascimento, der, idade_perm) and anos >= tempo_perm and car >= 180,
         media100,
-        coeficiente_ec103(
-            dias,
-            sexo,
-            limitar_100=not filiado_pos_reforma_confirmado,
-        ),
+        coeficiente_ec103(dias, sexo),
         None,
         [
             f"Tempo mínimo adotado: {tempo_perm} anos; primeira filiação anterior à reforma: {'sim' if filiado_antes else 'não identificada/Posterior'}; carência mínima: 180 meses.",
-            "Coeficiente sem limitação a 100% somente quando a primeira filiação posterior à EC 103/2019 está confirmada; aplica-se o teto RGPS da DIB.",
+            "Coeficiente do art. 26, §§ 2º e 5º, sem limitador artificial de 100%; o resultado final respeita o teto RGPS da DIB.",
         ],
     )
 

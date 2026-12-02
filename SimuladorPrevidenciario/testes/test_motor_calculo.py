@@ -327,10 +327,11 @@ def _tabelas_para_salarios(salarios: list[Salario], teto_historico: int = 2_000_
     }
 
 
-def test_coeficiente_ec103_so_supera_100_quando_limite_for_explicitamente_afastado():
-    tempo = 45 * 365
-    assert coeficiente_ec103(tempo, "M") == Decimal("1")
-    assert coeficiente_ec103(tempo, "M", limitar_100=False) > Decimal("1")
+def test_coeficiente_ec103_nao_limita_artificialmente_a_100_por_cento():
+    # Art. 26, § 2º: 60% + 2 p.p. por ano excedente, sem teto interno de 100%.
+    assert coeficiente_ec103(45 * 365, "M") > Decimal("1")
+    # Art. 26, § 5º: para a mulher do RGPS, o excedente começa aos 15 anos.
+    assert coeficiente_ec103(40 * 365, "F") > Decimal("1")
 
 
 def test_rmi_aplica_piso_e_teto_da_competencia_da_dib():
@@ -422,3 +423,34 @@ def test_regra_permanente_pos_reforma_pode_exceder_100_por_cento_sem_superar_tet
     assert permanente.rmi_centavos is not None
     assert permanente.rmi_centavos > permanente.media_centavos
     assert permanente.rmi_centavos <= 800_000
+
+
+def test_transicao_pontos_aplica_coeficiente_acima_de_100_com_teto_rgps_final():
+    pessoa = Segurado("1950-01-01", "M", "1980-01-01")
+    salarios = _serie_mensal_salarios(2000, 1, 323, 250_000)
+    minimos = {
+        item.competencia: 150_000
+        for item in salarios if item.competencia >= "2019-11"
+    }
+    tetos_historicos = _tabelas_para_salarios(salarios, teto_historico=2_000_000)
+
+    resultados = avaliar_regras(
+        pessoa,
+        [Periodo("1980-01-01", "2026-12-01")],
+        salarios,
+        "2026-12-01",
+        salario_minimo_por_competencia=minimos,
+        teto_por_competencia=tetos_historicos,
+        piso_beneficio_centavos=100_000,
+        teto_beneficio_centavos=800_000,
+    )
+    pontos = next(
+        item for item in resultados
+        if item.regra == "Transição — pontos (2026)"
+    )
+    assert pontos.elegivel
+    assert pontos.coeficiente is not None
+    assert pontos.coeficiente > Decimal("1")
+    assert pontos.rmi_centavos is not None
+    assert pontos.rmi_centavos > pontos.media_centavos
+    assert pontos.rmi_centavos <= 800_000
