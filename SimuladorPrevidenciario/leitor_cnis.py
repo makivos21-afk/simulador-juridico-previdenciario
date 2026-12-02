@@ -9,7 +9,9 @@ Objetivos:
 - Exportar JSON local e, opcionalmente, gravar dados pendentes de revisão no SQLite.
 
 Limites importantes:
-- Não executa OCR. PDFs que sejam apenas imagens são sinalizados como não pesquisáveis.
+- Executa OCR local (RapidOCR/ONNX Runtime) em páginas digitalizadas ou mistas.
+- Texto identificado por OCR tem confiança máxima MÉDIA e permanece pendente de revisão.
+- Linhas abaixo do limiar técnico de confiança ficam na trilha de auditoria e não alimentam a extração estruturada.
 - O leiaute do CNIS varia. Campos não identificados permanecem vazios; nunca são inventados.
 - A extração não valida juridicamente vínculos, salários, indicadores ou direito a benefício.
 - A importação no banco fica pendente de revisão e os vínculos entram com incluir_calculo=0.
@@ -20,7 +22,7 @@ Uso no terminal:
     python leitor_cnis.py "C:\\Documentos\\CNIS.pdf" --cliente-id 1 --salvar-banco
 
 Dependências:
-    pip install PyMuPDF pdfplumber
+    pip install PyMuPDF pdfplumber rapidocr onnxruntime
 """
 
 from __future__ import annotations
