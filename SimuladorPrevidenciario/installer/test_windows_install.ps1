@@ -76,11 +76,22 @@ try {
         throw "Desinstalador Inno Setup não foi criado."
     }
 
-    $uninstallEntry = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -like "$AppName*" } |
-        Select-Object -First 1
-    if (-not $uninstallEntry -or $uninstallEntry.DisplayVersion -ne "0.4.9") {
-        throw "O pacote-base 0.4.9 não foi registrado corretamente em Aplicativos Instalados."
+    $uninstallEntries = @(
+        Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.DisplayName -like "*Simulador Jurídico Previdenciário*" -or
+                $_.UninstallString -like "*SimuladorJuridicoPrevidenciario*"
+            }
+    )
+    foreach ($entry in $uninstallEntries) {
+        Write-Host ("Registro detectado: DisplayName='{0}'; DisplayVersion='{1}'; UninstallString='{2}'" -f $entry.DisplayName, $entry.DisplayVersion, $entry.UninstallString)
+    }
+    $uninstallEntry = $uninstallEntries | Select-Object -First 1
+    if (-not $uninstallEntry) {
+        throw "O pacote-base 0.4.9 não criou registro em HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall."
+    }
+    if ([string]$uninstallEntry.DisplayVersion -ne "0.4.9") {
+        throw ("Versão registrada inesperada. Esperado 0.4.9; encontrado '{0}'." -f $uninstallEntry.DisplayVersion)
     }
 
     $programsRoot = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
