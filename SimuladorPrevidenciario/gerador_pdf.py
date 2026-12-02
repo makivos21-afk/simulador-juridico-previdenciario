@@ -493,6 +493,11 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
     story.append(_p(escape(divisor_description), styles["body"]))
     if divisor_info.get("observacao"):
         story.append(_p(escape(str(divisor_info["observacao"])), styles["small"]))
+    if divisor_info.get("fundamento"):
+        story.append(_p(
+            "Fundamento para conferência: " + escape(str(divisor_info["fundamento"])),
+            styles["small"],
+        ))
     _append_salary_memory(
         story,
         "Média do PBC — 100% das competências válidas",
