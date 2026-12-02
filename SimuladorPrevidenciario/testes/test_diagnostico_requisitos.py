@@ -110,7 +110,8 @@ def test_diagnostico_nao_projeta_recolhimentos_futuros():
     person = Segurado("1970-01-01", "F", "2001-01-01")
     periods = [Periodo("2001-01-01", "2026-12-01")]
     salaries = _salaries(2012, 1, 120)
-    rules = avaliar_regras(person, periods, salaries, "2026-12-01")
-    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", {}, None, rules)
+    minimums = _minimums(salaries)
+    rules = avaliar_regras(person, periods, salaries, "2026-12-01", salario_minimo_por_competencia=minimums)
+    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", minimums, None, rules)
     assert result["resumo"]["carencia_conservadora_meses"] == 120
     assert "Não projeta contribuições futuras" in result["observacao"]

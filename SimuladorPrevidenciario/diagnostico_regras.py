@@ -184,10 +184,10 @@ def diagnosticar_requisitos_regras(
             + (f" Faltam {fmt(falta)} pontos." if falta else " Requisito atendido."),
         )
 
-    def montar(nome: str, requisitos: list[dict[str, Any]]) -> dict[str, Any]:
+    def montar(nome: str, requisitos: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
         regra = next((item for item in resultados if item.regra == nome), None)
         if regra is None:
-            raise ValueError(f"Resultado da regra não encontrado: {nome}")
+            return None
         pendentes = [item for item in requisitos if item["status"] != "ATENDIDO"]
         if regra.elegivel:
             status = "REQUISITOS_ATENDIDOS"
@@ -252,6 +252,7 @@ def diagnosticar_requisitos_regras(
             "A janela do pedágio de 50% exige que faltasse mais de 0 e menos de 2 anos."
         ),
     )
+    diagnosticos = [item for item in diagnosticos if item is not None]
     diagnostics_more = [
         montar("Transição — pedágio de 50%", [
             regra_janela,
@@ -280,7 +281,7 @@ def diagnosticar_requisitos_regras(
             filiacao_req(False),
         ]),
     ]
-    diagnosticos.extend(diagnostics_more)
+    diagnosticos.extend(item for item in diagnostics_more if item is not None)
 
     return {
         "data_referencia": referencia.isoformat(),
