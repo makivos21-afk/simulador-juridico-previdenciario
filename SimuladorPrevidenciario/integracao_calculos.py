@@ -466,13 +466,24 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
     earliest_confirmed_link = (
         min(confirmed_first_dates) if confirmed_first_dates else None
     )
+    salary_competencies_before_first_link = sorted({
+        str(row["competencia"])
+        for row in all_salaries
+        if (
+            first_affiliation
+            and row.get("competencia")
+            and not row.get("descartar")
+            and str(row["competencia"]) < first_affiliation[:7]
+        )
+    })
     # Competência salarial, mesmo revisada, não comprova a data da primeira
-    # filiação. E um vínculo mais antigo ainda pendente impede concluir que
-    # uma data posterior revisada seja efetivamente a primeira filiação.
+    # filiação. Competências anteriores ao primeiro vínculo são indícios de
+    # histórico anterior ainda não reconciliado e também bloqueiam a confirmação.
     if (
         first_affiliation
         and earliest_confirmed_link
         and earliest_confirmed_link == first_affiliation
+        and not salary_competencies_before_first_link
     ):
         confirmed_first_affiliation = earliest_confirmed_link
     else:
@@ -489,10 +500,19 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append(f"Primeira filiação extraída dos registros: {first_affiliation}. Confira se o CNIS/documentos anteriores estão completos.")
         if not confirmed_first_affiliation:
             warnings.append(
-                "Primeira filiação não confirmada: há vínculo mais antigo não revisado "
-                "ou não existe vínculo revisado que confirme a primeira data. Salários "
-                "ou competências isoladas, mesmo revisados, não comprovam a primeira filiação. "
+                "Primeira filiação não confirmada: há vínculo mais antigo não revisado, "
+                "competência remuneratória/contributiva anterior ao primeiro vínculo ou "
+                "não existe vínculo revisado que confirme a primeira data. Salários ou "
+                "competências isoladas, mesmo revisados, não comprovam a primeira filiação. "
                 "Para regras que dependem desse marco, o motor mantém a hipótese conservadora."
+            )
+        if salary_competencies_before_first_link:
+            examples = ", ".join(salary_competencies_before_first_link[:6])
+            suffix = "…" if len(salary_competencies_before_first_link) > 6 else "."
+            warnings.append(
+                f"{len(salary_competencies_before_first_link)} competência(s) remuneratória(s) "
+                f"ou contributiva(s) antecedem o primeiro vínculo registrado ({examples}{suffix}) "
+                "e precisam ser reconciliadas antes de confirmar a primeira filiação."
             )
         else:
             warnings.append(

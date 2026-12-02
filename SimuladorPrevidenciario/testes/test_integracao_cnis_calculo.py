@@ -154,3 +154,47 @@ def test_competencia_salarial_sozinha_nao_confirma_primeira_filiacao(tmp_path: P
         "competência salarial isolada não comprova" in warning
         for warning in result["avisos"]
     )
+
+
+def test_competencia_antes_do_primeiro_vinculo_impede_confirmar_filiacao_posterior(tmp_path: Path) -> None:
+    db = Database(tmp_path / "filiacao-competencia-anterior.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+
+    with db.connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO vinculos
+                (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                 status_revisao, criado_em, atualizado_em)
+            VALUES (?, 'COMUM', '2020-01-01', '2026-12-01', 1,
+                    'REVISADO', ?, ?)
+            """,
+            (client_id, now, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO remuneracoes
+                (cliente_id, vinculo_id, competencia, valor_centavos,
+                 status_validacao, descartar, salario_contribuicao_ausente,
+                 criado_em, atualizado_em)
+            VALUES (?, NULL, '2018-12', 150000, 'REVISADO', 0, 0, ?, ?)
+            """,
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["primeira_filiacao"] == "2020-01-01"
+    assert result["primeira_filiacao_confirmada"] is None
+    assert any(
+        "competências remuneratórias ou contributivas antecedem" in warning
+        for warning in result["avisos"]
+    )
