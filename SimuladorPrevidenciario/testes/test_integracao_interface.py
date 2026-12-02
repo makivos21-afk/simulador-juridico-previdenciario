@@ -967,3 +967,49 @@ def test_integracao_inconsistencia_na_data_do_fato_gerador_nao_interrompe_previa
     assert result["divisor_minimo_108"]["status"] == "DADOS_INCONSISTENTES"
     assert result["rmi_disponivel"] is False
     assert any("Divisor mínimo de 108 meses não avaliado" in item for item in result["avisos"])
+
+def test_migracao_v9_preserva_clientes_e_adiciona_campos_do_divisor_108(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "banco-legado-v9.sqlite3"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            """CREATE TABLE clientes (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   nome TEXT NOT NULL,
+                   cpf TEXT NOT NULL UNIQUE,
+                   data_nascimento TEXT NOT NULL,
+                   sexo TEXT NOT NULL CHECK (sexo IN ('M', 'F', 'NAO_INFORMADO')),
+                   der TEXT,
+                   dib TEXT,
+                   pbc_marco TEXT NOT NULL DEFAULT 'DER',
+                   pbc_data TEXT,
+                   observacoes TEXT,
+                   criado_em TEXT NOT NULL,
+                   atualizado_em TEXT NOT NULL
+               )"""
+        )
+        conn.execute(
+            """INSERT INTO clientes (
+                   id, nome, cpf, data_nascimento, sexo, der, dib,
+                   pbc_marco, pbc_data, observacoes, criado_em, atualizado_em
+               ) VALUES (
+                   1, 'Cliente legado', '55566677798', '1960-01-01', 'F',
+                   '2022-05-05', NULL, 'DER', NULL, 'dados anteriores preservados',
+                   '2022-01-01T00:00:00Z', '2022-01-01T00:00:00Z'
+               )"""
+        )
+
+    db = Database(path)
+    db.initialize(seed=False)
+    client = db.get_client(1)
+    assert client["nome"] == "Cliente legado"
+    assert client["cpf"] == "55566677798"
+    assert client["observacoes"] == "dados anteriores preservados"
+    assert client["tipo_beneficio"] == "NAO_INFORMADO"
+    assert client["data_fato_gerador"] is None
+
+    with db.connection() as conn:
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(clientes)")}
+        assert {"tipo_beneficio", "data_fato_gerador"} <= columns
+        assert conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0] == 1
