@@ -127,6 +127,8 @@ def _append_salary_memory(
     selected = int(memory.get("quantidade_selecionadas") or 0)
     average = memory.get("media_previa_centavos")
     average_text = _fmt_money_cents(average) if average is not None else "não calculada"
+    minimum_divisor = memory.get("divisor_minimo_meses")
+    used_divisor = memory.get("divisor_utilizado_meses")
 
     story.append(_p(escape(title), styles["section"]))
     status_color = GREEN_BG if status == "CALCULAVEL_PARA_CONFERENCIA" else AMBER_BG
@@ -135,6 +137,8 @@ def _append_salary_memory(
         f"<b>Percentil:</b> {escape(percentil)}% &nbsp; "
         f"<b>Competências:</b> {count} &nbsp; "
         f"<b>Selecionadas:</b> {selected} &nbsp; "
+        f"<b>Divisor mínimo:</b> {minimum_divisor if minimum_divisor is not None else '—'} &nbsp; "
+        f"<b>Divisor usado:</b> {used_divisor if used_divisor is not None else '—'} &nbsp; "
         f"<b>Média matemática prévia:</b> {escape(average_text)}"
     )
     summary_table = Table(
