@@ -286,7 +286,7 @@ def avaliar_divisor_minimo_108(
 
     if not primeira_filiacao_confirmada:
         return {
-            "status": "PENDENTE_PRIMEIRA_FILICAO",
+            "status": "PENDENTE_PRIMEIRA_FILIACAO",
             "aplicavel": False,
             "divisor_minimo_meses": None,
             "tipo_beneficio": kind,
