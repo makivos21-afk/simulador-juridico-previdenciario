@@ -13,12 +13,12 @@ from decimal import Decimal
 from typing import Any
 
 from database import Database, PBC_DATAS_LEGAIS
+from diagnostico_regras import diagnosticar_requisitos_regras
 from motor_calculo import (
     Periodo,
     Salario,
     Segurado,
     avaliar_regras,
-    diagnosticar_requisitos_regras,
     memoria_media_beneficio,
     avaliar_divisor_minimo_108,
     avaliar_divisor_historico_60,
