@@ -44,6 +44,24 @@ $PyInstallerArgs = @(
 python -m PyInstaller @PyInstallerArgs
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller falhou. O instalador não será gerado." }
 
+# O OCR é executado localmente; os três modelos ONNX precisam estar no pacote.
+$OcrModelsDirectory = Join-Path $ProjectRoot "dist\\SimuladorJuridicoPrevidenciario\\_internal\\rapidocr\\models"
+$RequiredOcrModels = @(
+    "PP-OCRv6_det_small.onnx",
+    "PP-OCRv6_rec_small.onnx",
+    "ch_ppocr_mobile_v2.0_cls_mobile.onnx"
+)
+foreach ($model in $RequiredOcrModels) {
+    $modelPath = Join-Path $OcrModelsDirectory $model
+    if (-not (Test-Path -LiteralPath $modelPath -PathType Leaf)) {
+        throw "Modelo OCR obrigatório ausente no pacote PyInstaller: $modelPath"
+    }
+    if ((Get-Item -LiteralPath $modelPath).Length -le 0) {
+        throw "Modelo OCR obrigatório está vazio: $modelPath"
+    }
+    Write-Host "Modelo OCR conferido: $model"
+}
+
 $Iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
 if (-not $Iscc) {
     $ProgramFilesX86 = [Environment]::GetFolderPath("ProgramFilesX86")
