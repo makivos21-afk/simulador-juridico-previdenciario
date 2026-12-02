@@ -694,7 +694,7 @@ def test_divisor_minimo_108_fica_pendente_sem_especie_data_ou_primeira_filiacao(
     )["status"] == "PENDENTE_TIPO_BENEFICIO"
     assert avaliar_divisor_minimo_108(
         None, "2022-05-05", "APOSENTADORIA_PROGRAMADA"
-    )["status"] == "PENDENTE_PRIMEIRA_FILICAO"
+    )["status"] == "PENDENTE_PRIMEIRA_FILIACAO"
     assert avaliar_divisor_minimo_108(
         "1990-01-01", None, "APOSENTADORIA_PROGRAMADA"
     )["status"] == "PENDENTE_FATO_GERADOR"
