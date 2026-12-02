@@ -1108,3 +1108,42 @@ def test_integracao_nao_usa_der_como_dib_na_trilha_historica_60(tmp_path: Path) 
     assert result["divisor_historico_60"]["data_dib"] is None
     assert result["divisor_historico_60"]["periodo_decorrido_meses"] is None
     assert result["rmi_disponivel"] is False
+
+def test_pdf_exibe_trilha_do_divisor_historico_60_com_dib_separada(tmp_path: Path) -> None:
+    import fitz
+    from database import Database
+    from gerador_pdf import gerar_relatorio_previdenciario
+
+    db = Database(tmp_path / "pdf-historico60-dib.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente PDF Histórico 60",
+        cpf="55566677800",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2018-06-10",
+        dib="2020-03-15",
+        tipo_beneficio="APOSENTADORIA_POR_IDADE",
+        data_fato_gerador="2018-06-10",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2018-06-09', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    output = tmp_path / "relatorio-historico60-dib.pdf"
+    gerar_relatorio_previdenciario(db, client_id, output)
+    with fitz.open(output) as document:
+        content = "\n".join(page.get_text() for page in document)
+
+    assert "Divisor histórico de 60%" in content
+    assert "15/03/2020" in content
+    assert "309 meses" in content
+    assert "185.40 meses" in content
+    assert "não foi calculada" in content.lower()
