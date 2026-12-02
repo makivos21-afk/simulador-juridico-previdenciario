@@ -14,6 +14,10 @@ on:
       - ".github/workflows/package-release.yml"
     tags:
       - "v*"
+  pull_request:
+    paths:
+      - "SimuladorPrevidenciario/**"
+      - ".github/workflows/package-release.yml"
   workflow_dispatch:
 
 permissions:
@@ -36,7 +40,7 @@ jobs:
           if ("${{ github.ref_type }}" -eq "tag") {
             $version = "${{ github.ref_name }}" -replace '^v', ''
           } else {
-            $version = "0.5.3-dev"
+            $version = "0.6.0-dev"
           }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
       - name: Instalar Inno Setup 6
@@ -74,7 +78,7 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             version="${GITHUB_REF_NAME#v}"
           else
-            version="0.5.3-dev"
+            version="0.6.0-dev"
           fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
       - name: Compilar e testar aplicativo macOS

@@ -1101,6 +1101,106 @@ class Database:
             raise ValueError("O vínculo selecionado não pertence ao cliente atual ou não existe. Escolha um vínculo deste cliente ou deixe sem associação.")
         return link_id
 
+    def update_remuneration_review_status(
+        self,
+        client_id: int,
+        remuneration_ids: list[int] | tuple[int, ...],
+        status: str,
+        *,
+        updated_at: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Atualiza o estado de revisão de várias competências em uma única transação auditada.
+
+        A operação é limitada ao cliente informado. Ao marcar como REVISADO, registros
+        sem salário de contribuição legível são preservados como pendentes.
+        """
+        if isinstance(client_id, bool):
+            raise ValueError("Identificador de cliente inválido.")
+        try:
+            owner_id = int(client_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Identificador de cliente inválido.") from exc
+        if owner_id <= 0:
+            raise ValueError("Identificador de cliente inválido.")
+
+        target_status = str(status or "").strip().upper()
+        if target_status not in {"REVISADO", "PENDENTE_CONFERENCIA"}:
+            raise ValueError("Situação de revisão inválida.")
+
+        if not isinstance(remuneration_ids, (list, tuple)):
+            raise ValueError("Informe uma lista de competências para revisão.")
+        normalized_ids: list[int] = []
+        for value in remuneration_ids:
+            if isinstance(value, bool):
+                raise ValueError("Identificador de competência inválido.")
+            try:
+                record_id = int(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Identificador de competência inválido.") from exc
+            if record_id <= 0:
+                raise ValueError("Identificador de competência inválido.")
+            if record_id not in normalized_ids:
+                normalized_ids.append(record_id)
+        if not normalized_ids:
+            raise ValueError("Selecione ao menos uma competência.")
+
+        timestamp = str(updated_at or self._now()).strip()
+        if not timestamp:
+            raise ValueError("Data e hora da revisão são obrigatórias.")
+
+        placeholders = ",".join("?" for _ in normalized_ids)
+        updated_ids: list[int] = []
+        unchanged = 0
+        missing_salary = 0
+        with self.connection() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM remuneracoes WHERE cliente_id=? AND id IN ({placeholders})",
+                [owner_id, *normalized_ids],
+            ).fetchall()
+            by_id = {int(row["id"]): dict(row) for row in rows}
+            if set(by_id) != set(normalized_ids):
+                raise ValueError(
+                    "Uma ou mais competências não pertencem ao cliente atual ou não existem. "
+                    "Nenhuma alteração foi aplicada."
+                )
+
+            for record_id in normalized_ids:
+                before = by_id[record_id]
+                if target_status == "REVISADO" and bool(before.get("salario_contribuicao_ausente")):
+                    missing_salary += 1
+                    continue
+                if str(before.get("status_validacao") or "PENDENTE") == target_status:
+                    unchanged += 1
+                    continue
+
+                conn.execute(
+                    "UPDATE remuneracoes SET status_validacao=?, atualizado_em=? WHERE id=? AND cliente_id=?",
+                    (target_status, timestamp, record_id, owner_id),
+                )
+                after = dict(before)
+                after["status_validacao"] = target_status
+                after["atualizado_em"] = timestamp
+                conn.execute(
+                    """INSERT INTO historico_alteracoes
+                       (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                       VALUES ('remuneracoes', ?, 'REVISAO_MANUAL', ?, ?, ?, 'USUARIO_INTERFACE')""",
+                    (
+                        record_id,
+                        json.dumps(before, ensure_ascii=False, sort_keys=True),
+                        json.dumps(after, ensure_ascii=False, sort_keys=True),
+                        timestamp,
+                    ),
+                )
+                updated_ids.append(record_id)
+
+        return {
+            "solicitadas": len(normalized_ids),
+            "atualizadas": len(updated_ids),
+            "sem_alteracao": unchanged,
+            "ignoradas_salario_ausente": missing_salary,
+            "ids_atualizados": updated_ids,
+        }
+
     def save_calculation(
         self,
         client_id: int,

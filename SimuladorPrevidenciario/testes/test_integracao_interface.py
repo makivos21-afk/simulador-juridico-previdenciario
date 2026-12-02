@@ -1520,3 +1520,117 @@ def test_estado_de_revisao_da_competencia_pode_ser_reaberto_com_status_restrito(
         remuneration_review_update("APROVADO_AUTOMATICAMENTE", "2026-12-02T12:00:00Z")
     with pytest.raises(ValueError, match="data e hora"):
         remuneration_review_update("REVISADO", "")
+
+
+def test_revisao_em_lote_e_atomica_auditada_e_limitada_ao_cliente(tmp_path: Path) -> None:
+    db = Database(tmp_path / "revisao-em-lote.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente Lote", cpf="12345678901",
+        data_nascimento="1965-04-23", sexo="M",
+    )
+    other_client_id = db.add_client(
+        nome="Outro Cliente", cpf="12345678902",
+        data_nascimento="1966-04-23", sexo="F",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        ids = {}
+        for key, owner, competence, salary, missing, status in [
+            ("pendente", client_id, "2020-01", 150000, 0, "PENDENTE_CONFERENCIA"),
+            ("sem_salario", client_id, "2020-02", 0, 1, "PENDENTE_CONFERENCIA"),
+            ("revisada", client_id, "2020-03", 175000, 0, "REVISADO"),
+            ("outro_cliente", other_client_id, "2020-04", 190000, 0, "PENDENTE_CONFERENCIA"),
+        ]:
+            cursor = conn.execute(
+                """INSERT INTO remuneracoes (
+                       cliente_id, competencia, valor_centavos, origem,
+                       status_validacao, salario_contribuicao_ausente,
+                       criado_em, atualizado_em
+                   ) VALUES (?, ?, ?, 'CNIS', ?, ?, ?, ?)""",
+                (owner, competence, salary, status, missing, now, now),
+            )
+            ids[key] = int(cursor.lastrowid)
+
+    marked = db.update_remuneration_review_status(
+        client_id, [ids["pendente"], ids["sem_salario"], ids["revisada"], ids["pendente"]],
+        "REVISADO", updated_at="2026-12-02T12:00:00Z",
+    )
+    assert marked == {
+        "solicitadas": 3,
+        "atualizadas": 1,
+        "sem_alteracao": 1,
+        "ignoradas_salario_ausente": 1,
+        "ids_atualizados": [ids["pendente"]],
+    }
+    with db.connection() as conn:
+        pending = conn.execute(
+            "SELECT * FROM remuneracoes WHERE id=?", (ids["pendente"],)
+        ).fetchone()
+        missing = conn.execute(
+            "SELECT * FROM remuneracoes WHERE id=?", (ids["sem_salario"],)
+        ).fetchone()
+        audit = conn.execute(
+            """SELECT registro_id, acao, antes_json, depois_json
+               FROM historico_alteracoes
+               WHERE tabela='remuneracoes' ORDER BY id"""
+        ).fetchall()
+    assert pending["status_validacao"] == "REVISADO"
+    assert pending["valor_centavos"] == 150000
+    assert pending["salario_contribuicao_ausente"] == 0
+    assert missing["status_validacao"] == "PENDENTE_CONFERENCIA"
+    assert missing["salario_contribuicao_ausente"] == 1
+    assert len(audit) == 1
+    assert audit[0]["registro_id"] == ids["pendente"]
+    assert audit[0]["acao"] == "REVISAO_MANUAL"
+    assert json.loads(audit[0]["antes_json"])["status_validacao"] == "PENDENTE_CONFERENCIA"
+    assert json.loads(audit[0]["depois_json"])["status_validacao"] == "REVISADO"
+
+    with pytest.raises(ValueError, match="Nenhuma alteração foi aplicada"):
+        db.update_remuneration_review_status(
+            client_id, [ids["pendente"], ids["outro_cliente"]], "PENDENTE_CONFERENCIA",
+        )
+    with db.connection() as conn:
+        still_reviewed = conn.execute(
+            "SELECT status_validacao FROM remuneracoes WHERE id=?",
+            (ids["pendente"],),
+        ).fetchone()["status_validacao"]
+    assert still_reviewed == "REVISADO"
+
+    reopened = db.update_remuneration_review_status(
+        client_id, [ids["pendente"], ids["revisada"]],
+        "PENDENTE_CONFERENCIA", updated_at="2026-12-02T12:10:00Z",
+    )
+    assert reopened["atualizadas"] == 2
+    assert reopened["sem_alteracao"] == 0
+    assert reopened["ignoradas_salario_ausente"] == 0
+    with db.connection() as conn:
+        statuses = {
+            row["id"]: row["status_validacao"]
+            for row in conn.execute(
+                "SELECT id, status_validacao FROM remuneracoes WHERE cliente_id=?",
+                (client_id,),
+            )
+        }
+        audit_count = conn.execute(
+            "SELECT COUNT(*) FROM historico_alteracoes WHERE tabela='remuneracoes'"
+        ).fetchone()[0]
+    assert statuses[ids["pendente"]] == "PENDENTE_CONFERENCIA"
+    assert statuses[ids["revisada"]] == "PENDENTE_CONFERENCIA"
+    assert statuses[ids["sem_salario"]] == "PENDENTE_CONFERENCIA"
+    assert audit_count == 3
+
+
+def test_revisao_em_lote_rejeita_identificadores_e_status_invalidos(tmp_path: Path) -> None:
+    db = Database(tmp_path / "revisao-em-lote-invalida.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente Lote", cpf="12345678903",
+        data_nascimento="1965-04-23", sexo="M",
+    )
+    with pytest.raises(ValueError, match="ao menos uma competência"):
+        db.update_remuneration_review_status(client_id, [], "REVISADO")
+    with pytest.raises(ValueError, match="Situação de revisão inválida"):
+        db.update_remuneration_review_status(client_id, [1], "APROVADO")
+    with pytest.raises(ValueError, match="Identificador de competência inválido"):
+        db.update_remuneration_review_status(client_id, [True], "REVISADO")

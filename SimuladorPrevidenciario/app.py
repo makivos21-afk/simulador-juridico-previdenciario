@@ -47,7 +47,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.5.3-dev"
+APP_VERSION = "0.6.0-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -574,6 +574,11 @@ class PrevidenciarioApp:
             docs = conn.execute("SELECT COUNT(*) AS n FROM documentos_cnis").fetchone()["n"]
             links = conn.execute("SELECT COUNT(*) AS n FROM vinculos").fetchone()["n"]
             pending = conn.execute("SELECT COUNT(*) AS n FROM vinculos WHERE status_revisao <> 'REVISADO'").fetchone()["n"]
+            pending_remunerations = conn.execute(
+                """SELECT COUNT(*) AS n FROM remuneracoes
+                   WHERE COALESCE(status_validacao, 'PENDENTE') <> 'REVISADO'
+                      OR COALESCE(salario_contribuicao_ausente, 0) = 1"""
+            ).fetchone()["n"]
         intro = self._section_title(page, "Painel do escritório", "Resumo local dos clientes, documentos e conferências previdenciárias.")
         intro.pack(fill="x", pady=(0, 8))
         dashboard_actions = tk.Frame(page, bg=BG)
@@ -583,13 +588,14 @@ class PrevidenciarioApp:
         tk.Label(dashboard_actions, text=f"Banco local: {self.db.db_path}", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=12)
         cards = tk.Frame(page, bg=BG)
         cards.pack(fill="x")
-        for col in range(4):
+        for col in range(5):
             cards.grid_columnconfigure(col, weight=1)
         card_data = [
             ("Clientes cadastrados", str(len(clients)), "Base local de clientes"),
             ("PDFs CNIS importados", str(docs), "Documentos mantidos no banco"),
             ("Vínculos extraídos", str(links), "Todos exigem revisão profissional"),
             ("Vínculos pendentes", str(pending), "Não entram automaticamente no cálculo"),
+            ("Competências pendentes", str(pending_remunerations), "Sem revisão ou sem salário legível"),
         ]
         for idx, data in enumerate(card_data):
             self._card(cards, *data).grid(row=0, column=idx, sticky="nsew", padx=(0 if idx == 0 else 9, 0), pady=2)
@@ -1163,6 +1169,23 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Reabrir revisão", command=self._reopen_remuneracao_review).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Simular complemento até 20%", command=self._simulate_contribution_completion).pack(side="left")
+        bulkbar = tk.Frame(page, bg=BG)
+        bulkbar.pack(fill="x", pady=(0, 8))
+        ttk.Button(
+            bulkbar, text="Marcar seleção revisada",
+            command=lambda: self._bulk_set_remuneracao_review_status("REVISADO"),
+        ).pack(side="left")
+        ttk.Button(
+            bulkbar, text="Reabrir revisão da seleção",
+            command=lambda: self._bulk_set_remuneracao_review_status("PENDENTE_CONFERENCIA"),
+        ).pack(side="left", padx=7)
+        ttk.Button(bulkbar, text="Selecionar visíveis", command=self._select_visible_remuneracoes).pack(side="left")
+        ttk.Button(bulkbar, text="Limpar seleção", command=self._clear_remuneracao_selection).pack(side="left", padx=7)
+        self.rem_selection_summary = tk.Label(
+            bulkbar, text="0 competência(s) selecionada(s)", bg=BG, fg=MUTED,
+            font=("Segoe UI", 8),
+        )
+        self.rem_selection_summary.pack(side="left", padx=12)
         filterbar = tk.Frame(page, bg=BG)
         filterbar.pack(fill="x", pady=(0, 8))
         if not hasattr(self, "rem_filter_var"):
@@ -1182,6 +1205,8 @@ class PrevidenciarioApp:
             ("categoria", "Categoria", 125), ("salario", "Salário de contribuição", 145),
             ("indicadores", "Indicadores", 120), ("tipo", "Tipo", 105), ("ce", "C/E", 45), ("status", "Validação", 125),
         ], height=16)
+        self.rem_tree.configure(selectmode="extended")
+        self.rem_tree.bind("<<TreeviewSelect>>", self._update_remuneracao_selection_summary)
         self.rem_tree.tag_configure("pending", background="#FFF7E6")
         self.rem_tree.tag_configure("included", background="#EAF7F0")
         self._refresh_remuneracoes()
@@ -1203,8 +1228,29 @@ class PrevidenciarioApp:
                     WHERE r.cliente_id=?{filter_clause} ORDER BY r.competencia, r.id""",
                 (self.selected_client_id,),
             ).fetchall()
+            totals = conn.execute(
+                """SELECT
+                       COUNT(*) AS total,
+                       COALESCE(SUM(CASE WHEN COALESCE(status_validacao, 'PENDENTE')='REVISADO'
+                                            AND COALESCE(salario_contribuicao_ausente, 0)=0
+                                         THEN 1 ELSE 0 END), 0) AS revisadas,
+                       COALESCE(SUM(CASE WHEN COALESCE(status_validacao, 'PENDENTE')<>'REVISADO'
+                                            OR COALESCE(salario_contribuicao_ausente, 0)=1
+                                         THEN 1 ELSE 0 END), 0) AS pendentes,
+                       COALESCE(SUM(CASE WHEN COALESCE(salario_contribuicao_ausente, 0)=1
+                                         THEN 1 ELSE 0 END), 0) AS sem_salario,
+                       COALESCE(SUM(CASE WHEN vinculo_id IS NULL THEN 1 ELSE 0 END), 0) AS sem_vinculo
+                   FROM remuneracoes WHERE cliente_id=?""",
+                (self.selected_client_id,),
+            ).fetchone()
         if hasattr(self, "rem_filter_summary"):
-            self.rem_filter_summary.config(text=f"{len(rows)} competência(s) — {filter_name.lower()}")
+            self.rem_filter_summary.config(
+                text=(
+                    f"{len(rows)} exibida(s) de {totals['total']} | "
+                    f"{totals['revisadas']} revisadas | {totals['pendentes']} pendentes | "
+                    f"{totals['sem_salario']} sem salário | {totals['sem_vinculo']} sem vínculo"
+                )
+            )
         for row in rows:
             if row["vinculo_id"] is None:
                 linked_label = "Não associado"
@@ -1226,6 +1272,85 @@ class PrevidenciarioApp:
                 "—" if salary_missing else money(row["valor_centavos"]),
                 row["indicador_cnis"] or "—", row["tipo_lancamento"], "C" if keep else "E", status_label,
             ), tags=(row_tag,))
+
+    def _selected_remuneracao_ids(self) -> list[int]:
+        if not hasattr(self, "rem_tree"):
+            return []
+        selected: list[int] = []
+        for item in self.rem_tree.selection():
+            try:
+                value = int(item)
+            except (TypeError, ValueError):
+                continue
+            if value > 0 and value not in selected:
+                selected.append(value)
+        return selected
+
+    def _update_remuneracao_selection_summary(self, _event: Any = None) -> None:
+        if hasattr(self, "rem_selection_summary"):
+            count = len(self._selected_remuneracao_ids())
+            self.rem_selection_summary.config(
+                text=f"{count} competência(s) selecionada(s)"
+            )
+
+    def _select_visible_remuneracoes(self) -> None:
+        if not hasattr(self, "rem_tree"):
+            return
+        visible = self.rem_tree.get_children("")
+        if visible:
+            self.rem_tree.selection_set(*visible)
+        self._update_remuneracao_selection_summary()
+
+    def _clear_remuneracao_selection(self) -> None:
+        if not hasattr(self, "rem_tree"):
+            return
+        selected = self.rem_tree.selection()
+        if selected:
+            self.rem_tree.selection_remove(*selected)
+        self._update_remuneracao_selection_summary()
+
+    def _bulk_set_remuneracao_review_status(self, target_status: str) -> None:
+        ids = self._selected_remuneracao_ids()
+        if not ids:
+            messagebox.showinfo(
+                "Selecione as competências",
+                "Use Ctrl ou Shift para selecionar várias competências, ou clique em Selecionar visíveis.",
+                parent=self.root,
+            )
+            return
+        if target_status == "REVISADO":
+            action = "marcar como revisadas"
+            detail = (
+                "Competências sem salário de contribuição legível não serão marcadas como revisadas "
+                "e continuarão pendentes."
+            )
+        elif target_status == "PENDENTE_CONFERENCIA":
+            action = "reabrir para conferência"
+            detail = "Os dados de salário, vínculo e indicadores serão preservados."
+        else:
+            messagebox.showerror("Operação inválida", "Situação de revisão não permitida.", parent=self.root)
+            return
+        if not messagebox.askyesno(
+            "Confirmar revisão em lote",
+            f"Deseja {action} {len(ids)} competência(s)?\n\n{detail}\n\n"
+            "Cada alteração será registrada no histórico de auditoria.",
+            parent=self.root,
+        ):
+            return
+        try:
+            result = self.db.update_remuneration_review_status(
+                int(self.selected_client_id), ids, target_status,
+            )
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror("Revisão em lote não aplicada", str(exc), parent=self.root)
+            return
+        self._refresh_remuneracoes()
+        summary = (
+            f"Alteradas: {result['atualizadas']}\n"
+            f"Sem alteração: {result['sem_alteracao']}\n"
+            f"Não marcadas por salário ausente: {result['ignoradas_salario_ausente']}"
+        )
+        messagebox.showinfo("Revisão em lote concluída", summary, parent=self.root)
 
     def _selected_remuneracao(self) -> Optional[dict[str, Any]]:
         if not hasattr(self, "rem_tree"):
@@ -1382,27 +1507,38 @@ class PrevidenciarioApp:
         row = self._selected_remuneracao()
         if not row:
             return
-        if row["status_validacao"] == "REVISADO":
-            messagebox.showinfo("Competência já revisada", "Esta competência já está marcada como revisada.", parent=self.root)
+        try:
+            result = self.db.update_remuneration_review_status(
+                int(self.selected_client_id), [int(row["id"])], "REVISADO",
+            )
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror("Revisão não aplicada", str(exc), parent=self.root)
             return
-        update = remuneration_review_update("REVISADO", Database._now())
-        self._update_audited("remuneracoes", int(row["id"]), update)
         self._refresh_remuneracoes()
+        if result["ignoradas_salario_ausente"]:
+            messagebox.showwarning(
+                "Salário ausente",
+                "A competência continua pendente porque não há salário de contribuição legível. "
+                "Edite os dados somente após conferir o documento original.",
+                parent=self.root,
+            )
+        elif result["sem_alteracao"]:
+            messagebox.showinfo("Competência já revisada", "Esta competência já estava marcada como revisada.", parent=self.root)
 
     def _reopen_remuneracao_review(self) -> None:
         row = self._selected_remuneracao()
         if not row:
             return
-        if row["status_validacao"] != "REVISADO":
-            messagebox.showinfo(
-                "Revisão já pendente",
-                "Esta competência não está marcada como revisada. Nenhum dado foi alterado.",
-                parent=self.root,
+        try:
+            result = self.db.update_remuneration_review_status(
+                int(self.selected_client_id), [int(row["id"])], "PENDENTE_CONFERENCIA",
             )
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror("Reabertura não aplicada", str(exc), parent=self.root)
             return
-        update = remuneration_review_update("PENDENTE_CONFERENCIA", Database._now())
-        self._update_audited("remuneracoes", int(row["id"]), update)
         self._refresh_remuneracoes()
+        if result["sem_alteracao"]:
+            messagebox.showinfo("Revisão já pendente", "Esta competência já estava pendente de conferência.", parent=self.root)
 
     def _simulate_contribution_completion(self) -> None:
         row = self._selected_remuneracao()
