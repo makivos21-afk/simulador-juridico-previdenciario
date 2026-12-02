@@ -28,6 +28,12 @@ from motor_calculo import (
 CATEGORIAS_URBANAS_GERAIS = {"COMUM", "RECOLHIMENTO"}
 CATEGORIAS_ESPECIAIS_NAO_CALCULADAS = {"ESPECIAL", "RURAL", "BENEFICIO", "PCD", "MAGISTERIO"}
 
+# A integração com o cadastro permanece deliberadamente sem emissão de RMI até
+# homologação jurídica, matemática e documental por modalidade. O motor pode
+# calcular cenários unitários em testes controlados, mas esses números não são
+# valores liberados para o aplicativo ou para o histórico do cliente.
+RMI_HOMOLOGADA = False
+
 
 
 def _parse_species(value: Any) -> str | None:
@@ -640,6 +646,22 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         piso_beneficio_centavos=piso_beneficio,
         teto_beneficio_centavos=teto_beneficio,
     )
+    # Não deixar um valor interno do motor escapar para a prévia/histórico.
+    # Cada regra mantém seus requisitos, média técnica e observações, mas a RMI
+    # só é serializada quando a camada de integração estiver formalmente homologada.
+    rmi_disponivel = bool(RMI_HOMOLOGADA)
+    if not rmi_disponivel:
+        for rule in rules:
+            if rule.rmi_centavos is not None:
+                rule.rmi_centavos = None
+                rule.observacoes.append(
+                    "RMI numérica suprimida na integração: a emissão permanece bloqueada "
+                    "até homologação jurídica, matemática e documental da modalidade e das bases."
+                )
+        warnings.append(
+            "RMI não liberada na integração: resultados numéricos internos do motor são suprimidos "
+            "até homologação jurídica, matemática e documental."
+        )
     # A memória separa a média geral (100%) do cálculo histórico de direito
     # adquirido (80%), mantendo fatores e tetos ausentes como pendências.
     memoria_media_100 = memoria_media_beneficio(
@@ -691,5 +713,5 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
         "avisos": warnings,
-        "rmi_disponivel": False,
+        "rmi_disponivel": rmi_disponivel,
     }
