@@ -751,6 +751,54 @@ def test_comparador_cenarios_projeta_tempo_sem_criar_carencia_ou_gravar_dados(tm
     assert after == before
 
 
+def test_detalhe_cenario_exibe_regras_pendentes_e_motivos(tmp_path: Path) -> None:
+    from comparador_cenarios import formatar_detalhe_cenario
+
+    scenario = {
+        "data_referencia": "2027-01-01",
+        "idade": [57, 4, 12],
+        "tempo_dias": 9000,
+        "tempo_anos_decimal": "24.64",
+        "carencia_meses_registrados": 170,
+        "regras_elegiveis_na_data": [
+            {
+                "regra": "Regra de pontos — art. 15",
+                "tempo_dias": 9000,
+                "idade_anos": 57,
+                "pontos": "81",
+            }
+        ],
+        "regras_nao_elegiveis_na_data": [
+            {
+                "regra": "Regra de idade — art. 18",
+                "observacoes": [
+                    "Idade mínima ainda não atingida.",
+                    "Carência registrada inferior a 180 meses.",
+                ],
+            },
+            {
+                "regra": "Regra permanente — art. 19",
+                "observacoes": [],
+            },
+        ],
+        "avisos": ["Há competências pendentes de revisão."],
+    }
+
+    output = formatar_detalhe_cenario(scenario)
+
+    assert "01/01/2027" in output
+    assert "REGRAS COM REQUISITOS IDENTIFICADOS" in output
+    assert "Regra de pontos — art. 15" in output
+    assert "REGRAS AINDA NÃO IDENTIFICADAS COMO ELEGÍVEIS" in output
+    assert "Regra de idade — art. 18" in output
+    assert "Idade mínima ainda não atingida." in output
+    assert "Carência registrada inferior a 180 meses." in output
+    assert "Regra permanente — art. 19" in output
+    assert "O motor não detalhou o motivo" in output
+    assert "Há competências pendentes de revisão." in output
+    assert "MÉDIA / RMI: não projetada" in output
+
+
 def test_comparador_cenarios_valida_quantidade_datas_e_ordena(tmp_path: Path) -> None:
     from comparador_cenarios import comparar_cenarios_por_data
 
