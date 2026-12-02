@@ -1147,3 +1147,158 @@ def test_pdf_exibe_trilha_do_divisor_historico_60_com_dib_separada(tmp_path: Pat
     assert "309 meses" in content
     assert "185.40 meses" in content
     assert "não foi calculada" in content.lower()
+
+
+
+def test_auditoria_divisor60_conta_competencia_concomitante_uma_vez_e_preserva_descarte(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+
+    db = Database(tmp_path / "auditoria-divisor60.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Auditoria 60",
+        cpf="55566677801",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2018-06-10",
+        dib="2020-03-15",
+        tipo_beneficio="APOSENTADORIA_ESPECIAL",
+        data_fato_gerador="2018-06-10",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'ESPECIAL', '1990-01-01', '2020-03-14', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = cursor.lastrowid
+        rows = [
+            ("1994-07", 100000, "REVISADO", 0, 0),
+            ("1994-07", 200000, "REVISADO", 1, 0),
+            ("1994-08", 150000, "REVISADO", 0, 0),
+            ("1994-09", 0, "REVISADO", 0, 1),
+            ("1994-10", 120000, "PENDENTE", 0, 0),
+        ]
+        for competencia, valor, status, descartar, ausente in rows:
+            conn.execute(
+                """INSERT INTO remuneracoes (
+                       cliente_id, vinculo_id, competencia, valor_centavos,
+                       origem, status_validacao, descartar,
+                       salario_contribuicao_ausente, criado_em, atualizado_em
+                   ) VALUES (?, ?, ?, ?, 'CNIS', ?, ?, ?, ?, ?)""",
+                (client_id, link_id, competencia, valor, status, descartar, ausente, now, now),
+            )
+
+    result = analisar_cliente(db, client_id, "2018-06-10")
+    history = result["divisor_historico_60"]
+    audit = history["auditoria_competencias"]
+
+    assert history["status"] == "PENDENTE_VALIDAR_PERIODO_CONTRIBUTIVO"
+    assert history["periodo_decorrido_meses"] == 309
+    assert history["divisor_final_meses"] is None
+    assert audit["status"] == "AUDITORIA_DOCUMENTAL_PARCIAL"
+    assert audit["periodo_completo_confirmado"] is False
+    assert audit["pode_definir_divisor_final"] is False
+    assert audit["competencias_com_remuneracao_revisada_positiva"] == 2
+    assert audit["competencias_confirmadas"] == ["1994-07", "1994-08"]
+    assert audit["competencias_concomitantes"] == 1
+    assert audit["registros_concomitantes_excedentes"] == 1
+    assert audit["competencias_com_descarte_na_media"] == ["1994-07"]
+    assert audit["competencias_com_registro_pendente"] == 2
+    assert audit["competencias_sem_confirmacao"] == 2
+    assert audit["competencias_sem_confirmacao_lista"] == ["1994-09", "1994-10"]
+    assert audit["percentual_minimo_documentado"] == "0.65"
+    assert result["rmi_disponivel"] is False
+
+
+def test_auditoria_divisor60_nao_promove_remuneracao_com_vinculo_pendente(tmp_path: Path) -> None:
+    from integracao_calculos import analisar_cliente
+
+    db = Database(tmp_path / "auditoria-divisor60-vinculo-pendente.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente Vínculo Pendente",
+        cpf="55566677802",
+        data_nascimento="1960-01-01",
+        sexo="F",
+        der="2018-06-10",
+        dib="2020-03-15",
+        tipo_beneficio="APOSENTADORIA_POR_IDADE",
+        data_fato_gerador="2018-06-10",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2020-03-14', 'EMPREGADO',
+                         1, 'PENDENTE', ?, ?)""",
+            (client_id, now, now),
+        )
+        conn.execute(
+            """INSERT INTO remuneracoes (
+                   cliente_id, vinculo_id, competencia, valor_centavos,
+                   origem, status_validacao, criado_em, atualizado_em
+               ) VALUES (?, ?, '1994-07', 100000, 'CNIS', 'REVISADO', ?, ?)""",
+            (client_id, cursor.lastrowid, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, "2018-06-10")
+    audit = result["divisor_historico_60"]["auditoria_competencias"]
+
+    assert audit["competencias_com_remuneracao_revisada_positiva"] == 0
+    assert audit["competencias_com_registro_pendente"] == 1
+    assert audit["competencias_sem_confirmacao"] == 1
+    assert audit["competencias_pendentes"] == ["1994-07"]
+    assert audit["periodo_completo_confirmado"] is False
+    assert result["rmi_disponivel"] is False
+
+
+def test_pdf_mostra_auditoria_parcial_das_competencias_do_divisor60(tmp_path: Path) -> None:
+    import fitz
+    from gerador_pdf import gerar_relatorio_previdenciario
+
+    db = Database(tmp_path / "pdf-auditoria-divisor60.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Cliente PDF Auditoria 60",
+        cpf="55566677803",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2018-06-10",
+        dib="2020-03-15",
+        tipo_beneficio="APOSENTADORIA_POR_IDADE",
+        data_fato_gerador="2018-06-10",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos (
+                   cliente_id, categoria, data_inicio, data_fim, tipo_filiado,
+                   incluir_calculo, status_revisao, criado_em, atualizado_em
+               ) VALUES (?, 'COMUM', '1990-01-01', '2020-03-14', 'EMPREGADO',
+                         1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        for competencia in ("1994-07", "1994-08", "1994-09"):
+            conn.execute(
+                """INSERT INTO remuneracoes (
+                       cliente_id, vinculo_id, competencia, valor_centavos,
+                       origem, status_validacao, criado_em, atualizado_em
+                   ) VALUES (?, ?, ?, 100000, 'CNIS', 'REVISADO', ?, ?)""",
+                (client_id, cursor.lastrowid, competencia, now, now),
+            )
+
+    output = tmp_path / "pdf-auditoria-divisor60.pdf"
+    gerar_relatorio_previdenciario(db, client_id, output)
+    with fitz.open(output) as document:
+        content = "\n".join(page.get_text() for page in document)
+
+    assert "Auditoria documental parcial de competências" in content
+    assert "3 competência(s) com remuneração positiva" in content
+    assert "Completude do período não foi confirmada" in content

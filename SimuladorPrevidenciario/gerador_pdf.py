@@ -509,6 +509,29 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
         f"{historical_60.get('piso_teorico_60_porcento_meses') or '—'} meses."
     )
     story.append(_p(escape(historical_60_text), styles["body"]))
+    historical_audit = historical_60.get("auditoria_competencias") or {}
+    if historical_audit:
+        audit_summary = (
+            "Auditoria documental parcial de competências — "
+            f"{historical_audit.get('competencias_com_remuneracao_revisada_positiva', 0)} "
+            "competência(s) com remuneração positiva e revisão registrada; "
+            f"{historical_audit.get('competencias_com_registro_pendente', 0)} "
+            "competência(s) com lançamentos pendentes; "
+            f"{historical_audit.get('competencias_concomitantes', 0)} "
+            "competência(s) concomitantes, contadas uma única vez; "
+            f"percentual mínimo documentado: "
+            f"{historical_audit.get('percentual_minimo_documentado', '—')}%. "
+            "A completude do período não foi confirmada e o divisor final permanece indefinido."
+        )
+        story.append(_p(escape(audit_summary), styles["body"]))
+        if historical_audit.get("observacao"):
+            story.append(_p(escape(str(historical_audit["observacao"])), styles["small"]))
+        if historical_audit.get("competencias_sem_confirmacao_lista"):
+            pending_list = (
+                "Competências sem confirmação documental: "
+                + ", ".join(historical_audit["competencias_sem_confirmacao_lista"][:36])
+            )
+            story.append(_p(escape(pending_list), styles["small"]))
     if historical_60.get("observacao"):
         story.append(_p(escape(str(historical_60["observacao"])), styles["small"]))
     if historical_60.get("fundamento"):

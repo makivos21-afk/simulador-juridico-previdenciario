@@ -2715,6 +2715,30 @@ class PrevidenciarioApp:
         trace = calculation_result.get(trace_key) or {}
         divisor_info = calculation_result.get("divisor_minimo_108") or {}
         historico_60 = calculation_result.get("divisor_historico_60") or {}
+        auditoria_60 = historico_60.get("auditoria_competencias") or {}
+        if auditoria_60:
+            lines.extend([
+                "",
+                "AUDITORIA DOCUMENTAL DAS COMPETÊNCIAS — DIVISOR HISTÓRICO",
+                f"Status: {auditoria_60.get('status', 'não avaliado')}",
+                f"Meses de julho/1994 até a DIB: {auditoria_60.get('meses_no_periodo_jul1994_ate_dib', '—')}",
+                f"Competências com remuneração positiva revisada: {auditoria_60.get('competencias_com_remuneracao_revisada_positiva', 0)}",
+                f"Competências com lançamento pendente: {auditoria_60.get('competencias_com_registro_pendente', 0)}",
+                f"Competências sem confirmação: {auditoria_60.get('competencias_sem_confirmacao', 0)}",
+                f"Percentual mínimo documentado: {auditoria_60.get('percentual_minimo_documentado', '—')}%",
+                f"Competências concomitantes (contadas uma vez): {auditoria_60.get('competencias_concomitantes', 0)}",
+                "Completude do período: não confirmada",
+                str(auditoria_60.get("observacao") or ""),
+            ])
+            if auditoria_60.get("competencias_sem_confirmacao_lista"):
+                lines.append(
+                    "Competências sem confirmação: "
+                    + ", ".join(auditoria_60["competencias_sem_confirmacao_lista"][:24])
+                )
+                if len(auditoria_60["competencias_sem_confirmacao_lista"]) > 24:
+                    lines.append(
+                        f"... mais {len(auditoria_60['competencias_sem_confirmacao_lista']) - 24} competências."
+                    )
         lines.extend([
             "",
             "DIVISOR MÍNIMO DE 108 MESES",

@@ -38,6 +38,184 @@ RMI_HOMOLOGADA = False
 
 
 
+def _auditar_competencias_documentadas_divisor_60(
+    remuneracoes: list[dict[str, Any]],
+    vinculos: list[dict[str, Any]],
+    data_dib: str,
+    periodo_decorrido_meses: int,
+) -> dict[str, Any]:
+    """Conta lançamentos mensais revisados para conferência do divisor histórico.
+
+    Não reconhece contribuições nem presume que meses sem lançamento sejam
+    meses sem contribuição. É uma contagem documental parcial: só considera
+    competências com remuneração positiva e revisão explícita, e mantém
+    pendentes os registros sem salário ou vinculados a vínculos não revisados.
+    """
+    if periodo_decorrido_meses <= 0:
+        raise ValueError("O período decorrido precisa ser positivo.")
+    dib = date.fromisoformat(str(data_dib))
+    competencia_inicial = "1994-07"
+    competencia_final = dib.strftime("%Y-%m")
+
+    estado_vinculos: dict[int, str] = {}
+    for vinculo in vinculos:
+        try:
+            link_id = int(vinculo["id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not vinculo.get("incluir_calculo"):
+            estado_vinculos[link_id] = "EXCLUIDO"
+            continue
+        if str(vinculo.get("categoria") or "").upper() == "BENEFICIO":
+            estado_vinculos[link_id] = "BENEFICIO"
+            continue
+        if vinculo.get("status_revisao") != "REVISADO":
+            estado_vinculos[link_id] = "PENDENTE_VINCULO"
+            continue
+        try:
+            inicio = date.fromisoformat(str(vinculo.get("data_inicio") or ""))
+            fim = date.fromisoformat(str(vinculo.get("data_fim"))) if vinculo.get("data_fim") else None
+            if fim and fim < inicio:
+                raise ValueError("fim anterior ao início")
+        except (TypeError, ValueError):
+            estado_vinculos[link_id] = "PENDENTE_VINCULO"
+            continue
+        estado_vinculos[link_id] = "SELECIONADO"
+
+    grupos: dict[str, dict[str, Any]] = {}
+    registros_analisados = 0
+    registros_fora_do_periodo = 0
+    registros_invalidos = 0
+    registros_excluidos_por_vinculo = 0
+    registros_sem_vinculo = 0
+
+    for row in remuneracoes:
+        competencia = str(row.get("competencia") or "")
+        if not re.fullmatch(r"\d{4}-\d{2}", competencia):
+            registros_invalidos += 1
+            continue
+        try:
+            parsed_month = date.fromisoformat(competencia + "-01")
+        except ValueError:
+            registros_invalidos += 1
+            continue
+        if not (competencia_inicial <= competencia <= competencia_final):
+            registros_fora_do_periodo += 1
+            continue
+
+        link_id = row.get("vinculo_id")
+        estado_vinculo = "SEM_VINCULO"
+        if link_id is not None:
+            try:
+                estado_vinculo = estado_vinculos.get(int(link_id), "VINCULO_NAO_LOCALIZADO")
+            except (TypeError, ValueError):
+                estado_vinculo = "VINCULO_NAO_LOCALIZADO"
+        if estado_vinculo in {"EXCLUIDO", "BENEFICIO"}:
+            registros_excluidos_por_vinculo += 1
+            continue
+
+        registros_analisados += 1
+        grupo = grupos.setdefault(competencia, {
+            "registros": 0,
+            "confirmada": False,
+            "pendente": False,
+            "descartes_media": 0,
+            "indicadores": 0,
+            "sem_vinculo": False,
+            "motivos": [],
+        })
+        grupo["registros"] += 1
+        grupo["descartes_media"] += int(bool(row.get("descartar")))
+        grupo["indicadores"] += int(bool(str(row.get("indicador_cnis") or "").strip()))
+        grupo["sem_vinculo"] = grupo["sem_vinculo"] or estado_vinculo == "SEM_VINCULO"
+        if estado_vinculo == "SEM_VINCULO":
+            registros_sem_vinculo += 1
+
+        try:
+            valor_centavos = int(row.get("valor_centavos") or 0)
+        except (TypeError, ValueError):
+            valor_centavos = 0
+        salario_ausente = bool(row.get("salario_contribuicao_ausente")) or valor_centavos <= 0
+        registro_revisado = row.get("status_validacao") == "REVISADO"
+        vinculo_revisado = estado_vinculo in {"SELECIONADO", "SEM_VINCULO"}
+
+        if registro_revisado and not salario_ausente and vinculo_revisado:
+            grupo["confirmada"] = True
+        else:
+            grupo["pendente"] = True
+            motivos = []
+            if not registro_revisado:
+                motivos.append("lançamento ainda não revisado")
+            if salario_ausente:
+                motivos.append("salário de contribuição ausente ou sem valor positivo")
+            if estado_vinculo == "PENDENTE_VINCULO":
+                motivos.append("vínculo pendente de revisão")
+            elif estado_vinculo == "VINCULO_NAO_LOCALIZADO":
+                motivos.append("vínculo associado não localizado")
+            if motivos:
+                grupo["motivos"].extend(motivos)
+
+    competencias_confirmadas = sorted(
+        competencia for competencia, grupo in grupos.items() if grupo["confirmada"]
+    )
+    competencias_com_pendencia = sorted(
+        competencia for competencia, grupo in grupos.items() if grupo["pendente"]
+    )
+    competencias_sem_confirmacao = sorted(
+        competencia for competencia, grupo in grupos.items()
+        if grupo["pendente"] and not grupo["confirmada"]
+    )
+    concomitantes = [
+        competencia for competencia, grupo in grupos.items() if grupo["registros"] > 1
+    ]
+    competencias_com_descarte = sorted(
+        competencia for competencia, grupo in grupos.items() if grupo["descartes_media"]
+    )
+    competencias_com_indicador = sorted(
+        competencia for competencia, grupo in grupos.items() if grupo["indicadores"]
+    )
+    percentual_documentado = (
+        Decimal(len(competencias_confirmadas) * 100) / Decimal(periodo_decorrido_meses)
+    ).quantize(Decimal("0.01"))
+
+    return {
+        "status": "AUDITORIA_DOCUMENTAL_PARCIAL",
+        "periodo_completo_confirmado": False,
+        "pode_definir_divisor_final": False,
+        "meses_no_periodo_jul1994_ate_dib": int(periodo_decorrido_meses),
+        "competencias_com_remuneracao_revisada_positiva": len(competencias_confirmadas),
+        "competencias_com_registro_pendente": len(competencias_com_pendencia),
+        "competencias_sem_confirmacao": len(competencias_sem_confirmacao),
+        "percentual_minimo_documentado": str(percentual_documentado),
+        "registros_analisados": registros_analisados,
+        "competencias_concomitantes": len(concomitantes),
+        "registros_concomitantes_excedentes": sum(
+            max(0, grupos[competencia]["registros"] - 1) for competencia in concomitantes
+        ),
+        "competencias_com_descarte_na_media": competencias_com_descarte,
+        "competencias_com_indicador_cnis": competencias_com_indicador,
+        "competencias_confirmadas": competencias_confirmadas,
+        "competencias_pendentes": competencias_com_pendencia,
+        "competencias_sem_confirmacao_lista": competencias_sem_confirmacao,
+        "registros_fora_do_periodo": registros_fora_do_periodo,
+        "registros_invalidos": registros_invalidos,
+        "registros_excluidos_por_vinculo": registros_excluidos_por_vinculo,
+        "registros_sem_vinculo_associado": registros_sem_vinculo,
+        "faixa_60_a_80_porcento_identificada": False,
+        "observacao": (
+            "Esta é apenas a contagem de competências com remuneração positiva "
+            "e revisão documental registrada no cadastro. Ela não comprova a "
+            "integralidade do CNIS nem equivale ao total jurídico de contribuições. "
+            "Competências sem lançamento não são consideradas ausência de contribuição. "
+            "Remunerações concomitantes contam uma única competência; o descarte para "
+            "a média não apaga o lançamento deste demonstrativo. A faixa de 60% a 80%, "
+            "o limite de 100% do período contributivo e o divisor final dependem de "
+            "reconciliação documental completa e revisão jurídica."
+        ),
+    }
+
+
+
 def _parse_species(value: Any) -> str | None:
     match = re.match(r"\s*(\d{1,3})", str(value or ""))
     return match.group(1) if match else None
@@ -708,6 +886,25 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         warnings.append(
             "Divisor histórico de 60% não concluído: "
             + str(divisor_historico_60["observacao"])
+        )
+    if divisor_historico_60.get("periodo_decorrido_meses") is not None and divisor_historico_60.get("data_dib"):
+        auditoria_competencias_60 = _auditar_competencias_documentadas_divisor_60(
+            all_salaries,
+            all_links,
+            divisor_historico_60["data_dib"],
+            int(divisor_historico_60["periodo_decorrido_meses"]),
+        )
+        divisor_historico_60["auditoria_competencias"] = auditoria_competencias_60
+        warnings.append(
+            "Auditoria documental parcial do divisor histórico de 60%: "
+            f"{auditoria_competencias_60['competencias_com_remuneracao_revisada_positiva']} "
+            "competência(s) com remuneração positiva e revisão registrada; "
+            f"{auditoria_competencias_60['competencias_com_registro_pendente']} "
+            "competência(s) têm lançamento pendente. Isso não comprova a completude do CNIS."
+        )
+        divisor_historico_60["observacao"] = (
+            str(divisor_historico_60.get("observacao") or "")
+            + " A auditoria documental parcial foi anexada; ela não define o divisor final."
         )
 
     if divisor_minimo_108["status"].startswith("PENDENTE_") or divisor_minimo_108["status"] == "DADOS_INCONSISTENTES":
