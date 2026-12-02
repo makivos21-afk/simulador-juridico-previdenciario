@@ -7,6 +7,8 @@ import unicodedata
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from openpyxl import load_workbook
 
@@ -18,6 +20,8 @@ IBGE_TABUA_2025_URL = (
 )
 IBGE_TABUA_2025_SOURCE = "IBGE_TABUA_RGPS_2025_AMBOS"
 EXPECTED_AGES = tuple(range(81))
+IBGE_TABUA_2025_PATH = urlsplit(IBGE_TABUA_2025_URL).path
+MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024
 
 
 def _norm(value: Any) -> str:
@@ -113,10 +117,13 @@ def importar_tabua_mortalidade_rgps_xlsx(
     arquivo: str | Path,
     *,
     ano_tabu: int = 2025,
+    fonte_verificada: bool = False,
 ) -> dict[str, Any]:
-    """Valida e importa a tábua unissex oficial por idade exata."""
+    """Valida a estrutura; arquivo escolhido manualmente fica pendente de fonte."""
     if int(ano_tabu) != 2025:
         raise ValueError("Esta versão está vinculada à tábua oficial IBGE 2025.")
+    if not isinstance(fonte_verificada, bool):
+        raise ValueError("A confirmação da fonte deve ser booleana.")
     path = Path(arquivo).expanduser().resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Arquivo não encontrado: {path}")
@@ -127,6 +134,8 @@ def importar_tabua_mortalidade_rgps_xlsx(
     raw = path.read_bytes()
     if not raw:
         raise ValueError("A planilha IBGE está vazia.")
+    if not raw.startswith(b"PK"):
+        raise ValueError("O arquivo selecionado não tem assinatura ZIP/XLSX válida.")
     checksum = hashlib.sha256(raw).hexdigest()
     try:
         workbook = load_workbook(path, read_only=True, data_only=True)
@@ -142,9 +151,20 @@ def importar_tabua_mortalidade_rgps_xlsx(
         "Tábua completa de mortalidade IBGE 2025 — ambos os sexos, "
         "expectativa de vida por idade exata de 0 a 80 anos"
     )
+    dataset_status = (
+        "COMPLETO_NO_PERIODO_DECLARADO"
+        if fonte_verificada else "FONTE_PENDENTE_VERIFICACAO"
+    )
+    complete_flag = 1 if fonte_verificada else 0
+    source_note = (
+        "Arquivo baixado diretamente do endereço HTTPS oficial fixo do IBGE."
+        if fonte_verificada else
+        "Arquivo selecionado manualmente. Estrutura e checksum registrados, "
+        "mas a origem oficial não foi confirmada automaticamente; não utilizar no fator."
+    )
     notes = (
-        f"Importação XLSX validada; planilha {sheet_name}; 81 idades exatas (0–80); "
-        f"SHA-256 {checksum}. Fonte: arquivo oficial IBGE ambos_os_sexos.xlsx."
+        f"Planilha {sheet_name}; 81 idades exatas (0–80); SHA-256 {checksum}. "
+        f"{source_note}"
     )
     with database.connection() as conn:
         source_id = database._insert_source(conn, IBGE_TABUA_2025_SOURCE)
@@ -161,10 +181,9 @@ def importar_tabua_mortalidade_rgps_xlsx(
         )
         conn.execute(
             """UPDATE conjuntos_referencia
-               SET completo=1, status='COMPLETO_NO_PERIODO_DECLARADO',
-                   checksum=?, observacoes=?
-               WHERE id=?""",
-            (checksum, notes, dataset_id),
+               SET completo=?, status=?, checksum=?, observacoes=?
+               WHERE id=? AND status!='COMPLETO_NO_PERIODO_DECLARADO'""",
+            (complete_flag, dataset_status, checksum, notes, dataset_id),
         )
         for item in records:
             conn.execute(
@@ -192,5 +211,80 @@ def importar_tabua_mortalidade_rgps_xlsx(
         "sha256": checksum,
         "fonte_url": IBGE_TABUA_2025_URL,
         "conjunto_id": dataset_id,
-        "status": "COMPLETO_NO_PERIODO_DECLARADO",
+        "status": (
+            conn.execute(
+                "SELECT status FROM conjuntos_referencia WHERE id=?",
+                (dataset_id,),
+            ).fetchone()["status"]
+        ),
+        "fonte_verificada": (
+            conn.execute(
+                "SELECT status FROM conjuntos_referencia WHERE id=?",
+                (dataset_id,),
+            ).fetchone()["status"] == "COMPLETO_NO_PERIODO_DECLARADO"
+        ),
     }
+
+
+def baixar_e_importar_tabua_ibge_rgps(
+    database: Database,
+    *,
+    timeout: int = 30,
+) -> dict[str, Any]:
+    """Baixa do endereço fixo HTTPS do IBGE e marca a fonte como verificada."""
+    if isinstance(timeout, bool) or int(timeout) < 1 or int(timeout) > 120:
+        raise ValueError("Timeout deve estar entre 1 e 120 segundos.")
+    request = Request(
+        IBGE_TABUA_2025_URL,
+        headers={"User-Agent": "SimuladorJuridicoPrevidenciario/0.5"},
+    )
+    try:
+        with urlopen(request, timeout=int(timeout)) as response:
+            final_url = urlsplit(response.geturl())
+            if (
+                final_url.scheme != "https"
+                or final_url.hostname != "ftp.ibge.gov.br"
+                or final_url.path != IBGE_TABUA_2025_PATH
+            ):
+                raise ValueError(
+                    "O servidor redirecionou para endereço diferente da planilha oficial do IBGE."
+                )
+            length_header = response.headers.get("Content-Length")
+            if length_header:
+                try:
+                    content_length = int(length_header)
+                except ValueError as exc:
+                    raise ValueError("Tamanho informado pelo servidor é inválido.") from exc
+                if content_length <= 0 or content_length > MAX_DOWNLOAD_BYTES:
+                    raise ValueError("Tamanho da planilha fora do limite de segurança.")
+            payload = response.read(MAX_DOWNLOAD_BYTES + 1)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(
+            f"Não foi possível baixar a tábua oficial do IBGE: {type(exc).__name__}: {exc}"
+        ) from exc
+
+    if not payload or len(payload) > MAX_DOWNLOAD_BYTES:
+        raise ValueError("Arquivo baixado vazio ou maior que o limite de 5 MB.")
+    if not payload.startswith(b"PK"):
+        raise ValueError("A resposta do IBGE não é um arquivo XLSX válido.")
+
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix="ambos_os_sexos_",
+            suffix=".xlsx",
+            delete=False,
+        ) as temporary:
+            temporary.write(payload)
+            temporary_path = Path(temporary.name)
+        return importar_tabua_mortalidade_rgps_xlsx(
+            database,
+            temporary_path,
+            ano_tabu=2025,
+            fonte_verificada=True,
+        )
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
