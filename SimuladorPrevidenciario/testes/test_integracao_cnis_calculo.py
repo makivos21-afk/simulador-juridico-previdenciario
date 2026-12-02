@@ -202,3 +202,86 @@ def test_competencia_antes_do_primeiro_vinculo_impede_confirmar_filiacao_posteri
         "Primeira filiação confirmada por vínculo revisado" in warning
         for warning in result["avisos"]
     )
+
+
+
+def test_triagem_modalidades_nao_reconhece_tempo_e_exibe_checklists():
+    from integracao_calculos import resumir_periodos_nao_urbanos
+
+    rows = [
+        {
+            "id": 1, "categoria": "ESPECIAL", "especial_grau": 25,
+            "data_inicio": "2000-01-01", "data_fim": "2020-12-31",
+            "status_revisao": "REVISADO", "incluir_calculo": 1,
+        },
+        {
+            "id": 2, "categoria": "RURAL", "rural": 1, "tipo_filiado": "SEGURADO_ESPECIAL",
+            "data_inicio": "1990-01-01", "data_fim": "2000-12-31",
+            "status_revisao": "REVISADO", "incluir_calculo": 1,
+        },
+        {
+            "id": 3, "categoria": "COMUM", "magisterio": 1,
+            "data_inicio": "2005-01-01", "data_fim": "2025-12-31",
+            "status_revisao": "REVISADO", "incluir_calculo": 1,
+        },
+        {
+            "id": 4, "categoria": "COMUM", "pcd": 1,
+            "data_inicio": "2007-01-01", "data_fim": None,
+            "status_revisao": "REVISADO", "incluir_calculo": 1,
+        },
+    ]
+
+    result = resumir_periodos_nao_urbanos(rows)
+    assert len(result) == 4
+    by_id = {item["vinculo_id"]: item for item in result}
+
+    expected = {
+        1: ("ESPECIAL", "PPP", "LTCAT"),
+        2: ("RURAL", "autodeclaração", "cadastro"),
+        3: ("MAGISTERIO", "funções", "educação infantil"),
+        4: ("PCD", "início da deficiência", "avaliação"),
+    }
+    for link_id, (modality, *markers) in expected.items():
+        item = by_id[link_id]
+        triage = item["triagens_modalidade"][0]
+        assert triage["modalidade"] == modality
+        assert triage["status"] == "NAO_HOMOLOGADO_DOCUMENTACAO_NAO_ESTRUTURADA"
+        assert triage["pode_somar_tempo_automaticamente"] is False
+        assert triage["pode_concluir_direito"] is False
+        checklist = " ".join(triage["dados_a_conferir"] + triage["documentos_para_conferir"]).casefold()
+        for marker in markers:
+            assert marker.casefold() in checklist
+        assert item["tempo_reconhecido_dias"] == 0
+        assert item["tempo_reconhecido_meses"] == 0
+
+
+def test_triagem_modalidades_respeita_exclusao_revisao_e_datas_invalidas():
+    from integracao_calculos import resumir_periodos_nao_urbanos
+
+    rows = [
+        {
+            "id": 1, "categoria": "ESPECIAL", "especial_grau": 25,
+            "data_inicio": "2000-01-01", "data_fim": "2020-01-01",
+            "status_revisao": "REVISADO", "incluir_calculo": 0,
+        },
+        {
+            "id": 2, "categoria": "RURAL", "rural": 1,
+            "data_inicio": "1990-01-01", "data_fim": "2000-01-01",
+            "status_revisao": "PENDENTE_CONFERENCIA", "incluir_calculo": 1,
+        },
+        {
+            "id": 3, "categoria": "COMUM", "pcd": 1,
+            "data_inicio": "data inválida", "data_fim": None,
+            "status_revisao": "REVISADO", "incluir_calculo": 1,
+        },
+    ]
+    result = resumir_periodos_nao_urbanos(rows)
+    by_id = {item["vinculo_id"]: item for item in result}
+    assert by_id[1]["status_triagem"] == "EXCLUIDO_DA_SIMULACAO"
+    assert by_id[2]["status_triagem"] == "PENDENTE_REVISAO_DO_VINCULO"
+    assert by_id[3]["status_triagem"] == "DATAS_INVALIDAS"
+    assert by_id[3]["erros_datas"] == ["data inicial ausente ou inválida"]
+    assert all(
+        triage["pode_somar_tempo_automaticamente"] is False
+        for item in result for triage in item["triagens_modalidade"]
+    )

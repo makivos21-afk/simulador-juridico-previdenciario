@@ -135,3 +135,16 @@ O pacote ZIP já foi gerado e pode ser importado no aplicativo. Ainda não foi a
 - A trilha não presume contribuição em competência sem lançamento, não atribui valor zero à tabela ausente e não transforma o demonstrativo em prova de carência ou concessão.
 - A interface continua sem liberar RMI; a auditoria lista somente os salários válidos recebidos pela análise, mantendo os filtros de revisão e seleção de vínculos existentes.
 - Próxima versão de desenvolvimento: 0.8.0-dev. A homologação jurídica e o teste visual em Windows permanecem pendentes.
+
+
+## Evolução de triagem documental — 02/12/2026 (0.8.0-dev)
+
+- A lista de períodos fora da prévia urbana ganhou triagem por modalidade para atividade especial, rural, magistério, PcD e benefício.
+- Cada vínculo informa status da revisão-base, inconsistências de datas, dados jurídicos a conferir, documentos de apoio e fundamento legal oficial.
+- A marcação de atividade especial, rural, magistério ou PcD no cadastro não prova a condição previdenciária nem reconhece período. As modalidades seguem fora do cálculo geral e recebem zero tempo reconhecido nesta triagem.
+- A tela de detalhes e a fotografia salva do planejamento passam a mostrar/preservar essas pendências por vínculo, sem copiar nome, CPF ou empregador.
+- Atividade especial: checklist de PPP, LTCAT, agentes nocivos, permanência, EPI/EPC e grau de 15/20/25 anos; fundamento nos arts. 57 e 58 da Lei 8.213/1991 e EC 103/2019.
+- Rural: separa a necessidade de identificar categoria previdenciária, regime de economia familiar, cadastro/autodeclaração e provas conforme o período; fundamento nos arts. 11, 38-A, 38-B, 48, 55 e 106 da Lei 8.213/1991.
+- Professor: exige prova das funções efetivas de magistério e do nível de ensino previsto na regra; fundamento nos arts. 15, 16, 19 e 20 da EC 103/2019.
+- PcD: destaca início provável, grau e alterações, períodos com/sem deficiência e avaliação médica e funcional; fundamento nos arts. 2º a 7º da LC 142/2013.
+- Esta etapa não calcula direito, tempo especial/rural/professor/PcD, carência dessas modalidades ou RMI. Os checklists organizam a análise profissional e não substituem a prova e a perícia legalmente exigidas.

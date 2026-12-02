@@ -319,6 +319,7 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "divisor_minimo_108": result.get("divisor_minimo_108") or {},
         "regras": rules,
         "diagnostico_requisitos": result.get("diagnostico_requisitos") or {},
+        "periodos_nao_urbanos": result.get("periodos_nao_urbanos") or [],
     }
 
 
@@ -3130,8 +3131,31 @@ class PrevidenciarioApp:
                     if len(values) > 24:
                         lines.append(f"... mais {len(values) - 24} competências.")
         lines.append("RMI: não apresentada como definitiva nesta prévia.")
-        trace_key = "memoria_media_80" if rule.regra.startswith("Direito adquirido") else "memoria_media_100"
         calculation_result = getattr(self, "last_calculation_result", {}) or {}
+        non_urban = calculation_result.get("periodos_nao_urbanos") or []
+        if non_urban:
+            lines.extend([
+                "",
+                "TRIAGEM DE MODALIDADES FORA DA PRÉVIA URBANA",
+                "Os períodos abaixo não foram somados. A marcação no cadastro não comprova o enquadramento.",
+            ])
+            for period in non_urban[:8]:
+                lines.append(
+                    f"Vínculo #{period.get('vinculo_id', '—')} — {period.get('categoria') or 'categoria não informada'} "
+                    f"({period.get('data_inicio') or 'início não informado'} a {period.get('data_fim') or 'em aberto'}): "
+                    f"{period.get('status_triagem', 'pendente')}."
+                )
+                for triage in period.get("triagens_modalidade", []):
+                    lines.append(f"  {triage.get('titulo')}: {triage.get('status')}")
+                    for item in triage.get("dados_a_conferir", [])[:4]:
+                        lines.append("    Conferir: " + str(item))
+                    docs = triage.get("documentos_para_conferir", [])
+                    if docs:
+                        lines.append("    Documentos: " + "; ".join(str(doc) for doc in docs[:3]))
+                    lines.append("    Fundamento: " + str(triage.get("fundamento_legal") or "—"))
+            if len(non_urban) > 8:
+                lines.append(f"... mais {len(non_urban) - 8} períodos na triagem.")
+        trace_key = "memoria_media_80" if rule.regra.startswith("Direito adquirido") else "memoria_media_100"
         trace = calculation_result.get(trace_key) or {}
         divisor_info = calculation_result.get("divisor_minimo_108") or {}
         historico_60 = calculation_result.get("divisor_historico_60") or {}

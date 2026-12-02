@@ -398,10 +398,105 @@ def triagem_beneficios_incapacidade(vinculos: list[dict[str, Any]], data_referen
     return findings
 
 def resumir_periodos_nao_urbanos(vinculos: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Relaciona períodos que precisam de módulo próprio, sem somá-los à prévia urbana."""
-    summary = []
+    """Cria triagem documental por modalidade sem reconhecer tempo ou direito.
+
+    As flags do cadastro são apenas marcadores para revisão. Nenhuma delas
+    comprova exposição nociva, segurado especial, efetivo magistério ou grau/
+    duração de deficiência. Os períodos permanecem fora da prévia urbana.
+    """
+    orientacoes = {
+        "ESPECIAL": {
+            "titulo": "Atividade especial",
+            "dados_a_conferir": [
+                "agente nocivo e atividade efetivamente exercida em cada intervalo",
+                "intensidade/concentração ou critério qualitativo aplicável e metodologia de avaliação",
+                "habitualidade e permanência da exposição, sem presunção pela profissão ou pelo cargo",
+                "EPC/EPI, responsável técnico e coerência entre PPP, LTCAT e registros do empregador",
+                "tempo especial exigido (15, 20 ou 25 anos) e marco legal de cada período",
+            ],
+            "documentos_para_conferir": [
+                "PPP de todo o período, com identificação do responsável e dos agentes",
+                "LTCAT ou laudo técnico que dê suporte às informações ambientais",
+                "CTPS, contrato, ficha de registro e alterações de função/setor",
+                "laudos, programas ambientais e documentos complementares quando necessários",
+            ],
+            "fundamento_legal": "Lei 8.213/1991, arts. 57 e 58; EC 103/2019, arts. 21 e 25.",
+            "fonte_oficial": "https://www.planalto.gov.br/ccivil_03/leis/l8213compilado.htm",
+        },
+        "RURAL": {
+            "titulo": "Atividade rural",
+            "dados_a_conferir": [
+                "categoria previdenciária em cada período (empregado rural, contribuinte individual ou segurado especial)",
+                "atividade rural efetivamente exercida e datas inicial/final, inclusive interrupções",
+                "regime de exploração individual ou de economia familiar, quando pertinente",
+                "composição do grupo familiar, imóvel/localidade e eventual outra fonte de renda",
+                "regras de prova e carência próprias da modalidade e da data do requerimento",
+            ],
+            "documentos_para_conferir": [
+                "CNIS e cadastro do segurado especial, quando aplicável",
+                "autodeclaração rural e ratificação conforme o período e a regra administrativa",
+                "documentos contemporâneos de atividade rural, imóvel, produção ou comercialização",
+                "documentos do grupo familiar e certidões/registros públicos pertinentes",
+            ],
+            "fundamento_legal": "Lei 8.213/1991, arts. 11, VII, 38-A, 38-B, 48, § 2º, 55 e 106.",
+            "fonte_oficial": "https://www.planalto.gov.br/ccivil_03/leis/l8213compilado.htm",
+        },
+        "MAGISTERIO": {
+            "titulo": "Professor — efetivo exercício de magistério",
+            "dados_a_conferir": [
+                "funções efetivamente exercidas em cada intervalo, e não apenas o nome do cargo",
+                "atuação na educação infantil, ensino fundamental ou ensino médio",
+                "natureza da instituição e vínculo de trabalho em cada período",
+                "exclusividade do tempo de magistério para a regra específica pretendida",
+                "regra aplicável conforme filiação, sexo, DER e períodos anteriores/posteriores à EC 103",
+            ],
+            "documentos_para_conferir": [
+                "CTPS, contratos, fichas funcionais e certidões de tempo",
+                "declaração da instituição com nível de ensino, função e datas exatas",
+                "histórico de lotação, atribuições e eventuais períodos administrativos",
+                "documentos que permitam separar magistério de outras atividades",
+            ],
+            "fundamento_legal": "EC 103/2019, arts. 15, § 3º, 16, § 2º, 19, § 1º, II, e 20, § 1º.",
+            "fonte_oficial": "https://www.planalto.gov.br/ccivil_03/constituicao/emendas/emc/emc103.htm",
+        },
+        "PCD": {
+            "titulo": "Pessoa com deficiência — LC 142/2013",
+            "dados_a_conferir": [
+                "data provável de início da deficiência e existência de impedimento de longo prazo",
+                "grau da deficiência em cada intervalo e eventuais mudanças de grau",
+                "períodos de trabalho/contribuição com e sem deficiência, sem presumir continuidade",
+                "avaliação médica e funcional e documentos clínicos/funcionais contemporâneos",
+                "modalidade pretendida (tempo por grau ou idade) e tempo de deficiência exigido",
+            ],
+            "documentos_para_conferir": [
+                "laudos, relatórios médicos, exames e prontuários com datas identificáveis",
+                "documentos funcionais sobre barreiras e limitações no período",
+                "avaliação biopsicossocial/médica e funcional do INSS, quando realizada",
+                "histórico contributivo separado por períodos e graus documentados",
+            ],
+            "fundamento_legal": "LC 142/2013, arts. 2º a 7º.",
+            "fonte_oficial": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp142.htm",
+        },
+        "BENEFICIO": {
+            "titulo": "Período de benefício",
+            "dados_a_conferir": [
+                "espécie, datas de início/fim e situação do benefício",
+                "eventual intercalamento com atividade ou contribuições antes/depois",
+                "efeito jurídico específico do período para tempo, carência ou salário",
+            ],
+            "documentos_para_conferir": [
+                "carta de concessão, memória de cálculo e extrato do benefício",
+                "processo administrativo e documentos que confirmem DIB/DCB",
+                "CNIS e provas de retorno à atividade ou recolhimento, se existentes",
+            ],
+            "fundamento_legal": "Lei 8.213/1991 e normas específicas conforme a espécie e a finalidade do cômputo.",
+            "fonte_oficial": "https://www.planalto.gov.br/ccivil_03/leis/l8213compilado.htm",
+        },
+    }
+
+    summary: list[dict[str, Any]] = []
     for row in vinculos:
-        category = (row.get("categoria") or "").upper()
+        category = str(row.get("categoria") or "").upper()
         flags = []
         if category == "ESPECIAL" or row.get("especial_grau"):
             flags.append("ESPECIAL")
@@ -415,6 +510,59 @@ def resumir_periodos_nao_urbanos(vinculos: list[dict[str, Any]]) -> list[dict[st
             flags.append("PCD")
         if not flags:
             continue
+
+        date_errors: list[str] = []
+        try:
+            start = date.fromisoformat(str(row.get("data_inicio") or ""))
+        except ValueError:
+            start = None
+            date_errors.append("data inicial ausente ou inválida")
+        end = None
+        if row.get("data_fim"):
+            try:
+                end = date.fromisoformat(str(row.get("data_fim")))
+            except ValueError:
+                date_errors.append("data final inválida")
+        if start and end and end < start:
+            date_errors.append("data final anterior à inicial")
+
+        if not row.get("incluir_calculo"):
+            base_status = "EXCLUIDO_DA_SIMULACAO"
+        elif row.get("status_revisao") != "REVISADO":
+            base_status = "PENDENTE_REVISAO_DO_VINCULO"
+        elif date_errors:
+            base_status = "DATAS_INVALIDAS"
+        else:
+            base_status = "REVISAO_DOCUMENTAL_ESPECIFICA_NECESSARIA"
+
+        triagens = []
+        for flag in flags:
+            guide = orientacoes[flag]
+            pending = list(guide["dados_a_conferir"])
+            if flag == "ESPECIAL" and row.get("especial_grau") not in {15, 20, 25}:
+                pending.insert(0, "informar e documentar se o enquadramento pretendido é de 15, 20 ou 25 anos")
+            if flag == "RURAL" and not row.get("tipo_filiado"):
+                pending.insert(0, "identificar a categoria de filiação rural; a marcação RURAL não define segurado especial")
+            if base_status == "EXCLUIDO_DA_SIMULACAO":
+                modality_status = "EXCLUIDO_DA_SIMULACAO"
+            elif base_status == "PENDENTE_REVISAO_DO_VINCULO":
+                modality_status = "PENDENTE_REVISAO_DO_VINCULO"
+            elif base_status == "DATAS_INVALIDAS":
+                modality_status = "CORRIGIR_DATAS_DO_VINCULO"
+            else:
+                modality_status = "NAO_HOMOLOGADO_DOCUMENTACAO_NAO_ESTRUTURADA"
+            triagens.append({
+                "modalidade": flag,
+                "titulo": guide["titulo"],
+                "status": modality_status,
+                "dados_a_conferir": pending,
+                "documentos_para_conferir": list(guide["documentos_para_conferir"]),
+                "fundamento_legal": guide["fundamento_legal"],
+                "fonte_oficial": guide["fonte_oficial"],
+                "pode_somar_tempo_automaticamente": False,
+                "pode_concluir_direito": False,
+            })
+
         summary.append({
             "vinculo_id": row.get("id"),
             "categoria": category,
@@ -424,7 +572,16 @@ def resumir_periodos_nao_urbanos(vinculos: list[dict[str, Any]]) -> list[dict[st
             "status_revisao": row.get("status_revisao"),
             "incluir_calculo": bool(row.get("incluir_calculo")),
             "especial_grau": row.get("especial_grau"),
-            "observacao": "Período mantido fora da prévia urbana geral; exige análise da modalidade própria.",
+            "status_triagem": base_status,
+            "erros_datas": date_errors,
+            "triagens_modalidade": triagens,
+            "tempo_reconhecido_dias": 0,
+            "tempo_reconhecido_meses": 0,
+            "observacao": (
+                "Período mantido fora da prévia urbana geral. A triagem organiza "
+                "documentos e dados a conferir; não reconhece tempo, não soma "
+                "carência, não converte período nem conclui elegibilidade."
+            ),
         })
     return summary
 
