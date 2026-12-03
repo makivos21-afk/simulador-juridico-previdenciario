@@ -27,6 +27,7 @@ from typing import Any, Optional
 from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
 from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx
+from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
 from motor_calculo import VERSAO_MOTOR
@@ -2845,6 +2846,7 @@ class PrevidenciarioApp:
         toolbar.pack(fill="x", pady=(0, 12))
         ttk.Button(toolbar, text="Calcular automaticamente", command=self._run_calculation_preview).pack(side="left")
         ttk.Button(toolbar, text="Auditar CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Simular acerto CNIS", command=self._simulate_cnis_correction).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Salvar versão", command=self._save_calculation_snapshot).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Histórico", command=self._show_calculation_history).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
@@ -2906,6 +2908,290 @@ class PrevidenciarioApp:
             self.calc_warnings.delete("1.0", "end")
             self.calc_warnings.insert("1.0", "Nenhum cliente selecionado. Cadastre ou selecione um cliente para iniciar.")
             self.calc_warnings.configure(state="disabled")
+
+    def _simulate_cnis_correction(self) -> None:
+        """Compara uma hipótese documentada sem alterar o CNIS nem o banco original."""
+        if not self.selected_client_id or not self.selected_client:
+            messagebox.showwarning(
+                "Selecione um cliente",
+                "Selecione um cliente antes de simular o acerto do CNIS.",
+                parent=self.root,
+            )
+            return
+
+        client_id = int(self.selected_client_id)
+        try:
+            snapshot = capturar_snapshot_cnis(self.db, client_id)
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror("Não foi possível ler o CNIS", str(exc), parent=self.root)
+            return
+
+        target_options: list[str] = []
+        target_map: dict[str, dict[str, Any]] = {}
+        for row in snapshot["vinculos"]:
+            employer = str(row.get("empregador") or row.get("categoria") or "Vínculo")
+            label = (
+                f"VÍNCULO #{row['id']} — {employer} "
+                f"({row.get('data_inicio') or 'sem início'} a {row.get('data_fim') or 'em aberto'})"
+            )
+            target_options.append(label)
+            target_map[label] = {"alvo_tipo": "VINCULO", "alvo_id": int(row["id"])}
+        for row in snapshot["remuneracoes"]:
+            label = (
+                f"REMUNERAÇÃO #{row['id']} — {row.get('competencia') or 'sem competência'} "
+                f"({money(int(row.get('valor_centavos') or 0))})"
+            )
+            target_options.append(label)
+            target_map[label] = {"alvo_tipo": "REMUNERACAO", "alvo_id": int(row["id"])}
+
+        if not target_options:
+            messagebox.showinfo(
+                "CNIS sem registros",
+                "Não há vínculos ou remunerações cadastrados para criar uma hipótese de acerto.",
+                parent=self.root,
+            )
+            return
+
+        action_labels = {
+            "Excluir vínculo somente neste cenário": "EXCLUIR_VINCULO_DO_CENARIO",
+            "Corrigir data inicial do vínculo": "CORRIGIR_DATA_INICIO_VINCULO",
+            "Corrigir data final do vínculo": "CORRIGIR_DATA_FIM_VINCULO",
+            "Corrigir categoria do vínculo": "CORRIGIR_CATEGORIA_VINCULO",
+            "Corrigir grau de atividade especial (15/20/25)": "CORRIGIR_GRAU_ESPECIAL",
+            "Marcar vínculo como revisado nesta hipótese": "REVISAR_VINCULO",
+            "Excluir remuneração somente neste cenário": "EXCLUIR_REMUNERACAO_DO_CENARIO",
+            "Corrigir valor da remuneração": "CORRIGIR_VALOR_REMUNERACAO",
+            "Corrigir competência da remuneração": "CORRIGIR_COMPETENCIA_REMUNERACAO",
+            "Reassociar remuneração a outro vínculo": "REASSOCIAR_REMUNERACAO",
+            "Marcar remuneração como revisada nesta hipótese": "REVISAR_REMUNERACAO",
+            "Retirar indicador exato somente neste cenário": "REMOVER_INDICADOR_CNIS",
+        }
+        fields = [
+            {
+                "key": "acao", "label": "Hipótese de acerto", "type": "combo",
+                "values": list(action_labels),
+                "hint": "A ação altera somente a cópia deste cenário. O cadastro original permanece preservado.",
+            },
+            {
+                "key": "alvo", "label": "Registro de origem", "type": "combo",
+                "values": target_options,
+                "hint": "Escolha vínculo para ações de vínculo e remuneração para ações de remuneração.",
+            },
+            {
+                "key": "valor", "label": "Novo valor / data / indicador",
+                "hint": "Data AAAA-MM-DD; salário em R$; competência AAAA-MM; categoria; ID do vínculo ou indicador exato.",
+            },
+            {
+                "key": "nome", "label": "Nome deste cenário",
+                "default": "Hipótese de acerto CNIS",
+            },
+            {
+                "key": "responsavel", "label": "Responsável pela hipótese",
+            },
+            {
+                "key": "justificativa", "label": "Justificativa", "type": "text",
+            },
+            {
+                "key": "fundamento", "label": "Fundamento normativo", "type": "text",
+            },
+            {
+                "key": "prova", "label": "Documento / referência da prova", "type": "text",
+                "hint": "Ex.: CTPS, página 12; PPP emitido em 2024; GPS da competência 03/2018.",
+            },
+        ]
+        dialog = FormDialog(self.root, "Simular acerto — cenário do advogado", fields)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+
+        values = dialog.result
+        action = action_labels.get(str(values.get("acao") or ""))
+        target = target_map.get(str(values.get("alvo") or ""))
+        if not action or not target:
+            messagebox.showerror(
+                "Dados incompletos",
+                "Escolha uma hipótese e o registro de origem.",
+                parent=self.root,
+            )
+            return
+
+        target_type = target["alvo_tipo"]
+        action_target = {
+            "EXCLUIR_VINCULO_DO_CENARIO": "VINCULO",
+            "CORRIGIR_DATA_INICIO_VINCULO": "VINCULO",
+            "CORRIGIR_DATA_FIM_VINCULO": "VINCULO",
+            "CORRIGIR_CATEGORIA_VINCULO": "VINCULO",
+            "CORRIGIR_GRAU_ESPECIAL": "VINCULO",
+            "REVISAR_VINCULO": "VINCULO",
+            "EXCLUIR_REMUNERACAO_DO_CENARIO": "REMUNERACAO",
+            "CORRIGIR_VALOR_REMUNERACAO": "REMUNERACAO",
+            "CORRIGIR_COMPETENCIA_REMUNERACAO": "REMUNERACAO",
+            "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
+            "REVISAR_REMUNERACAO": "REMUNERACAO",
+        }
+        required_target = action_target.get(action)
+        if required_target and target_type != required_target:
+            messagebox.showerror(
+                "Registro incompatível",
+                "A ação selecionada não corresponde ao tipo de registro escolhido.",
+                parent=self.root,
+            )
+            return
+
+        raw_value = str(values.get("valor") or "").strip()
+        try:
+            parsed_value: Any = raw_value or None
+            if action == "CORRIGIR_VALOR_REMUNERACAO":
+                parsed_value = self.db.money_to_cents(raw_value)
+            elif action == "CORRIGIR_GRAU_ESPECIAL":
+                parsed_value = int(raw_value)
+            elif action == "REASSOCIAR_REMUNERACAO":
+                parsed_value = int(raw_value.replace("#", "").strip())
+            if action in {
+                "EXCLUIR_VINCULO_DO_CENARIO", "REVISAR_VINCULO",
+                "EXCLUIR_REMUNERACAO_DO_CENARIO", "REVISAR_REMUNERACAO",
+            }:
+                parsed_value = None
+            operation = {
+                "acao": action,
+                "alvo_tipo": target_type,
+                "alvo_id": target["alvo_id"],
+                "valor": parsed_value,
+                "justificativa": values.get("justificativa"),
+                "fundamento_normativo": values.get("fundamento"),
+                "documento_prova": values.get("prova"),
+            }
+            scenario = criar_cenario_acerto(
+                snapshot,
+                nome=str(values.get("nome") or ""),
+                responsavel=str(values.get("responsavel") or ""),
+                operacoes=[operation],
+            )
+            hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+            reference_date = self.selected_client.get("der") or None
+            original_result = analisar_cliente(
+                self.db, client_id, data_referencia=reference_date, modo_automatico=True
+            )
+            hypothetical_result = analisar_cliente(
+                self.db, client_id, data_referencia=reference_date,
+                modo_automatico=True, snapshot_cnis=hypothetical,
+            )
+        except (ValueError, LookupError, sqlite3.Error, TypeError) as exc:
+            messagebox.showerror(
+                "Não foi possível simular o acerto",
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        result_window = tk.Toplevel(self.root)
+        result_window.title("Comparação — CNIS original x hipótese do advogado")
+        result_window.geometry("1050x700")
+        result_window.minsize(860, 560)
+        result_window.configure(bg=BG)
+        tk.Label(
+            result_window,
+            text="Comparação de cenário hipotético",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(
+            result_window,
+            text=(
+                "A coluna hipotética utiliza uma cópia temporária. Nenhum vínculo, salário, "
+                "indicador ou documento foi alterado no cadastro original. O cenário exige "
+                "conferência profissional e não representa acerto já reconhecido pelo INSS."
+            ),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9),
+            wraplength=990, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        comparison = tk.Frame(
+            result_window, bg=PANEL,
+            highlightbackground=BORDER, highlightthickness=1, padx=12, pady=12,
+        )
+        comparison.pack(fill="x", padx=18, pady=(0, 10))
+        headers = ["Indicador", "CNIS original", "Hipótese do advogado", "Diferença"]
+        for col, label in enumerate(headers):
+            tk.Label(
+                comparison, text=label, bg=PANEL, fg=MUTED,
+                font=("Segoe UI", 8, "bold"),
+            ).grid(row=0, column=col, sticky="w", padx=6, pady=(0, 8))
+        comparison.grid_columnconfigure((1, 2, 3), weight=1)
+
+        def format_years(value: Any) -> str:
+            return f"{Decimal(str(value)):.2f}".replace(".", ",") + " anos"
+
+        rows = [
+            (
+                "Tempo contado",
+                original_result["tempo_anos_decimal"],
+                hypothetical_result["tempo_anos_decimal"],
+                lambda a, b: f"{(Decimal(str(b)) - Decimal(str(a))):+.2f}".replace(".", ",") + " anos",
+            ),
+            (
+                "Carência registrada",
+                original_result["carencia_meses"],
+                hypothetical_result["carencia_meses"],
+                lambda a, b: f"{int(b) - int(a):+d} meses",
+            ),
+            (
+                "Vínculos selecionados",
+                original_result["vinculos_selecionados"],
+                hypothetical_result["vinculos_selecionados"],
+                lambda a, b: f"{int(b) - int(a):+d}",
+            ),
+            (
+                "Remunerações consideradas",
+                original_result["remuneracoes_revisadas"],
+                hypothetical_result["remuneracoes_revisadas"],
+                lambda a, b: f"{int(b) - int(a):+d}",
+            ),
+        ]
+        for row_index, (label, before, after, delta_fn) in enumerate(rows, start=1):
+            before_text = format_years(before) if label == "Tempo contado" else str(before)
+            after_text = format_years(after) if label == "Tempo contado" else str(after)
+            values_text = (label, before_text, after_text, delta_fn(before, after))
+            for col, value in enumerate(values_text):
+                tk.Label(
+                    comparison, text=value, bg=PANEL,
+                    fg=TEXT if col < 3 else ACCENT,
+                    font=("Segoe UI", 9, "bold" if col == 0 else "normal"),
+                ).grid(row=row_index, column=col, sticky="w", padx=6, pady=5)
+
+        change_lines = [
+            "ALTERAÇÃO HIPOTÉTICA REGISTRADA",
+            f"Ação: {action}",
+            f"Responsável: {scenario['responsavel']}",
+            f"Justificativa: {operation['justificativa']}",
+            f"Fundamento: {operation['fundamento_normativo']}",
+            f"Prova indicada: {operation['documento_prova']}",
+            "",
+            "EFEITO SOBRE AS REGRAS URBANAS GERAIS",
+        ]
+        original_eligible = {rule.regra for rule in original_result["regras"] if rule.elegivel}
+        hypothetical_eligible = {rule.regra for rule in hypothetical_result["regras"] if rule.elegivel}
+        gained = sorted(hypothetical_eligible - original_eligible)
+        lost = sorted(original_eligible - hypothetical_eligible)
+        change_lines.append("Regras que passaram a atender aos requisitos identificados: " + (", ".join(gained) if gained else "nenhuma"))
+        change_lines.append("Regras que deixaram de atender aos requisitos identificados: " + (", ".join(lost) if lost else "nenhuma"))
+        change_lines.extend([
+            "",
+            "A RMI numérica continua indisponível/não homologada nesta versão.",
+            "Indicadores e vínculos hipotéticos não alteram o arquivo CNIS nem as tabelas originais.",
+            f"Identificador do cenário: {scenario['id']}",
+            f"Hash da base original: {scenario['hash_base']}",
+            f"Hash do cenário: {scenario['hash_cenario']}",
+        ])
+        details = tk.Text(
+            result_window, height=18, wrap="word", bg=PANEL, fg=TEXT,
+            relief="solid", bd=1, font=("Segoe UI", 9), padx=10, pady=8,
+        )
+        details.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        details.insert("1.0", "\n".join(change_lines))
+        details.configure(state="disabled")
+        ttk.Button(
+            result_window, text="Fechar", command=result_window.destroy
+        ).pack(anchor="e", padx=18, pady=(0, 16))
 
     def _compare_calculation_scenarios(self) -> None:
         if not self.selected_client_id or not self.selected_client:

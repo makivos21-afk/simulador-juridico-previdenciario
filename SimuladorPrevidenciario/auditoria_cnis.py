@@ -14,6 +14,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+from catalogo_indicadores_cnis import (
+    extrair_codigo_e_subindicador,
+    localizar_ocorrencia_prec_fbr,
+)
+
 SOURCE_INDICATORS = ("https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",)
 
 INDICADORES_CNIS: dict[str, dict[str, Any]] = {
@@ -183,13 +188,46 @@ def interpretar_indicador_cnis(
     com a competência geram alerta em vez de aplicação retroativa.
     """
     raw_code = str(codigo or "").strip().upper()
-    official_code = INDICADOR_ALIASES.get(raw_code, raw_code)
+    official_code, subindicator = extrair_codigo_e_subindicador(raw_code)
+    official_code = INDICADOR_ALIASES.get(official_code, official_code)
     base = INDICADORES_CNIS.get(official_code)
     if base is None:
         return None
     result = dict(base)
     result["codigo_oficial"] = official_code
     result["severidade"] = result.get("severidade_padrao", result.get("classe", "CONFERIR"))
+
+    # PREC-FBR é um código principal com motivos operacionais distintos.
+    # A ocorrência específica complementa a interpretação geral sem alterar
+    # a natureza de pendência nem liberar automaticamente a contribuição.
+    if official_code == "PREC-FBR" and subindicator:
+        occurrence = localizar_ocorrencia_prec_fbr(subindicator)
+        result["subindicador_oficial"] = subindicator
+        if occurrence:
+            result.update({
+                "titulo": occurrence["titulo"],
+                "explicacao": occurrence["esclarecimentos"],
+                "ocorrencia_catalogo_id": occurrence["id"],
+                "descricao_oficial_subindicador": occurrence["descricao_oficial"],
+                "pagina_anexo_v": occurrence["pagina_anexo_v"],
+                "versao_catalogo": occurrence["versao_normativa"],
+                "catalogo_ocorrencia_especifica": True,
+                "subindicador_catalogado": True,
+            })
+        else:
+            result.update({
+                "severidade": "CONFERIR",
+                "titulo": "Subindicador PREC-FBR ainda não catalogado",
+                "explicacao": (
+                    "O CNIS apresenta o subindicador " + subindicator + ", mas ele não "
+                    "está reconhecido nesta versão do catálogo contextual. Não foi "
+                    "atribuído a outro motivo por semelhança. Manter a competência "
+                    "pendente de conferência e consultar a redação oficial do Anexo V "
+                    "vigente na competência antes de qualquer ajuste."
+                ),
+                "catalogo_ocorrencia_especifica": False,
+                "subindicador_catalogado": False,
+            })
     normalized_competence = str(competencia or "").strip()
     category_text = str(categoria or "").strip().upper()
 
@@ -267,20 +305,57 @@ def _payload(row: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _tokens_from_indicator_text(value: Any) -> list[str]:
+    text = str(value or "").upper()
+    composite = re.compile(
+        r"\bPREC\s*-\s*FBR\s*\(\s*(FBR\s*-\s*AUT\s*-\s*[A-Z0-9]+)\s*\)"
+    )
+    values: list[str] = []
+    for match in composite.finditer(text):
+        subindicator = re.sub(r"\s+", "", match.group(1))
+        values.append(f"PREC-FBR ({subindicator})")
+    text = composite.sub(" ", text)
+    values.extend(_INDICATOR_RE.findall(text))
+    return values
+
 def _indicator_tokens(row: dict[str, Any]) -> list[str]:
+    # O cenário hipotético pode substituir a lista efetiva de indicadores sem
+    # apagar o payload original, que permanece como evidência documental.
+    if "indicadores_cenario" in row:
+        override = row.get("indicadores_cenario") or []
+        if isinstance(override, str):
+            return list(dict.fromkeys(_tokens_from_indicator_text(override)))
+        if isinstance(override, list):
+            values: list[str] = []
+            for item in override:
+                values.extend(_tokens_from_indicator_text(item))
+            return list(dict.fromkeys(values))
+        return []
+
     payload = _payload(row)
     values: list[str] = []
     raw = row.get("indicador_cnis")
     if raw:
-        values.extend(_INDICATOR_RE.findall(str(raw).upper()))
+        values.extend(_tokens_from_indicator_text(raw))
     payload_values = payload.get("indicadores") or []
     if isinstance(payload_values, str):
-        values.extend(_INDICATOR_RE.findall(payload_values.upper()))
+        values.extend(_tokens_from_indicator_text(payload_values))
     elif isinstance(payload_values, list):
         for item in payload_values:
-            values.extend(_INDICATOR_RE.findall(str(item).upper()))
-    return list(dict.fromkeys(values))
+            values.extend(_tokens_from_indicator_text(item))
 
+    # Alguns extratos armazenam o código e o motivo em campos separados.
+    # Quando ambos aparecem no mesmo registro, recompomos a ocorrência contextual.
+    standalone_subindicators = [
+        item for item in values if item.startswith("FBR-AUT-")
+    ]
+    if "PREC-FBR" in values and standalone_subindicators:
+        values = [
+            item for item in values
+            if item != "PREC-FBR" and not item.startswith("FBR-AUT-")
+        ]
+        values.extend(f"PREC-FBR ({item})" for item in standalone_subindicators)
+    return list(dict.fromkeys(values))
 
 def _sequence_number(value: Any) -> int | None:
     """Converte sequência CNIS positiva sem aceitar valores ambíguos."""

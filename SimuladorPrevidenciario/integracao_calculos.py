@@ -773,6 +773,7 @@ def analisar_cliente(
     *,
     modo_automatico: bool = False,
     incluir_base_projecao: bool = False,
+    snapshot_cnis: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     client = database.get_client(client_id)
     if not client:
@@ -842,13 +843,33 @@ def analisar_cliente(
             "Confira a data do início do benefício e a hipótese de direito adquirido."
         )
 
+    cenario_metadata = None
+    if snapshot_cnis is not None:
+        if not isinstance(snapshot_cnis, dict):
+            raise TypeError("O snapshot hipotético do CNIS deve ser um dicionário.")
+        if int(snapshot_cnis.get("cliente_id") or 0) != int(client_id):
+            raise ValueError("O snapshot hipotético pertence a outro cliente.")
+        if not isinstance(snapshot_cnis.get("vinculos"), list) or not isinstance(snapshot_cnis.get("remuneracoes"), list):
+            raise ValueError("O snapshot hipotético precisa conter listas de vínculos e remunerações.")
+        all_links = [dict(item) for item in snapshot_cnis["vinculos"]]
+        all_salaries = [dict(item) for item in snapshot_cnis["remuneracoes"]]
+        for item in all_links + all_salaries:
+            if int(item.get("cliente_id") or 0) != int(client_id):
+                raise ValueError("O snapshot contém registro associado a outro cliente.")
+        cenario_metadata = snapshot_cnis.get("cenario")
+        warnings.append(
+            "CENÁRIO HIPOTÉTICO DO ADVOGADO: esta prévia utiliza cópias em memória com "
+            "hipóteses documentadas. O CNIS original e o banco de dados não foram alterados."
+        )
+
     with database.connection() as conn:
-        all_links = [dict(r) for r in conn.execute(
-            "SELECT * FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id", (client_id,)
-        ).fetchall()]
-        all_salaries = [dict(r) for r in conn.execute(
-            "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (client_id,)
-        ).fetchall()]
+        if snapshot_cnis is None:
+            all_links = [dict(r) for r in conn.execute(
+                "SELECT * FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id", (client_id,)
+            ).fetchall()]
+            all_salaries = [dict(r) for r in conn.execute(
+                "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (client_id,)
+            ).fetchall()]
         minimum_rows = conn.execute("SELECT competencia, valor_centavos FROM salario_minimo").fetchall()
         ceiling_rows = conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
         correction_rows = conn.execute(
@@ -1352,6 +1373,17 @@ def analisar_cliente(
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
     }
+    if cenario_metadata:
+        resultado["cenario_acerto"] = {
+            "id": cenario_metadata.get("id"),
+            "nome": cenario_metadata.get("nome"),
+            "responsavel": cenario_metadata.get("responsavel"),
+            "hash_cenario": cenario_metadata.get("hash_cenario"),
+            "hash_base": cenario_metadata.get("hash_base"),
+            "quantidade_hipoteses": cenario_metadata.get("quantidade_hipoteses"),
+            "dados_gravados": False,
+            "cnis_original_alterado": False,
+        }
     if incluir_base_projecao:
         # Esta base transitória contém somente os períodos e salários que a
         # própria integração já aceitou para a prévia. Não é salva no banco.
