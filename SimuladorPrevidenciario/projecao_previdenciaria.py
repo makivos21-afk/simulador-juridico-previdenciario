@@ -132,7 +132,7 @@ def simular_projecao(
     if isinstance(horizonte_anos, bool) or not isinstance(horizonte_anos, int):
         raise ValueError("Horizonte deve ser um número inteiro de anos.")
     if not 1 <= horizonte_anos <= HORIZONTE_MAXIMO_ANOS:
-        raise ValueError(f"O horizonte deve ficar entre 1 e {HORIZONTE_MAXIMO_ANOS} anos.")
+        raise ValueError(f"Horizonte deve ficar entre 1 e {HORIZONTE_MAXIMO_ANOS} anos.")
     if isinstance(salario_contribuicao_centavos, bool) or not isinstance(salario_contribuicao_centavos, int):
         raise ValueError("Salário de contribuição deve ser informado em centavos inteiros.")
     if salario_contribuicao_centavos <= 0:
@@ -236,15 +236,6 @@ def simular_projecao(
             )
         )
         projected_salary = max(minimum_current, min(proposed, ceiling_current))
-        projected_month = _month_start = _mes_seguinte(
-            date(contribution_start.year, contribution_start.month, 1)
-            if offset == 1
-            else _mes_seguinte(date(
-                contribution_start.year,
-                contribution_start.month,
-                1,
-            ))
-        ) if False else None
         # O cálculo do mês é feito por deslocamento inteiro, sem aproximações de 30 dias.
         absolute = contribution_start.year * 12 + contribution_start.month - 1 + offset - 1
         project_year, project_month_zero = divmod(absolute, 12)
