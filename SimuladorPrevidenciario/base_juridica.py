@@ -518,7 +518,7 @@ def initialize_base_juridica(database: Database) -> None:
                 "situacao": "ACORDAO_PUBLICADO",
                 "url": "https://scon.stj.jus.br/SCON/GetInteiroTeorDoAcordao?dt_publicacao=28%2F10%2F2025&num_registro=202403253847#page=1",
                 "obs": "Decisão de órgão fracionário, não repetitivo. A conclusão é ligada ao quadro fático julgado e não autoriza excluir automaticamente todo recolhimento facultativo concomitante; exige exame do CNIS, atividade e documentos do caso concreto.",
-            },,
+            },
             {
                 "codigo_fonte": "CRPS_ENUNCIADO_5_2021",
                 "tribunal": "CRPS", "tipo_precedente": "ENUNCIADO_ADMINISTRATIVO",
