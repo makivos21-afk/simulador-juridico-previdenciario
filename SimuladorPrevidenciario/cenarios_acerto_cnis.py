@@ -334,6 +334,10 @@ def aplicar_cenario_acerto(
             elif action == "CORRIGIR_CATEGORIA_VINCULO":
                 row["categoria"] = str(op["valor"]).upper()
             elif action == "CORRIGIR_GRAU_ESPECIAL":
+                if str(row.get("categoria") or "").upper() != "ESPECIAL":
+                    raise ValueError(
+                        "O grau de 15, 20 ou 25 anos só pode ser corrigido em vínculo classificado como ESPECIAL."
+                    )
                 row["especial_grau"] = int(op["valor"])
             elif action == "REVISAR_VINCULO":
                 row["status_revisao"] = "REVISADO"
