@@ -37,7 +37,7 @@ jobs:
       - name: Compile Python modules
         working-directory: SimuladorPrevidenciario
         run: |
-          python -m py_compile app.py database.py leitor_cnis.py motor_calculo.py diagnostico_regras.py integracao_calculos.py comparador_cenarios.py gerador_pdf.py restauracao_backup.py restaurar_backup.py importador_tabelas.py importador_tabua_ibge.py base_juridica.py bases_oficiais.py pacote_bases.py dados_historicos_oficiais.py atualizador_fatores_mps.py projecao_previdenciaria.py
+          python -m py_compile app.py database.py leitor_cnis.py motor_calculo.py diagnostico_regras.py integracao_calculos.py comparador_cenarios.py gerador_pdf.py restauracao_backup.py restaurar_backup.py importador_tabelas.py importador_tabua_ibge.py base_juridica.py bases_oficiais.py pacote_bases.py dados_historicos_oficiais.py atualizador_fatores_mps.py projecao_previdenciaria.py catalogo_indicadores_cnis.py
 
       - name: Run automated tests
         working-directory: SimuladorPrevidenciario
