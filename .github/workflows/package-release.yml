@@ -36,6 +36,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Definir versão do pacote
+        id: package_version
         shell: pwsh
         run: |
           if ("${{ github.ref_type }}" -eq "tag") {
@@ -43,7 +44,10 @@ jobs:
           } else {
             $version = "0.9.13-dev"
           }
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
           "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "app_version=$version" >> $env:GITHUB_OUTPUT
+          "release_tag=v$version-$shortSha" >> $env:GITHUB_OUTPUT
       - name: Conferir versão do aplicativo
         shell: pwsh
         run: |
@@ -104,20 +108,23 @@ jobs:
               }
             }
       - name: Publicar instalador Windows diretamente na Release
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v3
         with:
-          name: "Simulador Previdenciário ${{ github.ref_name }}"
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          name: "Simulador Previdenciário ${{ steps.package_version.outputs.app_version }}"
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || steps.package_version.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ github.ref == 'refs/heads/main' || contains(steps.package_version.outputs.app_version, '-') }}
           generate_release_notes: true
           body: |
-            Instalador Windows validado pelo teste automatizado de instalação e desinstalação.
+            Instalador Windows compilado e aprovado no teste automatizado de instalação e desinstalação.
+            Builds da branch principal são pré-versões identificadas pelo commit.
             Versões com sufixo -dev são versões de desenvolvimento e não representam homologação jurídica de todos os cálculos.
           files: SimuladorPrevidenciario/release-assets/*.exe
           fail_on_unmatched_files: true
           overwrite_files: true
-      - name: Publicar artefato Windows para builds sem tag
-        if: github.ref_type != 'tag'
+      - name: Publicar artefato Windows apenas em execução manual fora da branch principal
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: instalador-windows
@@ -139,6 +146,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Definir versão do pacote
+        id: package_version
         shell: bash
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
@@ -146,27 +154,33 @@ jobs:
           else
             version="0.9.13-dev"
           fi
+          short_sha="${GITHUB_SHA:0:7}"
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "app_version=$version" >> "$GITHUB_OUTPUT"
+          echo "release_tag=v${version}-${short_sha}" >> "$GITHUB_OUTPUT"
       - name: Compilar e testar aplicativo macOS
         working-directory: SimuladorPrevidenciario
         run: |
           chmod +x installer/build_macos.sh
           ./installer/build_macos.sh
       - name: Publicar pacote macOS diretamente na Release
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v3
         with:
-          name: "Simulador Previdenciário ${{ github.ref_name }}"
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          name: "Simulador Previdenciário ${{ steps.package_version.outputs.app_version }}"
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || steps.package_version.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ github.ref == 'refs/heads/main' || contains(steps.package_version.outputs.app_version, '-') }}
           generate_release_notes: true
           body: |
             Instaladores gerados e testados pelos fluxos de compilação.
+            Builds da branch principal são pré-versões identificadas pelo commit.
             Versões com sufixo -dev são versões de desenvolvimento e não representam homologação jurídica de todos os cálculos.
           files: SimuladorPrevidenciario/release-assets/*.dmg
           fail_on_unmatched_files: true
           overwrite_files: true
-      - name: Publicar artefato macOS para execução manual
-        if: github.ref_type != 'tag'
+      - name: Publicar artefato macOS apenas em execução manual fora da branch principal
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: pacote-macos
