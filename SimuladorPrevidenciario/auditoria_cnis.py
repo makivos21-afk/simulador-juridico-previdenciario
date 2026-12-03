@@ -785,13 +785,97 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
         for item in findings
     }
     for document in documents:
+        document_id = int(document["id"])
+        file_name = document.get("nome_arquivo")
+        raw_payload = document.get("dados_extraidos_json") or "{}"
         try:
-            extracted = json.loads(document.get("dados_extraidos_json") or "{}")
+            extracted = json.loads(raw_payload)
         except (TypeError, json.JSONDecodeError):
-            extracted = {}
-        for item in extracted.get("inconsistencias", []) or []:
-            if not isinstance(item, dict):
-                continue
+            finding = _finding(
+                "DOCUMENTO_CNIS_JSON_INVALIDO",
+                "BLOQUEIA_PREVIA",
+                "Dados extraídos do documento CNIS estão ilegíveis",
+                (
+                    "O conteúdo estruturado salvo para este documento não pôde ser "
+                    "interpretado como JSON. A auditoria não consegue conferir se houve "
+                    "vínculos ou remunerações rejeitados na importação. Reimporte ou "
+                    "confira o PDF original antes de utilizar a prévia."
+                ),
+                source=f"documento_cnis:{document_id}",
+            )
+            finding["documento_id"] = document_id
+            finding["arquivo_origem"] = file_name
+            findings.append(finding)
+            continue
+
+        if not isinstance(extracted, dict):
+            finding = _finding(
+                "DOCUMENTO_CNIS_ESTRUTURA_INVALIDA",
+                "BLOQUEIA_PREVIA",
+                "Estrutura dos dados extraídos do CNIS inválida",
+                (
+                    "O documento possui JSON válido, mas a raiz não é um objeto de "
+                    "dados CNIS. A auditoria não consegue verificar registros que "
+                    "possam ter sido ignorados na importação. Confira o documento "
+                    "original e reimporte se necessário."
+                ),
+                source=f"documento_cnis:{document_id}",
+            )
+            finding["documento_id"] = document_id
+            finding["arquivo_origem"] = file_name
+            findings.append(finding)
+            continue
+
+        def valid_rows(section_name: str) -> list[dict[str, Any]]:
+            section = extracted.get(section_name, [])
+            if section is None:
+                return []
+            if not isinstance(section, list):
+                finding = _finding(
+                    "DOCUMENTO_CNIS_SECAO_INVALIDA",
+                    "BLOQUEIA_PREVIA",
+                    "Seção extraída do CNIS possui estrutura inválida",
+                    (
+                        f"A seção '{section_name}' não está armazenada como uma lista "
+                        "de registros. A auditoria não consegue verificar os itens "
+                        "dessa seção; confira o PDF original e reimporte se necessário."
+                    ),
+                    source=f"documento_cnis:{document_id}",
+                )
+                finding["documento_id"] = document_id
+                finding["arquivo_origem"] = file_name
+                finding["secao_origem"] = section_name
+                findings.append(finding)
+                return []
+
+            valid: list[dict[str, Any]] = []
+            for row_index, row in enumerate(section):
+                if not isinstance(row, dict):
+                    finding = _finding(
+                        "DOCUMENTO_CNIS_REGISTRO_INVALIDO",
+                        "BLOQUEIA_PREVIA",
+                        "Registro extraído do CNIS possui estrutura inválida",
+                        (
+                            f"Um item da seção '{section_name}' não está no formato "
+                            "de registro esperado. Confira o PDF original e reimporte "
+                            "se necessário."
+                        ),
+                        source=f"documento_cnis:{document_id}",
+                    )
+                    finding["documento_id"] = document_id
+                    finding["arquivo_origem"] = file_name
+                    finding["secao_origem"] = section_name
+                    finding["indice_registro"] = row_index
+                    findings.append(finding)
+                    continue
+                valid.append(row)
+            return valid
+
+        extracted_inconsistencies = valid_rows("inconsistencias")
+        extracted_links = valid_rows("vinculos")
+        extracted_salaries = valid_rows("remuneracoes")
+
+        for item in extracted_inconsistencies:
             key = (item.get("codigo"), item.get("sequencia_cnis"), item.get("competencia"))
             if key in known:
                 continue
@@ -799,15 +883,15 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
                 **item,
                 "titulo": item.get("titulo") or item.get("codigo") or "Inconsistência de extração",
                 "origem": "leitor_cnis",
-                "documento_id": int(document["id"]),
-                "arquivo_origem": document.get("nome_arquivo"),
+                "documento_id": document_id,
+                "arquivo_origem": file_name,
             })
             known.add(key)
 
         # O importador preserva o JSON bruto, mas não grava vínculos sem início
         # nem salários de contribuição negativos no banco operacional. A auditoria
         # deve expor esses descartes para que não desapareçam da revisão.
-        for extracted_link in extracted.get("vinculos", []) or []:
+        for extracted_link in extracted_links:
             if not isinstance(extracted_link, dict) or extracted_link.get("data_inicio"):
                 continue
             sequence = _sequence_number(extracted_link.get("sequencia"))
@@ -838,7 +922,7 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
                 finding["paginas_origem"] = [page]
             findings.append(finding)
 
-        for extracted_salary in extracted.get("remuneracoes", []) or []:
+        for extracted_salary in extracted_salaries:
             if not isinstance(extracted_salary, dict):
                 continue
             raw_salary = extracted_salary.get("salario_contribuicao_centavos")

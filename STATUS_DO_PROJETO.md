@@ -1,6 +1,13 @@
-# Status geral do projeto — 0.9.8-dev
+# Status geral do projeto — 0.9.9-dev
 
 Atualizado em 03/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+
+## Atualização 0.9.9-dev — proteção contra dados extraídos inválidos
+
+- A auditoria identifica JSON ilegível, raiz com tipo inesperado e seções/registros que não seguem a estrutura de lista/dicionário esperada.
+- Cada achado informa o arquivo e a seção/posição quando aplicável, sem copiar o conteúdo bruto do CNIS para a mensagem.
+- Dados operacionais válidos continuam sendo auditados; a seção inválida não interrompe a conferência dos demais documentos.
+- Estruturas que impedem conferir possíveis registros rejeitados bloqueiam a prévia até reimportação ou conferência do documento original.
 
 ## Atualização 0.9.8-dev — lacunas entre competências remuneratórias
 

@@ -708,3 +708,60 @@ def test_auditoria_nao_usa_competencia_com_sequencia_divergente_para_cobrir_lacu
     assert any(item["codigo"] == "SEQUENCIA_REMUNERACAO_DIVERGENTE" for item in findings)
     assert gap["competencia"] == "2020-02"
     assert "2020-02 a 2020-03" in gap["descricao"]
+
+
+
+def test_auditoria_identifica_json_estrutura_secoes_e_registros_invalidos_no_documento(tmp_path):
+    import json
+
+    db = Database(tmp_path / "auditoria-estrutura-json.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente fictício estrutura JSON",
+        cpf="32165498702",
+        data_nascimento="1974-07-19",
+        sexo="F",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    documents = [
+        ("CNIS-json-corrompido.pdf", "conteúdo que não é JSON"),
+        ("CNIS-raiz-lista.pdf", json.dumps(["não", "é", "objeto"])),
+        (
+            "CNIS-secoes-invalidas.pdf",
+            json.dumps({
+                "inconsistencias": "texto",
+                "vinculos": [{"data_inicio": "2020-01-01"}, None],
+                "remuneracoes": 9,
+            }),
+        ),
+    ]
+    with db.connection() as conn:
+        for file_name, payload in documents:
+            conn.execute(
+                """INSERT INTO documentos_cnis
+                   (cliente_id, nome_arquivo, caminho_arquivo, sha256, importado_em,
+                    status_leitura, dados_extraidos_json)
+                   VALUES (?, ?, 'local', ?, ?, 'EXTRAIDO_PENDENTE_REVISAO', ?)""",
+                (client_id, file_name, "hash-" + file_name, now, payload),
+            )
+
+    findings = auditar_cnis_cliente(db, client_id)
+    by_code = {item["codigo"]: item for item in findings if item["codigo"].startswith("DOCUMENTO_CNIS_")}
+
+    assert by_code["DOCUMENTO_CNIS_JSON_INVALIDO"]["arquivo_origem"] == "CNIS-json-corrompido.pdf"
+    assert by_code["DOCUMENTO_CNIS_ESTRUTURA_INVALIDA"]["arquivo_origem"] == "CNIS-raiz-lista.pdf"
+    assert by_code["DOCUMENTO_CNIS_SECAO_INVALIDA"]["secao_origem"] == "inconsistencias"
+    assert by_code["DOCUMENTO_CNIS_SECAO_INVALIDA"]["arquivo_origem"] == "CNIS-secoes-invalidas.pdf"
+    invalid_rows = [
+        item for item in findings
+        if item["codigo"] == "DOCUMENTO_CNIS_REGISTRO_INVALIDO"
+    ]
+    assert len(invalid_rows) == 1
+    assert invalid_rows[0]["secao_origem"] == "vinculos"
+    assert invalid_rows[0]["indice_registro"] == 1
+    assert all(
+        item["severidade"] == "BLOQUEIA_PREVIA"
+        for item in findings
+        if item["codigo"].startswith("DOCUMENTO_CNIS_")
+    )
