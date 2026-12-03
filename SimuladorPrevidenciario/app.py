@@ -2939,7 +2939,7 @@ class PrevidenciarioApp:
         for row in snapshot["remuneracoes"]:
             label = (
                 f"REMUNERAÇÃO #{row['id']} — {row.get('competencia') or 'sem competência'} "
-                f"(R$ {self.db.cents_to_money(int(row.get('valor_centavos') or 0))})"
+                f"(R$ {money(int(row.get('valor_centavos') or 0))})"
             )
             target_options.append(label)
             target_map[label] = {"alvo_tipo": "REMUNERACAO", "alvo_id": int(row["id"])}
