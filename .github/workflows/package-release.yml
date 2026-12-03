@@ -40,7 +40,7 @@ jobs:
           if ("${{ github.ref_type }}" -eq "tag") {
             $version = "${{ github.ref_name }}" -replace '^v', ''
           } else {
-            $version = "0.9.9-dev"
+            $version = "0.9.10-dev"
           }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
       - name: Conferir versão do aplicativo
@@ -88,7 +88,7 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             version="${GITHUB_REF_NAME#v}"
           else
-            version="0.9.9-dev"
+            version="0.9.10-dev"
           fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
       - name: Compilar e testar aplicativo macOS

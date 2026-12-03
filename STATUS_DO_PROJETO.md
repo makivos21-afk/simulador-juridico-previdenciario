@@ -1,6 +1,12 @@
-# Status geral do projeto — 0.9.9-dev
+# Status geral do projeto — 0.9.10-dev
 
 Atualizado em 03/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+
+## Atualização 0.9.10-dev — tolerância segura a seções extraídas malformadas
+
+- A leitura preliminar verifica o tipo da seção de remunerações antes de percorrê-la.
+- Uma seção malformada não interrompe a auditoria; fica registrada como estrutura inválida e bloqueia a prévia.
+- Os testes cobrem JSON ilegível, raiz não objeto, seção com tipo incorreto e item malformado.
 
 ## Atualização 0.9.9-dev — proteção contra dados extraídos inválidos
 

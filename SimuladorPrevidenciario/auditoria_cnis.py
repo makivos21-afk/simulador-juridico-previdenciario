@@ -753,7 +753,11 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
             extracted_document = {}
         if not isinstance(extracted_document, dict):
             continue
-        for raw_salary in extracted_document.get("remuneracoes", []) or []:
+        raw_salary_rows = extracted_document.get("remuneracoes", [])
+        if not isinstance(raw_salary_rows, list):
+            # A leitura principal registra a estrutura malformada como achado bloqueante.
+            continue
+        for raw_salary in raw_salary_rows:
             if not isinstance(raw_salary, dict):
                 continue
             raw_sequence = _sequence_number(raw_salary.get("sequencia_vinculo"))
