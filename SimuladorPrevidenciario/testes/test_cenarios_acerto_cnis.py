@@ -312,3 +312,19 @@ def test_previa_calcula_periodos_e_salarios_hipoteticos_sem_persistir(tmp_path: 
     with db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM vinculos WHERE cliente_id=?", (client_id,)).fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM remuneracoes WHERE cliente_id=?", (client_id,)).fetchone()[0] == 1
+
+
+
+def test_grau_especial_nao_pode_ser_corrigido_em_vinculo_comum(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Grau especial incompatível",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op("CORRIGIR_GRAU_ESPECIAL", "VINCULO", link_id, 25),
+        ],
+    )
+    with pytest.raises(ValueError, match="somente em vínculo classificado como ESPECIAL"):
+        aplicar_cenario_acerto(snapshot, scenario)
