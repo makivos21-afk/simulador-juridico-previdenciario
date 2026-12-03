@@ -202,16 +202,31 @@ def interpretar_indicador_cnis(
     # a natureza de pendência nem liberar automaticamente a contribuição.
     if official_code == "PREC-FBR" and subindicator:
         occurrence = localizar_ocorrencia_prec_fbr(subindicator)
+        result["subindicador_oficial"] = subindicator
         if occurrence:
             result.update({
                 "titulo": occurrence["titulo"],
                 "explicacao": occurrence["esclarecimentos"],
-                "subindicador_oficial": subindicator,
                 "ocorrencia_catalogo_id": occurrence["id"],
                 "descricao_oficial_subindicador": occurrence["descricao_oficial"],
                 "pagina_anexo_v": occurrence["pagina_anexo_v"],
                 "versao_catalogo": occurrence["versao_normativa"],
                 "catalogo_ocorrencia_especifica": True,
+                "subindicador_catalogado": True,
+            })
+        else:
+            result.update({
+                "severidade": "CONFERIR",
+                "titulo": "Subindicador PREC-FBR ainda não catalogado",
+                "explicacao": (
+                    "O CNIS apresenta o subindicador " + subindicator + ", mas ele não "
+                    "está reconhecido nesta versão do catálogo contextual. Não foi "
+                    "atribuído a outro motivo por semelhança. Manter a competência "
+                    "pendente de conferência e consultar a redação oficial do Anexo V "
+                    "vigente na competência antes de qualquer ajuste."
+                ),
+                "catalogo_ocorrencia_especifica": False,
+                "subindicador_catalogado": False,
             })
     normalized_competence = str(competencia or "").strip()
     category_text = str(categoria or "").strip().upper()
