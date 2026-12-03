@@ -1,6 +1,20 @@
-# Status geral do projeto — 0.9.12-dev
+# Status geral do projeto — 0.9.13-dev
 
 Atualizado em 03/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+
+## Atualização 0.9.13-dev — primeira camada de projeção futura
+
+- Nova camada `projecao_previdenciaria.py` simula competências futuras em memória, sem inserir salários, vínculos ou contribuições no CNIS/banco do cliente.
+- A projeção usa somente períodos e remunerações aceitos pela prévia automática atual; não promove registros pendentes ou bloqueados.
+- Primeira modalidade disponível: plano normal de 20% para contribuinte individual ou facultativo. Planos de 11%, MEI/facultativo de baixa renda de 5% e contribuição de empregado não são simulados nesta etapa.
+- O usuário informa salário de contribuição em reais da data-base, crescimento real anual e horizonte de até 50 anos.
+- O motor percorre mês a mês as regras urbanas gerais já implementadas, obtendo alternativas de primeira data possível e de maior RMI estimada no horizonte.
+- Quando fatores MPS, salários mínimos e tetos estão completos, a projeção apresenta RMI estimada em poder de compra da data-base. Não é valor nominal futuro nem cálculo oficial.
+- O custo projetado considera somente os recolhimentos futuros simulados; o sistema não presume nem inventa o desembolso histórico.
+- A recuperação simples é custo de contribuições futuras dividido pela RMI mensal estimada; não equivale a análise atuarial ou financeira completa.
+- A tela identifica em cores a alternativa mais rápida, a maior renda estimada e a recuperação simples mais curta.
+- A RMI oficial do sistema permanece sem homologação. A projeção ainda não abrange aposentadoria especial, rural, professor, PcD e incapacidade, nem regras de planos de 5%/11% ou contribuições de empregado.
+- O percentual da aposentadoria especial não é parâmetro livre: os tempos de exposição e fórmulas de cálculo dependem da lei vigente no período, inclusive dos arts. 57 e 58 da Lei 8.213/1991 e dos arts. 19, 21 e 26 da EC 103/2019.
 
 ## Atualização 0.9.12-dev — interpretação temporal de indicadores e expansão das fontes oficiais
 

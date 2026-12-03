@@ -494,3 +494,49 @@ def test_previa_automatica_bloqueia_salario_com_sequencia_divergente(tmp_path: P
             (client_id,),
         ).fetchone()
     assert tuple(row) == (99, "PENDENTE_CONFERENCIA")
+
+
+
+def test_analisar_cliente_expoe_base_de_projecao_somente_quando_solicitada(tmp_path: Path) -> None:
+    db = Database(tmp_path / "base-projecao.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-03",
+    )
+    now = "2026-12-03T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """
+            INSERT INTO vinculos
+                (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                 status_revisao, criado_em, atualizado_em)
+            VALUES (?, 'COMUM', '2000-01-01', NULL, 1, 'REVISADO', ?, ?)
+            """,
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        conn.execute(
+            """
+            INSERT INTO remuneracoes
+                (cliente_id, vinculo_id, competencia, valor_centavos,
+                 status_validacao, descartar, salario_contribuicao_ausente,
+                 criado_em, atualizado_em)
+            VALUES (?, ?, '2026-11', 300000, 'REVISADO', 0, 0, ?, ?)
+            """,
+            (client_id, link_id, now, now),
+        )
+
+    normal = analisar_cliente(db, client_id, data_referencia="2026-12-03")
+    with_base = analisar_cliente(
+        db, client_id, data_referencia="2026-12-03",
+        modo_automatico=True, incluir_base_projecao=True,
+    )
+    assert "base_projecao" not in normal
+    assert with_base["base_projecao"]["nascimento"] == "1965-01-01"
+    assert with_base["base_projecao"]["sexo"] == "M"
+    assert with_base["base_projecao"]["periodos"][0]["inicio"] == "2000-01-01"
+    assert with_base["base_projecao"]["salarios"][0]["competencia"] == "2026-11"

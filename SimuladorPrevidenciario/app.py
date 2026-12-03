@@ -30,6 +30,7 @@ from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, ex
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
 from motor_calculo import VERSAO_MOTOR
+from projecao_previdenciaria import projetar_aposentadoria_cliente
 from gerador_pdf import gerar_relatorio_previdenciario, gerar_relatorio_comparacao_cenarios
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
@@ -48,7 +49,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
     ctk = None
 
 APP_NAME = "Simulador Jurídico Previdenciário"
-APP_VERSION = "0.9.12-dev"
+APP_VERSION = "0.9.13-dev"
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -2849,6 +2850,7 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Triagem de benefícios por incapacidade", command=self._show_benefit_intercalation).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Comparar cenários", command=self._compare_calculation_scenarios).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Projetar aposentadoria", command=self._project_retirement_scenarios).pack(side="left", padx=(8, 0))
         if self.selected_client:
             tk.Label(toolbar, text=f"Cliente: {self.selected_client['nome']}", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
 
@@ -3044,6 +3046,247 @@ class PrevidenciarioApp:
             command=export_comparison_pdf,
         ).pack(side="left")
         ttk.Button(actions, text="Fechar", command=window.destroy).pack(side="right")
+
+    def _project_retirement_scenarios(self) -> None:
+        if not self.selected_client_id or not self.selected_client:
+            messagebox.showwarning(
+                "Selecione um cliente",
+                "Selecione um cliente antes de projetar a aposentadoria.",
+                parent=self.root,
+            )
+            return
+        try:
+            current_minimum = self.db.get_salario_minimo(date.today().strftime("%Y-%m"))
+        except Exception:
+            current_minimum = None
+        minimum_text = money(current_minimum or 162100).replace("R$ ", "")
+        modality_labels = {
+            "Contribuinte individual — plano normal (20%)": "CONTRIBUINTE_INDIVIDUAL_20",
+            "Facultativo — plano normal (20%)": "FACULTATIVO_20",
+        }
+        fields = [
+            {
+                "key": "modalidade",
+                "label": "Tipo de contribuição futura",
+                "type": "combo",
+                "values": list(modality_labels),
+                "default": "Facultativo — plano normal (20%)",
+                "hint": "Esta primeira projeção contempla somente o plano normal de 20%.",
+            },
+            {
+                "key": "salario",
+                "label": "Salário de contribuição mensal (R$ de hoje)",
+                "default": minimum_text,
+                "hint": "Informe a base mensal pretendida. O sistema respeita o piso e o teto oficiais da data-base.",
+            },
+            {
+                "key": "crescimento",
+                "label": "Crescimento real anual (%)",
+                "default": "0",
+                "hint": "0 mantém o poder de compra; inflação não é presumida.",
+            },
+            {
+                "key": "horizonte",
+                "label": "Horizonte máximo (anos)",
+                "default": "40",
+                "hint": "A projeção aceita de 1 a 50 anos.",
+            },
+        ]
+        dialog = FormDialog(
+            self.root,
+            "Premissas da projeção previdenciária",
+            fields,
+        )
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+        try:
+            salary_cents = self.db.money_to_cents(dialog.result.get("salario", ""))
+            growth = str(dialog.result.get("crescimento", "0")).strip().replace(",", ".")
+            horizon = int(str(dialog.result.get("horizonte", "40")).strip())
+            mode = modality_labels[str(dialog.result.get("modalidade") or "")]
+            result = projetar_aposentadoria_cliente(
+                self.db,
+                int(self.selected_client_id),
+                salario_contribuicao_centavos=salary_cents,
+                crescimento_real_anual_percentual=growth,
+                horizonte_anos=horizon,
+                modalidade=mode,
+            )
+        except (ValueError, LookupError, sqlite3.Error, KeyError) as exc:
+            messagebox.showerror(
+                "Não foi possível projetar",
+                str(exc),
+                parent=self.root,
+            )
+            return
+
+        window = tk.Toplevel(self.root)
+        window.title("Projeção de aposentadoria — cenários hipotéticos")
+        window.geometry("1240x760")
+        window.minsize(980, 620)
+        window.configure(bg=BG)
+        tk.Label(
+            window,
+            text=f"Projeção previdenciária — {self.selected_client.get('nome', '')}",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 3))
+        tk.Label(
+            window,
+            text="As contribuições futuras são hipóteses de planejamento, não pagamentos realizados. A projeção não altera o CNIS nem grava competências futuras.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 9),
+            wraplength=1180, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        cards = tk.Frame(window, bg=BG)
+        cards.pack(fill="x", padx=18, pady=(0, 12))
+        cards.grid_columnconfigure((0, 1, 2), weight=1)
+
+        def summary_card(column: int, title: str, value: str, background: str) -> None:
+            card = tk.Frame(
+                cards, bg=background, padx=12, pady=10,
+                highlightbackground=BORDER, highlightthickness=1,
+            )
+            card.grid(row=0, column=column, sticky="nsew", padx=(0 if column == 0 else 8, 0))
+            tk.Label(card, text=title, bg=background, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+            tk.Label(card, text=value, bg=background, fg=TEXT, font=("Segoe UI", 11, "bold"), wraplength=340, justify="left").pack(anchor="w", pady=(5, 0))
+
+        fastest = result.get("mais_rapida")
+        highest = result.get("maior_rmi")
+        payback = result.get("menor_recuperacao_simples")
+
+        def option_text(item: Optional[dict[str, Any]], key: str) -> str:
+            if not item:
+                return "Não identificado no horizonte"
+            date_text = date.fromisoformat(item["data_dib_estimada"]).strftime("%m/%Y")
+            if key == "rmi":
+                amount = money(item.get("rmi_estimada_centavos_valores_atuais"))
+                return f"{amount} em {date_text}"
+            if key == "payback":
+                months = item.get("recuperacao_simples_meses_de_beneficio")
+                return f"{months} meses de benefício" if months is not None else "RMI indisponível"
+            return f"{item['regra']} — {date_text}"
+
+        summary_card(0, "CAMINHO MAIS RÁPIDO", option_text(fastest, "fast"), "#EAF7F0")
+        summary_card(1, "MAIOR RMI ESTIMADA", option_text(highest, "rmi"), "#EDF4FF")
+        summary_card(2, "RECUPERAÇÃO SIMPLES MAIS CURTA", option_text(payback, "payback"), "#FFF6E5")
+
+        table_frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        table_frame.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        columns = ("tipo", "regra", "dib", "meses", "custo", "rmi", "recuperacao")
+        tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=11)
+        for key, label, width in [
+            ("tipo", "Alternativa", 155),
+            ("regra", "Regra previdenciária", 300),
+            ("dib", "DIB estimada", 105),
+            ("meses", "Meses projetados", 110),
+            ("custo", "Custo futuro", 125),
+            ("rmi", "RMI estimada (R$ atuais)", 150),
+            ("recuperacao", "Recuperação simples", 145),
+        ]:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=75, anchor="w")
+        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        scroll.pack(side="right", fill="y", padx=(0, 8), pady=8)
+        tree.tag_configure("fastest", background="#EAF7F0")
+        tree.tag_configure("highest", background="#EDF4FF")
+        tree.tag_configure("payback", background="#FFF6E5")
+
+        options = result.get("alternativas") or []
+        option_by_id: dict[str, dict[str, Any]] = {}
+        fastest_id = fastest.get("id_alternativa") if fastest else None
+        highest_id = highest.get("id_alternativa") if highest else None
+        payback_id = payback.get("id_alternativa") if payback else None
+        for index, item in enumerate(options):
+            iid = str(index)
+            option_by_id[iid] = item
+            tags = []
+            if item.get("id_alternativa") == fastest_id:
+                tags.append("fastest")
+            elif item.get("id_alternativa") == highest_id:
+                tags.append("highest")
+            elif item.get("id_alternativa") == payback_id:
+                tags.append("payback")
+            dib_label = date.fromisoformat(item["data_dib_estimada"]).strftime("%d/%m/%Y")
+            payback_months = item.get("recuperacao_simples_meses_de_beneficio")
+            tree.insert(
+                "", "end", iid=iid,
+                values=(
+                    "Mais cedo" if item["tipo_alternativa"] == "PRIMEIRA_DATA" else "Maior renda",
+                    item["regra"],
+                    dib_label,
+                    item["meses_contribuicoes_futuras"],
+                    money(item["custo_contribuicoes_futuras_centavos"]),
+                    money(item["rmi_estimada_centavos_valores_atuais"]),
+                    f"{payback_months} meses" if payback_months is not None else "Não calculável",
+                ),
+                tags=tuple(tags),
+            )
+
+        detail = tk.Text(
+            window, height=7, wrap="word", bg=PANEL, fg=TEXT,
+            relief="solid", bd=1, font=("Segoe UI", 9),
+        )
+        detail.pack(fill="x", padx=18, pady=(0, 8))
+
+        def show_option(_event: Any = None) -> None:
+            selected = tree.selection()
+            if not selected:
+                return
+            item = option_by_id.get(selected[0])
+            if not item:
+                return
+            body = [
+                item["regra"],
+                f"Tipo: {'primeira data possível' if item['tipo_alternativa'] == 'PRIMEIRA_DATA' else 'maior RMI observada no horizonte'}",
+                f"DIB estimada: {item['data_dib_estimada']}",
+                f"Tempo apurado: {item['tempo_dias']} dias",
+                f"Idade: {item['idade_anos']} anos",
+                f"Pontos: {item['pontos']}",
+                f"Média estimada: {money(item['media_estimada_centavos'])}",
+                f"Coeficiente: {item['coeficiente_estimado'] or 'não informado'}",
+                f"Contribuições futuras simuladas: {item['meses_contribuicoes_futuras']} meses",
+                f"Custo futuro estimado: {money(item['custo_contribuicoes_futuras_centavos'])}",
+                f"RMI estimada em reais de hoje: {money(item['rmi_estimada_centavos_valores_atuais'])}",
+                f"Recuperação simples: {item['recuperacao_simples_meses_de_beneficio']} meses de benefício"
+                if item["recuperacao_simples_meses_de_beneficio"] is not None
+                else "Recuperação simples: não calculável sem RMI estimada",
+                "",
+                "Observações da regra:",
+                *(item.get("observacoes_regra") or []),
+            ]
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            detail.insert("1.0", "\n".join(body))
+            detail.configure(state="disabled")
+
+        tree.bind("<<TreeviewSelect>>", show_option)
+        if tree.get_children():
+            tree.selection_set(tree.get_children()[0])
+            show_option()
+        else:
+            detail.insert("1.0", "Nenhuma regra urbana geral foi identificada no horizonte informado.")
+            detail.configure(state="disabled")
+
+        assumptions = tk.Text(
+            window, height=7, wrap="word", bg="#F4F7FB", fg=MUTED,
+            relief="flat", font=("Segoe UI", 8),
+        )
+        assumptions.pack(fill="x", padx=18, pady=(0, 14))
+        assumption_lines = [
+            f"Modalidade: {result['modalidade_titulo']} — alíquota {result['aliquota_percentual']}%.",
+            f"Base inicial: {money(result['salario_contribuicao_inicial_centavos'])}; crescimento real anual: {result['crescimento_real_anual_percentual']}%.",
+            f"Período projetado: {result['data_inicio_contribuicao_projetada']} a {result['data_fim_projecao']}.",
+            f"Competências históricas aproveitadas: {result['competencias_historicas_utilizadas']}; competências futuras hipotéticas: {result['competencias_futuras_simuladas']}.",
+            f"Desembolsos futuros no horizonte: {money(result['custo_total_contribuicoes_futuras_centavos_no_horizonte'])}. Investimento contributivo histórico não estimado por ausência de registro completo de pagamentos.",
+            "Legenda: verde = primeira data mais rápida; azul = maior renda estimada; amarelo = menor recuperação simples.",
+            *result.get("premissas", []),
+            *result.get("avisos", []),
+        ]
+        assumptions.insert("1.0", "\n".join("• " + str(item) for item in assumption_lines))
+        assumptions.configure(state="disabled")
 
     def _run_calculation_preview(self) -> None:
         if not self.selected_client_id:

@@ -766,7 +766,14 @@ def _auto_cnis_record_allowed(row: dict[str, Any], *, link: bool = False) -> boo
     return True
 
 
-def analisar_cliente(database: Database, client_id: int, data_referencia: str | None = None, *, modo_automatico: bool = False) -> dict[str, Any]:
+def analisar_cliente(
+    database: Database,
+    client_id: int,
+    data_referencia: str | None = None,
+    *,
+    modo_automatico: bool = False,
+    incluir_base_projecao: bool = False,
+) -> dict[str, Any]:
     client = database.get_client(client_id)
     if not client:
         raise LookupError("Cliente não encontrado.")
@@ -1304,7 +1311,7 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         pbc_habilitado=pbc_media_habilitada,
     )
 
-    return {
+    resultado = {
         "cliente": client,
         "data_referencia": referencia,
         "primeira_filiacao": first_affiliation,
@@ -1345,3 +1352,32 @@ def analisar_cliente(database: Database, client_id: int, data_referencia: str | 
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
     }
+    if incluir_base_projecao:
+        # Esta base transitória contém somente os períodos e salários que a
+        # própria integração já aceitou para a prévia. Não é salva no banco.
+        resultado["base_projecao"] = {
+            "nascimento": client["data_nascimento"],
+            "sexo": client["sexo"],
+            "primeira_filiacao_confirmada": confirmed_first_affiliation,
+            "periodos": [
+                {
+                    "inicio": item.inicio,
+                    "fim": item.fim,
+                    "categoria": item.categoria,
+                    "especial_grau": item.especial_grau,
+                    "contar": item.contar,
+                    "observacao": item.observacao,
+                }
+                for item in periods
+            ],
+            "salarios": [
+                {
+                    "competencia": item.competencia,
+                    "valor_centavos": int(item.valor_centavos),
+                    "descartar": bool(item.descartar),
+                    "valido": bool(item.valido),
+                }
+                for item in salaries
+            ],
+        }
+    return resultado
