@@ -17,7 +17,7 @@ from integracao_calculos import analisar_cliente
 NOW = "2026-12-03T12:00:00-03:00"
 
 
-def _db_with_client(tmp_path: Path) -> tuple[Database, int, int, int]:
+def _db_with_client(tmp_path: Path) -> tuple[Database, int, int, int, int]:
     db = Database(tmp_path / "cenario-acerto.sqlite3")
     db.initialize(seed=False)
     client_id = db.add_client(
@@ -279,3 +279,36 @@ def test_revisao_e_hipotese_de_correcao_de_indicador_sao_acoes_separadas(tmp_pat
     assert row["status_revisao"] == "REVISADO"
     assert row["incluir_calculo"] == 1
     assert row["categoria"] == "RECOLHIMENTO"
+
+
+
+def test_previa_calcula_periodos_e_salarios_hipoteticos_sem_persistir(tmp_path: Path):
+    db, client_id, _link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Acrescentar período de CTPS",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op(
+                "INCLUIR_VINCULO_HIPOTETICO", "NOVO", None,
+                {"categoria": "COMUM", "data_inicio": "2005-01-01", "data_fim": "2009-12-31"},
+            ),
+            _op(
+                "INCLUIR_REMUNERACAO_HIPOTETICA", "NOVO", None,
+                {"competencia": "2005-01", "valor_centavos": 150000, "vinculo_id": -1},
+            ),
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True, snapshot_cnis=hypothetical,
+    )
+
+    assert result["vinculos_selecionados"] == 3
+    assert result["remuneracoes_revisadas"] == 2
+    assert result["cenario_acerto"]["quantidade_hipoteses"] == 2
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM vinculos WHERE cliente_id=?", (client_id,)).fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM remuneracoes WHERE cliente_id=?", (client_id,)).fetchone()[0] == 1
