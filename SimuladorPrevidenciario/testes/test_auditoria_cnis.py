@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 from database import Database
-from auditoria_cnis import auditar_cnis_cliente, auditar_registros_cnis, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx
+from auditoria_cnis import (
+    auditar_cnis_cliente, auditar_registros_cnis,
+    exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx,
+    interpretar_indicador_cnis,
+)
 
 
 def test_auditoria_separa_indicadores_oficiais_pendencia_e_alerta():
@@ -777,3 +781,51 @@ def test_auditoria_identifica_json_estrutura_secoes_e_registros_invalidos_no_doc
         for item in findings
         if item["codigo"].startswith("DOCUMENTO_CNIS_")
     )
+
+
+
+def test_indicadores_genericos_e_facultativo_concomitante_nao_bloqueiam_sozinhos():
+    links = [{
+        "id": 90, "categoria": "FACULTATIVO",
+        "data_inicio": "2020-01-01", "data_fim": None,
+        "sequencia_cnis": 90,
+        "indicador_cnis": "IREC-INDPEND, PREC-FACULTCONC",
+    }]
+    findings = auditar_registros_cnis(links, [])
+    by_indicator = {item["indicador"]: item for item in findings if item.get("indicador")}
+    assert by_indicator["IREC-INDPEND"]["severidade"] == "CONFERIR"
+    assert by_indicator["PREC-FACULTCONC"]["severidade"] == "CONFERIR"
+    assert "não invalida automaticamente" in by_indicator["PREC-FACULTCONC"]["descricao"].lower()
+    assert by_indicator["PREC-FACULTCONC"]["fonte_oficial"].endswith("AnexoV.pdf")
+
+
+def test_prec_menor_min_tem_interpretacao_temporal_e_nao_confunde_psc():
+    old = interpretar_indicador_cnis("PREC-MENOR-MIN", "2018-10", "CONTRIBUINTE INDIVIDUAL")
+    new = interpretar_indicador_cnis("PREC-MENOR-MIN", "2020-03", "CONTRIBUINTE INDIVIDUAL")
+    psc_old = interpretar_indicador_cnis("PSC-MEN-SM-EC103", "2018-10", "CONTRIBUINTE INDIVIDUAL")
+    psc_new = interpretar_indicador_cnis("PSC-MEN-SM-EC103", "2020-03", "CONTRIBUINTE INDIVIDUAL")
+    assert "anterior a 11/2019" in old["vigencia_regra"]
+    assert "PSC-MEN-SM-EC103" in new["explicacao"]
+    assert psc_old["severidade"] == "CONFERIR"
+    assert psc_new["severidade"] == "PENDENCIA_OFICIAL"
+
+
+def test_indicador_facultcon_conhece_variante_de_digitacao():
+    parsed = interpretar_indicador_cnis("PREC-FACULT-CONC", "2020-02", "FACULTATIVO")
+    assert parsed["codigo_oficial"] == "PREC-FACULTCONC"
+    assert parsed["severidade"] == "CONFERIR"
+
+
+def test_exportacao_auditoria_inclui_fundamento_e_fonte_oficial(tmp_path):
+    findings = auditar_registros_cnis(
+        [{
+            "id": 7, "categoria": "FACULTATIVO", "data_inicio": "2020-01-01",
+            "data_fim": None, "sequencia_cnis": 7, "indicador_cnis": "PREC-FACULTCONC",
+        }],
+        [],
+    )
+    path = exportar_auditoria_cnis_csv(findings, tmp_path / "indicadores.csv")
+    content = path.read_text(encoding="utf-8-sig")
+    assert "Fundamento normativo" in content
+    assert "Fonte oficial" in content
+    assert "Portaria DIRBEN/INSS nº 990/2022" in content

@@ -7,6 +7,7 @@ from base_juridica import (
     initialize_base_juridica,
     listar_regras_juridicas,
     listar_jurisprudencia,
+    listar_normas_juridicas,
 )
 from database import Database
 
@@ -65,7 +66,7 @@ def test_catalogo_jurisprudencial_distingue_tema_vinculante_de_acordao_persuasiv
     db = _db(tmp_path)
     initialize_base_juridica(db)
     precedents = listar_jurisprudencia(db)
-    assert len(precedents) == 4
+    assert len([item for item in precedents if item["tribunal"] in {"STF", "STJ"}]) == 4
     stf = next(item for item in precedents if item["identificador"] == "1125")
     stj = next(item for item in precedents if item["tribunal"] == "STJ")
     assert stf["nivel_forca"] == "VINCULANTE_REPERCUSSAO_GERAL"
@@ -113,3 +114,32 @@ def test_regra_de_transicao_especial_art21_permanece_separada_da_adi6309(tmp_pat
     assert params["pontos_minimos"] == {"15": 66, "20": 76, "25": 86}
     assert transition["status_validacao"] == "PENDENTE_HOMOLOGACAO"
     assert transition["usar_no_motor"] == 0
+
+
+
+def test_base_normativa_incorpora_inss_crps_e_crpc_sem_confundir_regimes(tmp_path):
+    db = _db(tmp_path)
+    initialize_base_juridica(db)
+    norms = listar_normas_juridicas(db)
+    by_code = {item["versao_texto"]: item for item in norms}
+    assert any(item["tipo_norma"] == "IN" and item["numero"] == "128" for item in norms)
+    assert any(item["tipo_norma"] == "PORTARIA" and item["numero"] == "125" and item["ano"] == 2026 for item in norms)
+    crpc = next(item for item in norms if item["numero"] == "282" and item["ano"] == 2011)
+    assert "complementar" in crpc["observacoes"].lower()
+    assert "não é regimento do crps" in crpc["observacoes"].lower()
+
+
+def test_enunciados_crps_versionados_e_crpc_fica_separada(tmp_path):
+    db = _db(tmp_path)
+    initialize_base_juridica(db)
+    precedents = listar_jurisprudencia(db)
+    crps = [item for item in precedents if item["tribunal"] == "CRPS"]
+    crpc = [item for item in precedents if item["tribunal"] == "CRPC"]
+    assert {item["identificador"] for item in crps} >= {"5", "8", "13", "18", "19", "19 (versão 2026)"}
+    old_19 = next(item for item in crps if item["processo"].endswith("Resolução CRPS nº 13/2025"))
+    current_19 = next(item for item in crps if item["identificador"] == "19 (versão 2026)")
+    assert "HISTÓRICA" in old_19["situacao"]
+    assert current_19["data_publicacao"] == "2026-07-13"
+    assert current_19["nivel_forca"] == "VINCULANTE_NO_AMBITO_CRPS"
+    assert len(crpc) == 1
+    assert "complementar fechada" in crpc[0]["tema"]

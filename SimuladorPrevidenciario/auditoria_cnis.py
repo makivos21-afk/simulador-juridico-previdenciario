@@ -18,84 +18,234 @@ SOURCE_INDICATORS = ("https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pd
 
 INDICADORES_CNIS: dict[str, dict[str, Any]] = {
     "IREM-INDPEND": {
-        "classe": "PENDENCIA_OFICIAL",
-        "titulo": "Remunerações com indicadores/pendências",
-        "explicacao": "Indicador agregado da relação previdenciária. É necessário abrir o detalhe das remunerações para identificar qual código específico existe em cada competência.",
-        "bloqueia_previa": True,
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "CONFERIR",
+        "titulo": "Remuneração com indicador agregado de pendência",
+        "explicacao": "Indicador sintético: não identifica sozinho qual é a irregularidade. Abra o detalhe da remuneração/competência e leia cada indicador específico antes de concluir se há necessidade de acerto.",
+        "bloqueia_previa": False,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V (catálogo de indicadores CNIS).",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
+    },
+    "IREC-INDPEND": {
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "CONFERIR",
+        "titulo": "Contribuição com indicador agregado de pendência",
+        "explicacao": "Indicador sintético da contribuição. Não revela, isoladamente, se o recolhimento é inválido ou se exige acerto. É necessário abrir a competência e identificar o indicador específico e seu motivo.",
+        "bloqueia_previa": False,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V (catálogo de indicadores CNIS).",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PREM-IVIN": {
-        "classe": "PENDENCIA_OFICIAL",
-        "titulo": "Remuneração antes do início do vínculo",
-        "explicacao": "A competência está antes da admissão cadastrada. Conferir se a data inicial do vínculo está incorreta ou se a remuneração pertence a outro período.",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
+        "titulo": "Remuneração anterior ao início do vínculo",
+        "explicacao": "A competência está antes da admissão cadastrada. Conferir se a data inicial do vínculo está incorreta ou se a remuneração pertence a outro período; não deslocar automaticamente a data.",
         "bloqueia_previa": True,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V; Lei nº 8.213/1991, art. 29-A.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PREM-OBITO": {
-        "classe": "PENDENCIA_OFICIAL",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
         "titulo": "Remuneração posterior ao óbito",
-        "explicacao": "O CNIS sinaliza remuneração posterior ao mês do óbito cadastrado. Confirmar a data e a competência informadas.",
+        "explicacao": "O CNIS sinaliza remuneração posterior ao mês do óbito cadastrado. Confirmar a data do óbito e a competência no documento original.",
         "bloqueia_previa": True,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PEXT": {
-        "classe": "PENDENCIA_OFICIAL",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
         "titulo": "Vínculo com informação extemporânea",
-        "explicacao": "A informação foi inserida fora do prazo e exige comprovação documental contemporânea para tratamento no CNIS.",
+        "explicacao": "A informação foi inserida fora do prazo. A análise exige prova documental contemporânea e exame das regras de inclusão/retificação do CNIS; o indicador, sozinho, não apaga o vínculo.",
         "bloqueia_previa": True,
+        "fundamento": "Lei nº 8.213/1991, art. 29-A; Decreto nº 3.048/1999, art. 19; Portaria DIRBEN/INSS nº 990/2022.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PRPPS": {
-        "classe": "PENDENCIA_OFICIAL",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
         "titulo": "Vínculo com informação de RPPS",
-        "explicacao": "Pode haver período vinculado a regime próprio dentro do vínculo. Separar os trechos RGPS/RPPS antes de utilizar o período no RGPS.",
+        "explicacao": "Pode haver trecho vinculado a regime próprio dentro do registro. Delimitar os períodos RGPS/RPPS e verificar eventual CTC antes de contar o mesmo tempo no RGPS.",
         "bloqueia_previa": True,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V; Decreto nº 3.048/1999, regras de contagem recíproca.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PREC-MENOR-MIN": {
-        "classe": "PENDENCIA_OFICIAL",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
         "titulo": "Recolhimento abaixo do valor mínimo",
-        "explicacao": "Conferir categoria, competência e regras temporais. O indicador pode exigir complementação ou outra providência para aproveitamento.",
+        "explicacao": "O recolhimento está abaixo do mínimo aplicável. A consequência depende da categoria, da alíquota, da competência e da finalidade analisada. Sem ajuste válido, não utilizar automaticamente a competência para tempo, carência ou salário de contribuição.",
         "bloqueia_previa": True,
+        "fundamento": "Decreto nº 3.048/1999, art. 214, § 3º; Portaria DIRBEN/INSS nº 990/2022, Anexo V; para competências pós-Reforma, verificar EC nº 103/2019, art. 29.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PSC-MEN-SM-EC103": {
-        "classe": "PENDENCIA_OFICIAL",
-        "titulo": "Competência abaixo do mínimo após EC 103",
-        "explicacao": "O somatório mensal está abaixo do mínimo e pode exigir complementação, utilização de excedente ou agrupamento, conforme o art. 29 da EC 103/2019.",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
+        "titulo": "Competência abaixo do mínimo — EC 103/2019",
+        "explicacao": "O somatório mensal está abaixo do mínimo e depende de análise de elegibilidade e ajuste. A EC 103/2019 prevê complementação, utilização de excedente ou agrupamento, observadas as regras e prazos aplicáveis. Não executar ajuste automaticamente.",
         "bloqueia_previa": True,
+        "fundamento": "EC nº 103/2019, art. 29; Decreto nº 3.048/1999, art. 19-E; Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PREM-BLOQ-EC103": {
-        "classe": "PENDENCIA_OFICIAL",
-        "titulo": "Remuneração bloqueada para ajustes EC 103",
-        "explicacao": "A remuneração está bloqueada para operações de ajuste entre competências. Conferir o motivo específico e o procedimento aplicável.",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
+        "titulo": "Remuneração bloqueada para ajustes da EC 103",
+        "explicacao": "Este indicador representa bloqueio para operação de ajuste e não é sinônimo de competência abaixo do mínimo. Investigue o motivo específico do bloqueio (por exemplo, informação extemporânea, remuneração pendente ou plano simplificado concomitante).",
         "bloqueia_previa": True,
+        "fundamento": "EC nº 103/2019, art. 29; Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
+    },
+    "PREC-FACULTCONC": {
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "CONFERIR",
+        "titulo": "Recolhimento facultativo concomitante com outra filiação",
+        "explicacao": "O indicador aponta contribuição facultativa concomitante com outra filiação. Não invalida automaticamente a competência: o Anexo V informa que, se as filiações obrigatórias do RGPS estiverem corretas e confirmadas, a pendência pode não afetar o reconhecimento. Verifique vínculo obrigatório, datas de início/fim e código de pagamento; ausência de data de desligamento ou código incorreto pode alterar o resultado.",
+        "bloqueia_previa": False,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V, atualização da regra de concomitância implantada em 10/09/2025.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
+    },
+    "PREC-COD1821": {
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "CONFERIR",
+        "titulo": "Contribuição vinculada a mandato eletivo — código 1821",
+        "explicacao": "O Anexo V separa situações de mandato eletivo que antes apareciam junto à pendência de facultativo concomitante, especialmente no intervalo de 02/1998 a 09/2004. Conferir a categoria, o período e eventual vínculo em RPPS; não transportar automaticamente a conclusão para outros intervalos.",
+        "bloqueia_previa": False,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V, regra operacional atualizada em 10/09/2025.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PREC-FBR": {
-        "classe": "PENDENCIA_OFICIAL",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
         "titulo": "Facultativo de baixa renda — validação pendente",
-        "explicacao": "Conferir CadÚnico, atualização bienal, concomitância com filiação obrigatória e possibilidade de complementação.",
+        "explicacao": "Verificar inscrição e atualização do CadÚnico, composição familiar e renda exigida na competência, ausência de atividade remunerada e de filiação obrigatória concomitante. O motivo detalhado do indicador deve ser lido antes de orientar complementação.",
         "bloqueia_previa": True,
+        "fundamento": "Lei nº 8.212/1991, art. 21, § 2º, II; Decreto nº 3.048/1999; Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PREC-FBR-ANT": {
-        "classe": "PENDENCIA_OFICIAL",
-        "titulo": "Facultativo de baixa renda anterior a 09/2011",
-        "explicacao": "O indicador sinaliza recolhimento anterior à instituição legal dessa modalidade. Avaliar reenquadramento e eventual complementação.",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
+        "titulo": "Facultativo de baixa renda em competência anterior à criação da modalidade",
+        "explicacao": "O indicador sinaliza recolhimento em período anterior à instituição legal da modalidade de facultativo de baixa renda. Examinar a possibilidade de enquadramento em outra categoria e eventual complementação, conforme a situação concreta.",
         "bloqueia_previa": True,
+        "fundamento": "Lei nº 8.212/1991, art. 21; Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
+    },
+    "IREC-LC123": {
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "CONFERIR",
+        "titulo": "Contribuição pelo plano simplificado da LC 123/2006",
+        "explicacao": "O código indica recolhimento em alíquota reduzida (11% ou 5%, conforme categoria e plano). A contribuição pode produzir efeitos distintos para carência, tempo de contribuição e CTC; para utilização nas hipóteses excluídas do plano simplificado, pode ser necessária complementação até 20%. Não excluir a competência sem examinar a finalidade e a categoria.",
+        "bloqueia_previa": False,
+        "fundamento": "Lei nº 8.212/1991, art. 21, §§ 2º e 3º; Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "PREC-LC150-DOM": {
-        "classe": "PENDENCIA_OFICIAL",
-        "titulo": "Contribuição de doméstico por GPS após 09/2015",
-        "explicacao": "Conferir a forma de recolhimento; o indicador aponta recolhimento por GPS em período que utiliza DAE/eSocial.",
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
+        "titulo": "Contribuição de empregado doméstico por GPS após 09/2015",
+        "explicacao": "Conferir a forma de recolhimento, a categoria e os registros do eSocial/DAE. Não tratar automaticamente a guia GPS como remuneração ou contribuição regular sem examinar a competência.",
         "bloqueia_previa": True,
+        "fundamento": "LC nº 150/2015; Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
+    },
+    "PREM-EXT": {
+        "classe": "PENDENCIA_OFICIAL", "severidade_padrao": "PENDENCIA_OFICIAL",
+        "titulo": "Remuneração extemporânea de contribuinte individual prestador de serviço",
+        "explicacao": "A remuneração lançada fora do prazo pode exigir acerto e prova da prestação de serviço/recolhimento, especialmente quando declarada pela empresa contratante. Conferir origem e documento, sem presumir que o valor foi pago.",
+        "bloqueia_previa": True,
+        "fundamento": "Lei nº 8.213/1991, art. 29-A; Decreto nº 3.048/1999, art. 19; Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "IEAN": {
-        "classe": "INFORMATIVO",
+        "classe": "INFORMATIVO", "severidade_padrao": "INFORMATIVO",
         "titulo": "Exposição a agente nocivo informada pelo empregador",
-        "explicacao": "É sinal de possível atividade especial, passível de comprovação. Não converte tempo nem reconhece enquadramento automaticamente.",
+        "explicacao": "É sinal de possível atividade especial, passível de comprovação pelo conjunto documental pertinente. Não converte tempo nem reconhece enquadramento automaticamente.",
         "bloqueia_previa": False,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V; Lei nº 8.213/1991, arts. 57 e 58.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
     "IREM-ACD": {
-        "classe": "INFORMATIVO",
-        "titulo": "Parcela decorrente de acordo/convenção/dissídio",
-        "explicacao": "Identifica parcela de remuneração de acordo coletivo. O indicador, isoladamente, não exige comprovação para disponibilização ao sistema de benefícios.",
+        "classe": "INFORMATIVO", "severidade_padrao": "INFORMATIVO",
+        "titulo": "Parcela de remuneração decorrente de acordo, convenção ou dissídio",
+        "explicacao": "Identifica parcela salarial de acordo coletivo. Deve ser considerada na competência correspondente e conferida quanto à origem, sem duplicar valores já lançados.",
         "bloqueia_previa": False,
+        "fundamento": "Portaria DIRBEN/INSS nº 990/2022, Anexo V.",
+        "fonte_url": "https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",
     },
 }
+
+INDICADOR_ALIASES = {
+    # Variação encontrada em materiais/extratos transcritos; o código oficial do Anexo V é PREC-FACULTCONC.
+    "PREC-FACULT-CONC": "PREC-FACULTCONC",
+}
+
+
+def interpretar_indicador_cnis(
+    codigo: Any,
+    competencia: str | None = None,
+    categoria: str | None = None,
+) -> dict[str, Any] | None:
+    """Retorna interpretação técnica do indicador, considerando a competência quando possível.
+
+    A interpretação não corrige o CNIS nem decide validade jurídica. Indicadores
+    agregados são encaminhados para conferência, e regras temporais incompatíveis
+    com a competência geram alerta em vez de aplicação retroativa.
+    """
+    raw_code = str(codigo or "").strip().upper()
+    official_code = INDICADOR_ALIASES.get(raw_code, raw_code)
+    base = INDICADORES_CNIS.get(official_code)
+    if base is None:
+        return None
+    result = dict(base)
+    result["codigo_oficial"] = official_code
+    result["severidade"] = result.get("severidade_padrao", result.get("classe", "CONFERIR"))
+    normalized_competence = str(competencia or "").strip()
+    category_text = str(categoria or "").strip().upper()
+
+    if official_code == "PREC-MENOR-MIN":
+        if normalized_competence and normalized_competence < "2019-11":
+            result["vigencia_regra"] = "competência anterior a 11/2019"
+            result["explicacao"] = (
+                "Competência anterior a 11/2019: o Anexo V relaciona este indicador a recolhimentos "
+                "inferiores ao mínimo, desde 07/1994, em categorias como contribuinte individual, "
+                "facultativo e segurado especial. Sem ajuste válido, o lançamento não deve ser "
+                "utilizado automaticamente para tempo, carência ou salário de contribuição. "
+                "Confira a categoria, alíquota, base de cálculo e prova do pagamento."
+            )
+        elif normalized_competence:
+            result["vigencia_regra"] = "competência a partir de 11/2019 — conferir categoria"
+            result["explicacao"] = (
+                "Competência a partir de 11/2019: o Anexo V informa que, para contribuinte individual "
+                "por conta própria e prestador de serviço, a pendência de mínimo passou a ser "
+                "identificada pelo PSC-MEN-SM-EC103. Se PREC-MENOR-MIN ainda aparece, confira a "
+                "categoria e o código do recolhimento; não reclassifique automaticamente nem aplique "
+                "a regra de outra categoria."
+            )
+            if any(token in category_text for token in ("INDIVIDUAL", "AUTONOMO", "AUTÔNOMO", "CI")):
+                result["explicacao"] += (
+                    " A categoria cadastrada parece ser contribuinte individual; valide se o recolhimento "
+                    "é por conta própria ou como prestador de serviço e se o marcador deveria ser PSC."
+                )
+        else:
+            result["vigencia_regra"] = "desde 07/1994; mudança operacional para certas categorias em 11/2019"
+    elif official_code == "PSC-MEN-SM-EC103":
+        if normalized_competence and normalized_competence < "2019-11":
+            result["severidade"] = "CONFERIR"
+            result["bloqueia_previa"] = False
+            result["vigencia_regra"] = "indicador vinculado à regra pós-EC 103/2019"
+            result["explicacao"] = (
+                "O PSC-MEN-SM-EC103 está associado ao ajuste introduzido pela EC 103/2019. "
+                "Como a competência informada é anterior a 11/2019, confira se o código foi "
+                "extraído corretamente ou se houve erro de associação; não aplique retroativamente "
+                "o art. 29 da EC 103."
+            )
+        else:
+            result["vigencia_regra"] = "a partir de 13/11/2019"
+    elif official_code == "PREC-FACULTCONC":
+        result["vigencia_regra"] = "regra operacional do Anexo V atualizada em 10/09/2025"
+        if category_text and "FACULT" not in category_text:
+            result["explicacao"] += (
+                " A categoria informada não aparece como facultativa; confira se o indicador foi "
+                "associado ao registro correto no CNIS."
+            )
+    elif official_code in {"IREC-INDPEND", "IREM-INDPEND"}:
+        result["vigencia_regra"] = "indicador sintético; depende do detalhamento da competência"
+    elif official_code == "PREC-COD1821":
+        result["vigencia_regra"] = "situações específicas de mandato eletivo entre 02/1998 e 09/2004"
+    elif official_code == "IREC-LC123":
+        result["vigencia_regra"] = "conforme plano e alíquota recolhida em cada competência"
+
+    return result
+
 
 SEVERITY_ORDER = {
     "BLOQUEIA_PREVIA": 0,
@@ -279,22 +429,31 @@ def auditar_registros_cnis(
                 link_id=link_id, sequence=sequence,
             ))
         for indicator in _indicator_tokens(link):
-            metadata = INDICADORES_CNIS.get(indicator)
+            metadata = interpretar_indicador_cnis(
+                indicator, categoria=link.get("categoria")
+            )
             if metadata:
-                findings.append(_finding(
-                    "INDICADOR_CNIS_" + indicator.replace("-", "_"),
-                    metadata["classe"] if metadata["bloqueia_previa"] else "INFORMATIVO",
+                finding = _finding(
+                    "INDICADOR_CNIS_" + metadata["codigo_oficial"].replace("-", "_"),
+                    metadata["severidade"],
                     metadata["titulo"], metadata["explicacao"],
                     link_id=link_id, sequence=sequence, indicator=indicator,
                     source="Anexo V — Portaria DIRBEN/INSS 990/2022, alterado",
-                ))
+                )
+                finding["fundamento"] = metadata.get("fundamento")
+                finding["fonte_oficial"] = metadata.get("fonte_url")
+                finding["vigencia_regra"] = metadata.get("vigencia_regra")
+                findings.append(finding)
             else:
-                findings.append(_finding(
+                finding = _finding(
                     "INDICADOR_CNIS_NAO_CATALOGADO", "CONFERIR",
                     "Indicador CNIS sem descrição catalogada nesta versão",
                     f"O código {indicator} foi preservado, mas ainda não tem descrição validada no catálogo local. Consulte a legenda do extrato e o Anexo V vigente.",
                     link_id=link_id, sequence=sequence, indicator=indicator,
-                ))
+                )
+                finding["fundamento"] = "Anexo V da Portaria DIRBEN/INSS nº 990/2022."
+                finding["fonte_oficial"] = SOURCE_INDICATORS[0]
+                findings.append(finding)
 
     for sequence, records in links_by_sequence.items():
         if len(records) > 1:
@@ -503,25 +662,35 @@ def auditar_registros_cnis(
                     competence=competence,
                 ))
         for indicator in _indicator_tokens(salary):
-            metadata = INDICADORES_CNIS.get(indicator)
+            metadata = interpretar_indicador_cnis(
+                indicator, competencia=competence,
+                categoria=(link or {}).get("categoria") or salary.get("categoria"),
+            )
             if metadata:
-                findings.append(_finding(
-                    "INDICADOR_CNIS_" + indicator.replace("-", "_"),
-                    metadata["classe"] if metadata["bloqueia_previa"] else "INFORMATIVO",
+                finding = _finding(
+                    "INDICADOR_CNIS_" + metadata["codigo_oficial"].replace("-", "_"),
+                    metadata["severidade"],
                     metadata["titulo"], metadata["explicacao"],
                     link_id=link_id, remuneration_id=salary_id,
                     sequence=sequence, competence=competence,
                     indicator=indicator,
                     source="Anexo V — Portaria DIRBEN/INSS 990/2022, alterado",
-                ))
+                )
+                finding["fundamento"] = metadata.get("fundamento")
+                finding["fonte_oficial"] = metadata.get("fonte_url")
+                finding["vigencia_regra"] = metadata.get("vigencia_regra")
+                findings.append(finding)
             else:
-                findings.append(_finding(
+                finding = _finding(
                     "INDICADOR_CNIS_NAO_CATALOGADO", "CONFERIR",
                     "Indicador CNIS sem descrição catalogada nesta versão",
                     f"O código {indicator} foi preservado, mas ainda não tem descrição validada no catálogo local. Consulte a legenda do extrato e o Anexo V vigente.",
                     link_id=link_id, remuneration_id=salary_id,
                     sequence=sequence, competence=competence, indicator=indicator,
-                ))
+                )
+                finding["fundamento"] = "Anexo V da Portaria DIRBEN/INSS nº 990/2022."
+                finding["fonte_oficial"] = SOURCE_INDICATORS[0]
+                findings.append(finding)
         by_competence[competence].append(salary)
         launch_type = str(salary.get("tipo_lancamento") or "REMUNERACAO")
         if link_id is not None:
@@ -1075,6 +1244,9 @@ CSV_AUDIT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("Sequência CNIS", "sequencia_cnis"),
     ("Competência", "competencia"),
     ("Indicador", "indicador"),
+    ("Fundamento normativo", "fundamento"),
+    ("Fonte oficial", "fonte_oficial"),
+    ("Vigência/regra temporal", "vigencia_regra"),
     ("Origem", "origem"),
     ("ID do documento", "documento_id"),
     ("Arquivo de origem", "arquivo_origem"),
@@ -1171,7 +1343,7 @@ def exportar_auditoria_cnis_xlsx(
     sheet.sheet_view.showGridLines = False
     sheet.freeze_panes = "A2"
     sheet.sheet_properties.tabColor = "4472C4"
-    widths = [21, 34, 42, 62, 16, 19, 17, 16, 20, 25, 18, 34, 19, 62]
+    widths = [21, 34, 42, 62, 16, 19, 17, 16, 20, 38, 44, 29, 25, 18, 34, 19, 62]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     for cell in sheet[1]:

@@ -1,6 +1,19 @@
-# Status geral do projeto — 0.9.11-dev
+# Status geral do projeto — 0.9.12-dev
 
 Atualizado em 03/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+
+## Atualização 0.9.12-dev — interpretação temporal de indicadores e expansão das fontes oficiais
+
+- A auditoria passa a reconhecer os indicadores IREC-INDPEND, PREC-FACULTCONC, PREC-COD1821, IREC-LC123 e PREM-EXT, além dos códigos anteriormente catalogados.
+- Indicadores genéricos IREC-INDPEND e IREM-INDPEND deixam de bloquear isoladamente a prévia; passam a exigir abertura da competência e identificação do código específico.
+- PREC-FACULTCONC passa a ser classificado como CONFERIR, pois a descrição oficial do Anexo V não autoriza presumir invalidade quando os vínculos obrigatórios estão confirmados. A auditoria aponta datas de desligamento e código de recolhimento como verificações.
+- PREC-MENOR-MIN passa a exibir orientação diferente antes e a partir de 11/2019. A regra destaca que, para determinadas categorias de contribuinte individual, o Anexo V indica o PSC-MEN-SM-EC103 no período pós-Reforma. Um código não é convertido automaticamente em outro.
+- PSC-MEN-SM-EC103 em competência anterior a 11/2019 gera alerta temporal para conferência, em vez de aplicar retroativamente a EC 103/2019.
+- Os relatórios CSV/XLSX incluem fundamento normativo e fonte oficial do indicador, além da regra temporal identificada.
+- O catálogo jurídico recebe a IN PRES/INSS nº 128/2022 (alterações até IN 212/2026), Portaria DIRBEN/INSS nº 990/2022 e Anexo V (atualizado pela Portaria 1.316/2025), Portaria MPS nº 125/2026 e IN CRPS nº 1/2022 com anexos.
+- Enunciados CRPS nº 5, 8, 13, 18 e 19 entram como precedentes administrativos versionados. O Enunciado 19 original (2025) e a redação alterada em julho de 2026 são registros separados.
+- O Regimento CRPC (Portaria MPS nº 282/2011, alterada pela Portaria ME nº 422/2020), LC 108/2001, LC 109/2001 e Decretos 7.123/2010 e 4.942/2003 são cadastrados em área de previdência complementar, sem misturar com RGPS/CNIS.
+- Nenhuma nova regra é ativada no motor de cálculo. Todo indicador permanece sujeito à leitura do documento original, categoria, competência e revisão profissional. Esta atualização não homologa RMI nem substitui a análise jurídica do caso.
 
 ## Atualização 0.9.11-dev — cobertura completa de seções CNIS inválidas
 
