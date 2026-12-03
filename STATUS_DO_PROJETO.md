@@ -1,6 +1,10 @@
-# Status geral do projeto — 0.9.10-dev
+# Status geral do projeto — 0.9.11-dev
 
 Atualizado em 03/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+
+## Atualização 0.9.11-dev — cobertura completa de seções CNIS inválidas
+
+- O teste agora valida separadamente todas as seções inválidas encontradas em um mesmo documento, sem sobrescrever achados que compartilham o mesmo código.
 
 ## Atualização 0.9.10-dev — tolerância segura a seções extraídas malformadas
 

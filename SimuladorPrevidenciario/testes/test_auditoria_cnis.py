@@ -747,16 +747,28 @@ def test_auditoria_identifica_json_estrutura_secoes_e_registros_invalidos_no_doc
             )
 
     findings = auditar_cnis_cliente(db, client_id)
-    by_code = {item["codigo"]: item for item in findings if item["codigo"].startswith("DOCUMENTO_CNIS_")}
+    findings_by_code = {
+        code: [item for item in findings if item["codigo"] == code]
+        for code in {
+            "DOCUMENTO_CNIS_JSON_INVALIDO",
+            "DOCUMENTO_CNIS_ESTRUTURA_INVALIDA",
+            "DOCUMENTO_CNIS_SECAO_INVALIDA",
+            "DOCUMENTO_CNIS_REGISTRO_INVALIDO",
+        }
+    }
 
-    assert by_code["DOCUMENTO_CNIS_JSON_INVALIDO"]["arquivo_origem"] == "CNIS-json-corrompido.pdf"
-    assert by_code["DOCUMENTO_CNIS_ESTRUTURA_INVALIDA"]["arquivo_origem"] == "CNIS-raiz-lista.pdf"
-    assert by_code["DOCUMENTO_CNIS_SECAO_INVALIDA"]["secao_origem"] == "inconsistencias"
-    assert by_code["DOCUMENTO_CNIS_SECAO_INVALIDA"]["arquivo_origem"] == "CNIS-secoes-invalidas.pdf"
-    invalid_rows = [
-        item for item in findings
-        if item["codigo"] == "DOCUMENTO_CNIS_REGISTRO_INVALIDO"
-    ]
+    assert findings_by_code["DOCUMENTO_CNIS_JSON_INVALIDO"][0]["arquivo_origem"] == "CNIS-json-corrompido.pdf"
+    assert findings_by_code["DOCUMENTO_CNIS_ESTRUTURA_INVALIDA"][0]["arquivo_origem"] == "CNIS-raiz-lista.pdf"
+    invalid_sections = {
+        item["secao_origem"]
+        for item in findings_by_code["DOCUMENTO_CNIS_SECAO_INVALIDA"]
+    }
+    assert invalid_sections == {"inconsistencias", "remuneracoes"}
+    assert all(
+        item["arquivo_origem"] == "CNIS-secoes-invalidas.pdf"
+        for item in findings_by_code["DOCUMENTO_CNIS_SECAO_INVALIDA"]
+    )
+    invalid_rows = findings_by_code["DOCUMENTO_CNIS_REGISTRO_INVALIDO"]
     assert len(invalid_rows) == 1
     assert invalid_rows[0]["secao_origem"] == "vinculos"
     assert invalid_rows[0]["indice_registro"] == 1
