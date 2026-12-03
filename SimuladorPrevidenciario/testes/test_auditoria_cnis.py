@@ -373,7 +373,7 @@ def test_exportacao_auditoria_xlsx_cria_resumo_filtros_e_destaque(tmp_path):
     sheet = workbook["Auditoria CNIS"]
     assert sheet.freeze_panes == "A2"
     assert "TabelaAuditoriaCNIS" in sheet.tables
-    assert sheet.auto_filter.ref == "A1:N3"
+    assert sheet.auto_filter.ref == "A1:Q3"
     assert sheet["A2"].value == "BLOQUEIA_PREVIA"
     assert sheet["A2"].fill.fgColor.rgb.endswith("FCE4D6")
     assert sheet["N2"].value.startswith("'=HYPERLINK(")
