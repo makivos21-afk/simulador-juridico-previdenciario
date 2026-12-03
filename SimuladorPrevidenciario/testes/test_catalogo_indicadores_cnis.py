@@ -6,7 +6,7 @@ from catalogo_indicadores_cnis import (
     extrair_codigo_e_subindicador,
     localizar_ocorrencia_prec_fbr,
 )
-from auditoria_cnis import interpretar_indicador_cnis
+from auditoria_cnis import interpretar_indicador_cnis, _indicator_tokens
 
 
 def test_catalogo_prec_fbr_preserva_ocorrencias_distintas_por_subindicador():
@@ -57,3 +57,18 @@ def test_prec_fbr_sem_subindicador_continua_com_interpretacao_geral():
     parsed = interpretar_indicador_cnis("PREC-FBR", "2024-05", "FACULTATIVO")
     assert parsed["codigo_oficial"] == "PREC-FBR"
     assert "subindicador_oficial" not in parsed
+
+
+
+def test_tokenizacao_mantem_codigo_e_subindicador_na_mesma_ocorrencia():
+    raw_tokens = _indicator_tokens({
+        "indicador_cnis": "PREC-FBR (FBR-AUT-FACULTCONC)"
+    })
+    payload_tokens = _indicator_tokens({
+        "indicador_cnis": "",
+        "observacoes": '{"indicadores":["PREC-FBR","FBR-AUT-FACULTCONC"]}',
+    })
+
+    expected = ["PREC-FBR (FBR-AUT-FACULTCONC)"]
+    assert raw_tokens == expected
+    assert payload_tokens == expected
