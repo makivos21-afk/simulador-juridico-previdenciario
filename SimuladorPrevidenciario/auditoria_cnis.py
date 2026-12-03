@@ -319,6 +319,19 @@ def _tokens_from_indicator_text(value: Any) -> list[str]:
     return values
 
 def _indicator_tokens(row: dict[str, Any]) -> list[str]:
+    # O cenário hipotético pode substituir a lista efetiva de indicadores sem
+    # apagar o payload original, que permanece como evidência documental.
+    if "indicadores_cenario" in row:
+        override = row.get("indicadores_cenario") or []
+        if isinstance(override, str):
+            return list(dict.fromkeys(_tokens_from_indicator_text(override)))
+        if isinstance(override, list):
+            values: list[str] = []
+            for item in override:
+                values.extend(_tokens_from_indicator_text(item))
+            return list(dict.fromkeys(values))
+        return []
+
     payload = _payload(row)
     values: list[str] = []
     raw = row.get("indicador_cnis")
@@ -343,7 +356,6 @@ def _indicator_tokens(row: dict[str, Any]) -> list[str]:
         ]
         values.extend(f"PREC-FBR ({item})" for item in standalone_subindicators)
     return list(dict.fromkeys(values))
-
 
 def _sequence_number(value: Any) -> int | None:
     """Converte sequência CNIS positiva sem aceitar valores ambíguos."""
