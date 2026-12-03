@@ -293,16 +293,15 @@ def _payload(row: dict[str, Any]) -> dict[str, Any]:
 def _tokens_from_indicator_text(value: Any) -> list[str]:
     text = str(value or "").upper()
     composite = re.compile(
-        r"\\bPREC\\s*-\\s*FBR\\s*\\(\\s*(FBR\\s*-\\s*AUT\\s*-\\s*[A-Z0-9]+)\\s*\\)"
+        r"\bPREC\s*-\s*FBR\s*\(\s*(FBR\s*-\s*AUT\s*-\s*[A-Z0-9]+)\s*\)"
     )
     values: list[str] = []
     for match in composite.finditer(text):
-        subindicator = re.sub(r"\\s+", "", match.group(1))
+        subindicator = re.sub(r"\s+", "", match.group(1))
         values.append(f"PREC-FBR ({subindicator})")
     text = composite.sub(" ", text)
     values.extend(_INDICATOR_RE.findall(text))
     return values
-
 
 def _indicator_tokens(row: dict[str, Any]) -> list[str]:
     payload = _payload(row)
