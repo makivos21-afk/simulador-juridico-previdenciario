@@ -2,6 +2,13 @@
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
 
+## Atualização 0.9.7-dev — associação de remunerações e datas de pagamento
+
+- A auditoria sinaliza remunerações que não possuem vínculo associado nem sequência CNIS; não tenta ligar o lançamento a outro vínculo por data, valor ou proximidade.
+- Também valida a estrutura e a existência da data de pagamento quando esse campo foi informado. Data ausente continua permitida, pois nem todo extrato apresenta esse dado.
+- Associação ausente bloqueia a prévia; data de pagamento malformada exige revisão. A auditoria não presume que meses sem remuneração registrada signifiquem ausência de contribuição.
+- As novas verificações preservam IDs, competência e valores originais, sem alteração automática do cadastro.
+
 ## Atualização 0.9.6-dev — auditoria de registros rejeitados na importação
 
 - A auditoria consulta o JSON original armazenado no documento CNIS e identifica vínculos que não foram gravados por ausência de data inicial.

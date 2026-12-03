@@ -487,3 +487,51 @@ def test_auditoria_identifica_registros_extraidos_que_importador_ignorou(tmp_pat
         } and item.get("sequencia_cnis") == 18
         for item in findings
     )
+
+
+
+def test_auditoria_identifica_remuneracao_sem_associacao_e_data_pagamento_invalida():
+    salaries = [
+        {
+            "id": 501,
+            "vinculo_id": None,
+            "sequencia_cnis": None,
+            "competencia": "2022-07",
+            "data_pagamento": "31/08/2022",
+            "valor_centavos": 180000,
+        },
+        {
+            "id": 502,
+            "vinculo_id": None,
+            "sequencia_cnis": 15,
+            "competencia": "2022-08",
+            "data_pagamento": "2022-09-15",
+            "valor_centavos": 190000,
+        },
+        {
+            "id": 503,
+            "vinculo_id": None,
+            "sequencia_cnis": 22,
+            "competencia": "2022-09",
+            "data_pagamento": "2022-02-30",
+            "valor_centavos": 200000,
+        },
+    ]
+    findings = auditar_registros_cnis([], salaries)
+    no_association = next(
+        item for item in findings
+        if item["codigo"] == "REMUNERACAO_SEM_VINCULO_OU_SEQUENCIA"
+    )
+    invalid_payments = [
+        item for item in findings if item["codigo"] == "DATA_PAGAMENTO_INVALIDA"
+    ]
+    assert no_association["severidade"] == "BLOQUEIA_PREVIA"
+    assert no_association["remuneracao_id"] == 501
+    assert no_association["competencia"] == "2022-07"
+    assert {item["remuneracao_id"] for item in invalid_payments} == {501, 503}
+    assert all(item["severidade"] == "REVISAO_OBRIGATORIA" for item in invalid_payments)
+    assert not any(
+        item["codigo"] == "REMUNERACAO_SEM_VINCULO_OU_SEQUENCIA"
+        and item["remuneracao_id"] in {502, 503}
+        for item in findings
+    )

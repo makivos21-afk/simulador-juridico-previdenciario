@@ -305,6 +305,44 @@ def auditar_registros_cnis(
         if sequence is None and link:
             sequence = _sequence_number(link.get("sequencia_cnis"))
 
+        if link_id is None and raw_salary_sequence is None:
+            findings.append(_finding(
+                "REMUNERACAO_SEM_VINCULO_OU_SEQUENCIA",
+                "BLOQUEIA_PREVIA",
+                "Remuneração sem vínculo nem sequência CNIS",
+                (
+                    "A remuneração foi preservada, mas não informa identificador de vínculo "
+                    "nem sequência CNIS. Não é seguro associá-la por proximidade de datas ou "
+                    "valores; confira o extrato original e faça a associação manual."
+                ),
+                remuneration_id=salary_id,
+                competence=str(salary.get("competencia") or "") or None,
+            ))
+
+        raw_payment_date = str(salary.get("data_pagamento") or "").strip()
+        if raw_payment_date:
+            valid_payment_date = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_payment_date))
+            if valid_payment_date:
+                try:
+                    date.fromisoformat(raw_payment_date)
+                except ValueError:
+                    valid_payment_date = False
+            if not valid_payment_date:
+                findings.append(_finding(
+                    "DATA_PAGAMENTO_INVALIDA",
+                    "REVISAO_OBRIGATORIA",
+                    "Data de pagamento inválida",
+                    (
+                        "A data de pagamento registrada não está em formato de data válido "
+                        "(AAAA-MM-DD). O conteúdo original foi preservado; confira o documento "
+                        "antes de corrigir."
+                    ),
+                    link_id=link_id,
+                    remuneration_id=salary_id,
+                    sequence=sequence,
+                    competence=str(salary.get("competencia") or "") or None,
+                ))
+
         if link_id is not None and link is None:
             findings.append(_finding(
                 "REMUNERACAO_VINCULO_NAO_ENCONTRADO", "BLOQUEIA_PREVIA",
