@@ -103,7 +103,21 @@ jobs:
                 core.info(`Artefato antigo removido: ${old.name} (ID ${old.id})`);
               }
             }
-      - name: Publicar artefato Windows
+      - name: Publicar instalador Windows diretamente na Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "Simulador Previdenciário ${{ github.ref_name }}"
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          body: |
+            Instalador Windows validado pelo teste automatizado de instalação e desinstalação.
+            Versões com sufixo -dev são versões de desenvolvimento e não representam homologação jurídica de todos os cálculos.
+          files: SimuladorPrevidenciario/release-assets/*.exe
+          fail_on_unmatched_files: true
+          overwrite_files: true
+      - name: Publicar artefato Windows para builds sem tag
+        if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: instalador-windows
@@ -112,6 +126,7 @@ jobs:
           retention-days: 7
 
   macos:
+    needs: windows
     # Runner macOS fica reservado para tags de versão e execução manual.
     # Pushes de desenvolvimento publicam o instalador Windows sem aguardar a fila Mac.
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
@@ -137,31 +152,24 @@ jobs:
         run: |
           chmod +x installer/build_macos.sh
           ./installer/build_macos.sh
-      - name: Publicar artefato macOS
+      - name: Publicar pacote macOS diretamente na Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "Simulador Previdenciário ${{ github.ref_name }}"
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          body: |
+            Instaladores gerados e testados pelos fluxos de compilação.
+            Versões com sufixo -dev são versões de desenvolvimento e não representam homologação jurídica de todos os cálculos.
+          files: SimuladorPrevidenciario/release-assets/*.dmg
+          fail_on_unmatched_files: true
+          overwrite_files: true
+      - name: Publicar artefato macOS para execução manual
+        if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: pacote-macos
           path: SimuladorPrevidenciario/release-assets/*.dmg
           if-no-files-found: error
           retention-days: 7
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Baixar instalador Windows
-        uses: actions/download-artifact@v4
-        with:
-          name: instalador-windows
-          path: release-assets
-      - name: Baixar pacote macOS
-        uses: actions/download-artifact@v4
-        with:
-          name: pacote-macos
-          path: release-assets
-      - name: Publicar versão no GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-assets/*
-          generate_release_notes: true
