@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from auditoria_cnis import _indicator_tokens
+from cenarios_acerto_cnis import (
+    aplicar_cenario_acerto,
+    capturar_snapshot_cnis,
+    criar_cenario_acerto,
+)
+from database import Database
+from integracao_calculos import analisar_cliente
+
+
+NOW = "2026-12-03T12:00:00-03:00"
+
+
+def _db_with_client(tmp_path: Path) -> tuple[Database, int, int, int]:
+    db = Database(tmp_path / "cenario-acerto.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1965-04-23",
+        sexo="M",
+        der="2026-12-01",
+    )
+    with db.connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO vinculos
+                (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                 status_revisao, indicador_cnis, observacoes, criado_em, atualizado_em)
+            VALUES (?, 'COMUM', '2010-01-01', '2014-12-31', 1,
+                    'REVISADO', NULL, '', ?, ?)
+            """,
+            (client_id, NOW, NOW),
+        )
+        link_id = int(cur.lastrowid)
+        cur = conn.execute(
+            """
+            INSERT INTO vinculos
+                (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                 status_revisao, indicador_cnis, observacoes, criado_em, atualizado_em)
+            VALUES (?, 'COMUM', '2015-01-01', '2019-12-31', 1,
+                    'REVISADO', NULL, '', ?, ?)
+            """,
+            (client_id, NOW, NOW),
+        )
+        second_link_id = int(cur.lastrowid)
+        cur = conn.execute(
+            """
+            INSERT INTO remuneracoes
+                (cliente_id, vinculo_id, competencia, valor_centavos,
+                 status_validacao, descartar, salario_contribuicao_ausente,
+                 observacoes, criado_em, atualizado_em)
+            VALUES (?, ?, '2010-01', 100000, 'REVISADO', 0, 0, '', ?, ?)
+            """,
+            (client_id, link_id, NOW, NOW),
+        )
+        salary_id = int(cur.lastrowid)
+    return db, client_id, link_id, second_link_id, salary_id
+
+
+def _op(action: str, target: str, target_id: int | None, value=None):
+    return {
+        "acao": action,
+        "alvo_tipo": target,
+        "alvo_id": target_id,
+        "valor": value,
+        "justificativa": "Hipótese de trabalho documentada para comparar o efeito no cálculo.",
+        "fundamento_normativo": "Lei 8.213/1991 e norma administrativa aplicável ao caso.",
+        "documento_prova": "CTPS física, página 12, documento juntado ao dossiê.",
+    }
+
+
+def test_excluir_vinculo_e_remuneracoes_no_cenario_nao_altera_cnis_original(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    original = analisar_cliente(db, client_id, data_referencia="2026-12-01", modo_automatico=True)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Excluir vínculo questionado",
+        responsavel="Advogado responsável",
+        operacoes=[_op("EXCLUIR_VINCULO_DO_CENARIO", "VINCULO", link_id)],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+
+    assert all(int(row["id"]) != link_id for row in hypothetical["vinculos"])
+    assert all(row.get("vinculo_id") != link_id for row in hypothetical["remuneracoes"])
+    assert hypothetical["dados_gravados"] is False
+    assert hypothetical["base_original_preservada"] is True
+
+    simulated = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True, snapshot_cnis=hypothetical,
+    )
+    assert simulated["tempo_dias"] < original["tempo_dias"]
+    assert simulated["cenario_acerto"]["cnis_original_alterado"] is False
+    assert any("CENÁRIO HIPOTÉTICO DO ADVOGADO" in item for item in simulated["avisos"])
+
+    with db.connection() as conn:
+        persisted = conn.execute(
+            "SELECT data_inicio, data_fim, incluir_calculo FROM vinculos WHERE id=?",
+            (link_id,),
+        ).fetchone()
+    assert tuple(persisted) == ("2010-01-01", "2014-12-31", 1)
+
+
+def test_correcoes_de_datas_e_salario_sao_aplicadas_somente_na_copia(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Corrigir CTPS e remuneração",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op("CORRIGIR_DATA_INICIO_VINCULO", "VINCULO", link_id, "2009-06-01"),
+            _op("CORRIGIR_VALOR_REMUNERACAO", "REMUNERACAO", salary_id, 185000),
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    link = next(row for row in hypothetical["vinculos"] if row["id"] == link_id)
+    salary = next(row for row in hypothetical["remuneracoes"] if row["id"] == salary_id)
+
+    assert link["data_inicio"] == "2009-06-01"
+    assert salary["valor_centavos"] == 185000
+    assert salary["status_validacao"] == "REVISADO"
+    assert next(row for row in snapshot["vinculos"] if row["id"] == link_id)["data_inicio"] == "2010-01-01"
+    assert next(row for row in snapshot["remuneracoes"] if row["id"] == salary_id)["valor_centavos"] == 100000
+
+
+def test_substituir_indicador_no_cenario_preserva_payload_original_e_outros_indicadores(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    with db.connection() as conn:
+        conn.execute(
+            "UPDATE vinculos SET indicador_cnis=?, observacoes=? WHERE id=?",
+            (
+                "PREC-FBR (FBR-AUT-FACULTCONC), IREM-INDPEND",
+                '{"indicadores":["PREC-FBR (FBR-AUT-FACULTCONC)","IREM-INDPEND"]}',
+                link_id,
+            ),
+        )
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Analisar concomitância",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op(
+                "REMOVER_INDICADOR_CNIS",
+                "VINCULO",
+                link_id,
+                "PREC-FBR (FBR-AUT-FACULTCONC)",
+            )
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    row = next(item for item in hypothetical["vinculos"] if item["id"] == link_id)
+
+    assert _indicator_tokens(row) == ["IREM-INDPEND"]
+    assert "FBR-AUT-FACULTCONC" in row["observacoes"]
+    assert _indicator_tokens(next(item for item in snapshot["vinculos"] if item["id"] == link_id)) == [
+        "PREC-FBR (FBR-AUT-FACULTCONC)", "IREM-INDPEND"
+    ]
+
+
+def test_vinculo_e_salario_hipoteticos_recebem_ids_negativos_sem_serem_salvos(tmp_path: Path):
+    db, client_id, _link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Incluir período e salário da CTPS",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op(
+                "INCLUIR_VINCULO_HIPOTETICO", "NOVO", None,
+                {"categoria": "COMUM", "data_inicio": "2008-01-01", "data_fim": "2009-12-31"},
+            ),
+            _op(
+                "INCLUIR_REMUNERACAO_HIPOTETICA", "NOVO", None,
+                {"competencia": "2008-01", "valor_centavos": 120000, "vinculo_id": -1},
+            ),
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    manual_link = next(row for row in hypothetical["vinculos"] if row.get("origem_cenario"))
+    manual_salary = next(row for row in hypothetical["remuneracoes"] if row.get("origem_cenario"))
+
+    assert manual_link["id"] == -1
+    assert manual_link["status_revisao"] == "REVISADO"
+    assert manual_salary["id"] == -2
+    assert manual_salary["vinculo_id"] == -1
+    assert manual_salary["status_validacao"] == "REVISADO"
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM vinculos WHERE cliente_id=?", (client_id,)).fetchone()[0] == 2
+        assert conn.execute("SELECT COUNT(*) FROM remuneracoes WHERE cliente_id=?", (client_id,)).fetchone()[0] == 1
+
+
+def test_reassociar_remuneracao_permite_excluir_vinculo_anterior(tmp_path: Path):
+    db, client_id, link_id, second_link_id, salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Reassociar remuneração e excluir vínculo",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op("REASSOCIAR_REMUNERACAO", "REMUNERACAO", salary_id, second_link_id),
+            _op("EXCLUIR_VINCULO_DO_CENARIO", "VINCULO", link_id),
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    assert all(row["id"] != link_id for row in hypothetical["vinculos"])
+    assert len(hypothetical["remuneracoes"]) == 1
+    assert hypothetical["remuneracoes"][0]["vinculo_id"] == second_link_id
+
+
+def test_snapshot_desatualizado_nao_aplica_cenario_antigo(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Hipótese antiga",
+        responsavel="Advogado responsável",
+        operacoes=[_op("EXCLUIR_VINCULO_DO_CENARIO", "VINCULO", link_id)],
+    )
+    changed = dict(snapshot)
+    changed["vinculos"] = [dict(row) for row in snapshot["vinculos"]]
+    changed["vinculos"][0]["data_inicio"] = "2011-01-01"
+    with pytest.raises(ValueError, match="mudou desde a criação"):
+        aplicar_cenario_acerto(changed, scenario)
+
+
+def test_nao_aceita_hipotese_sem_prova_ou_fundamento(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    bad = _op("EXCLUIR_VINCULO_DO_CENARIO", "VINCULO", link_id)
+    bad["documento_prova"] = ""
+    with pytest.raises(ValueError, match="prova documental"):
+        criar_cenario_acerto(
+            snapshot,
+            nome="Hipótese sem prova",
+            responsavel="Advogado responsável",
+            operacoes=[bad],
+        )
+
+
+def test_valores_e_datas_invalidos_sao_bloqueados(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    with pytest.raises(ValueError, match="Data inválida"):
+        criar_cenario_acerto(
+            snapshot, nome="Data inválida", responsavel="Advogado responsável",
+            operacoes=[_op("CORRIGIR_DATA_INICIO_VINCULO", "VINCULO", link_id, "31/12/2020")],
+        )
+    with pytest.raises(ValueError, match="centavos"):
+        criar_cenario_acerto(
+            snapshot, nome="Salário inválido", responsavel="Advogado responsável",
+            operacoes=[_op("CORRIGIR_VALOR_REMUNERACAO", "REMUNERACAO", salary_id, -10)],
+        )
+
+
+def test_revisao_e_hipotese_de_correcao_de_indicador_sao_acoes_separadas(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Revisão com hipótese explícita",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op("REVISAR_VINCULO", "VINCULO", link_id),
+            _op("CORRIGIR_CATEGORIA_VINCULO", "VINCULO", link_id, "RECOLHIMENTO"),
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    row = next(item for item in hypothetical["vinculos"] if item["id"] == link_id)
+    assert row["status_revisao"] == "REVISADO"
+    assert row["incluir_calculo"] == 1
+    assert row["categoria"] == "RECOLHIMENTO"
