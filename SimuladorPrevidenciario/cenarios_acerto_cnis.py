@@ -327,7 +327,6 @@ def aplicar_cenario_acerto(
             before = deepcopy(row)
             if action == "EXCLUIR_VINCULO_DO_CENARIO":
                 excluded_link_ids.add(int(target_id))
-                after = {"excluido_do_cenario": True}
             elif action == "CORRIGIR_DATA_INICIO_VINCULO":
                 row["data_inicio"] = _validar_data(op["valor"])
             elif action == "CORRIGIR_DATA_FIM_VINCULO":
@@ -339,7 +338,11 @@ def aplicar_cenario_acerto(
             elif action == "REVISAR_VINCULO":
                 row["status_revisao"] = "REVISADO"
                 row["incluir_calculo"] = 1
-            after = deepcopy(row)
+            after = (
+                {"excluido_do_cenario": True}
+                if action == "EXCLUIR_VINCULO_DO_CENARIO"
+                else deepcopy(row)
+            )
         elif action in {
             "EXCLUIR_REMUNERACAO_DO_CENARIO", "CORRIGIR_VALOR_REMUNERACAO",
             "CORRIGIR_COMPETENCIA_REMUNERACAO", "REASSOCIAR_REMUNERACAO",
