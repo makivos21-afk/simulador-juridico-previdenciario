@@ -72,3 +72,15 @@ def test_tokenizacao_mantem_codigo_e_subindicador_na_mesma_ocorrencia():
     expected = ["PREC-FBR (FBR-AUT-FACULTCONC)"]
     assert raw_tokens == expected
     assert payload_tokens == expected
+
+
+
+def test_subindicador_desconhecido_nao_e_associado_por_semelhanca():
+    parsed = interpretar_indicador_cnis(
+        "PREC-FBR (FBR-AUT-NOVO)", "2024-05", "FACULTATIVO"
+    )
+    assert parsed["subindicador_oficial"] == "FBR-AUT-NOVO"
+    assert parsed["subindicador_catalogado"] is False
+    assert parsed["catalogo_ocorrencia_especifica"] is False
+    assert "não está reconhecido" in parsed["explicacao"]
+    assert "semelhança" in parsed["explicacao"]
