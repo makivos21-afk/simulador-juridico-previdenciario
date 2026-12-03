@@ -164,8 +164,10 @@ INDICADORES_CNIS: dict[str, dict[str, Any]] = {
 }
 
 INDICADOR_ALIASES = {
-    # Variação encontrada em materiais/extratos transcritos; o código oficial do Anexo V é PREC-FACULTCONC.
+    # Variações de transcrição; os códigos oficiais permanecem os do Anexo V.
     "PREC-FACULT-CONC": "PREC-FACULTCONC",
+    "PREC-FACULT-CONT": "PREC-FACULTCONC",
+    "IREC-DEPEND": "IREC-INDPEND",
 }
 
 
