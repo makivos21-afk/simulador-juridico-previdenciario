@@ -377,7 +377,8 @@ def test_exportacao_auditoria_xlsx_cria_resumo_filtros_e_destaque(tmp_path):
     assert sheet["A2"].value == "BLOQUEIA_PREVIA"
     assert sheet["A2"].fill.fgColor.rgb.endswith("FCE4D6")
     assert sheet["Q2"].value.startswith("'=HYPERLINK(")
-    assert sheet["N2"].data_type == "s"
+    assert sheet["Q2"].data_type in {"s", "inlineStr"}
+    assert sheet["Q2"].data_type != "f"
     assert findings == before
     workbook.close()
 
