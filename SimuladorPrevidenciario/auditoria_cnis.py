@@ -443,7 +443,6 @@ def auditar_registros_cnis(
             continue
 
         if link is not None and link_id is not None:
-            competencias_por_vinculo[link_id].add(competence)
             linked_sequence = _sequence_number(link.get("sequencia_cnis"))
             sequence_matches = (
                 raw_salary_sequence is None
@@ -452,13 +451,16 @@ def auditar_registros_cnis(
                     and _sequence_number(raw_salary_sequence) == linked_sequence
                 )
             )
-            amount_cents = int(salary.get("valor_centavos") or 0)
-            if (
-                sequence_matches
-                and not bool(salary.get("salario_contribuicao_ausente"))
-                and amount_cents > 0
-            ):
-                competencias_com_salario_por_vinculo[link_id].add(competence)
+            # Uma competência com sequência divergente não pode preencher
+            # lacuna nem servir de marco para aquele vínculo.
+            if sequence_matches:
+                competencias_por_vinculo[link_id].add(competence)
+                amount_cents = int(salary.get("valor_centavos") or 0)
+                if (
+                    not bool(salary.get("salario_contribuicao_ausente"))
+                    and amount_cents > 0
+                ):
+                    competencias_com_salario_por_vinculo[link_id].add(competence)
 
         payload = _payload(salary)
         if bool(salary.get("salario_contribuicao_ausente")) or int(salary.get("valor_centavos") or 0) <= 0:

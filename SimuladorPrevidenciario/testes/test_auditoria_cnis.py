@@ -671,7 +671,40 @@ def test_auditoria_considera_lancamento_negativo_preservado_no_json_bruto(tmp_pa
         item["codigo"] == "REMUNERACAO_IGNORADA_VALOR_NEGATIVO"
         for item in findings
     )
-    assert not any(
-        item["codigo"] == "LACUNA_COMPETENCIAS_REMUNERACAO"
-        for item in findings
+    gaps = [
+        item for item in findings
+        if item["codigo"] == "LACUNA_COMPETENCIAS_REMUNERACAO"
+    ]
+    # Fevereiro está documentado no JSON bruto, embora o lançamento negativo
+    # não tenha sido importado. Março continua sem registro e deve ser apontado.
+    assert len(gaps) == 1
+    assert gaps[0]["competencia"] == "2020-03"
+    assert "2020-03" in gaps[0]["descricao"]
+    assert "2020-02" not in gaps[0]["descricao"]
+
+
+
+def test_auditoria_nao_usa_competencia_com_sequencia_divergente_para_cobrir_lacuna():
+    links = [{
+        "id": 74, "categoria": "COMUM",
+        "data_inicio": "2020-01-01", "data_fim": "2020-04-30",
+        "sequencia_cnis": 74,
+    }]
+    salaries = [
+        {"id": 1, "vinculo_id": 74, "competencia": "2020-01", "valor_centavos": 120000},
+        {
+            "id": 2, "vinculo_id": 74, "sequencia_cnis": 99,
+            "competencia": "2020-02", "valor_centavos": 125000,
+        },
+        {"id": 3, "vinculo_id": 74, "competencia": "2020-04", "valor_centavos": 140000},
+    ]
+
+    findings = auditar_registros_cnis(links, salaries)
+    gap = next(
+        item for item in findings
+        if item["codigo"] == "LACUNA_COMPETENCIAS_REMUNERACAO"
     )
+
+    assert any(item["codigo"] == "SEQUENCIA_REMUNERACAO_DIVERGENTE" for item in findings)
+    assert gap["competencia"] == "2020-02"
+    assert "2020-02 a 2020-03" in gap["descricao"]
