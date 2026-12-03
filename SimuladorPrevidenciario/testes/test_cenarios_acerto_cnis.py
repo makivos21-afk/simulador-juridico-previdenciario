@@ -326,5 +326,5 @@ def test_grau_especial_nao_pode_ser_corrigido_em_vinculo_comum(tmp_path: Path):
             _op("CORRIGIR_GRAU_ESPECIAL", "VINCULO", link_id, 25),
         ],
     )
-    with pytest.raises(ValueError, match="somente em vínculo classificado como ESPECIAL"):
+    with pytest.raises(ValueError, match="só pode ser corrigido em vínculo classificado como ESPECIAL"):
         aplicar_cenario_acerto(snapshot, scenario)
