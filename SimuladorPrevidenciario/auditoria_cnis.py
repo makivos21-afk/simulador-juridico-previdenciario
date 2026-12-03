@@ -141,6 +141,23 @@ def _sequence_number(value: Any) -> int | None:
     return parsed if parsed > 0 else None
 
 
+def _competencia_mes_indice(value: Any) -> int | None:
+    """Converte AAAA-MM em índice mensal, rejeitando competências inválidas."""
+    raw = str(value or "").strip()
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", raw):
+        return None
+    try:
+        parsed = date.fromisoformat(raw + "-01")
+    except ValueError:
+        return None
+    return parsed.year * 12 + parsed.month - 1
+
+
+def _indice_competencia_mes(value: int) -> str:
+    year, month_zero_based = divmod(int(value), 12)
+    return f"{year:04d}-{month_zero_based + 1:02d}"
+
+
 def _finding(
     code: str,
     severity: str,
@@ -174,6 +191,8 @@ def auditar_registros_cnis(
     *,
     salario_minimo: dict[str, int] | None = None,
     teto_rgps: dict[str, int] | None = None,
+    competencias_documentadas_por_vinculo: dict[int, set[str]] | None = None,
+    competencias_com_salario_por_vinculo: dict[int, set[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Audita relações e remunerações sem modificar qualquer registro."""
     minimums = salario_minimo or {}
@@ -181,6 +200,33 @@ def auditar_registros_cnis(
     findings: list[dict[str, Any]] = []
     links_by_sequence: dict[int, list[dict[str, Any]]] = defaultdict(list)
     links_by_id = {int(row["id"]): row for row in vinculos if row.get("id") is not None}
+    competencias_por_vinculo: dict[int, set[str]] = defaultdict(set)
+    competencias_com_salario_por_vinculo: dict[int, set[str]] = defaultdict(set)
+
+    # O JSON bruto pode conter lançamentos que o importador não levou para a
+    # tabela operacional. Eles contam como competência documentada, mas só
+    # valores positivos de salário de contribuição servem como marcos da série.
+    for raw_link_id, months in (competencias_documentadas_por_vinculo or {}).items():
+        try:
+            normalized_link_id = int(raw_link_id)
+        except (TypeError, ValueError):
+            continue
+        if normalized_link_id not in links_by_id or not isinstance(months, (set, list, tuple)):
+            continue
+        for month in months:
+            if _competencia_mes_indice(month) is not None:
+                competencias_por_vinculo[normalized_link_id].add(str(month))
+
+    for raw_link_id, months in (competencias_com_salario_por_vinculo or {}).items():
+        try:
+            normalized_link_id = int(raw_link_id)
+        except (TypeError, ValueError):
+            continue
+        if normalized_link_id not in links_by_id or not isinstance(months, (set, list, tuple)):
+            continue
+        for month in months:
+            if _competencia_mes_indice(month) is not None:
+                competencias_com_salario_por_vinculo[normalized_link_id].add(str(month))
 
     for link in vinculos:
         link_id = int(link["id"]) if link.get("id") is not None else None
@@ -396,6 +442,24 @@ def auditar_registros_cnis(
             ))
             continue
 
+        if link is not None and link_id is not None:
+            competencias_por_vinculo[link_id].add(competence)
+            linked_sequence = _sequence_number(link.get("sequencia_cnis"))
+            sequence_matches = (
+                raw_salary_sequence is None
+                or (
+                    _sequence_number(raw_salary_sequence) is not None
+                    and _sequence_number(raw_salary_sequence) == linked_sequence
+                )
+            )
+            amount_cents = int(salary.get("valor_centavos") or 0)
+            if (
+                sequence_matches
+                and not bool(salary.get("salario_contribuicao_ausente"))
+                and amount_cents > 0
+            ):
+                competencias_com_salario_por_vinculo[link_id].add(competence)
+
         payload = _payload(salary)
         if bool(salary.get("salario_contribuicao_ausente")) or int(salary.get("valor_centavos") or 0) <= 0:
             findings.append(_finding(
@@ -500,6 +564,92 @@ def auditar_registros_cnis(
                 competence=competence,
             ))
 
+    # Identifica lacunas apenas ENTRE competências observadas com salário
+    # positivo no mesmo vínculo. A lacuna é uma conferência documental: não
+    # prova ausência de trabalho ou contribuição e não bloqueia a prévia.
+    duplicated_sequences = {
+        sequence for sequence, records in links_by_sequence.items()
+        if len(records) > 1
+    }
+    for link in vinculos:
+        if str(link.get("categoria") or "").upper() == "BENEFICIO":
+            continue
+        if link.get("id") is None:
+            continue
+        link_id = int(link["id"])
+        sequence = link.get("sequencia_cnis")
+        normalized_sequence = _sequence_number(sequence)
+        if normalized_sequence in duplicated_sequences:
+            continue
+        try:
+            start_date = date.fromisoformat(str(link.get("data_inicio") or ""))
+            end_date = date.fromisoformat(str(link.get("data_fim"))) if link.get("data_fim") else None
+        except (TypeError, ValueError):
+            continue
+        start_index = start_date.year * 12 + start_date.month - 1
+        end_index = end_date.year * 12 + end_date.month - 1 if end_date else None
+        if end_index is not None and end_index < start_index:
+            continue
+
+        known_indices = {
+            index
+            for month in competencias_por_vinculo.get(link_id, set())
+            if (index := _competencia_mes_indice(month)) is not None
+        }
+        anchor_indices = sorted({
+            index
+            for month in competencias_com_salario_por_vinculo.get(link_id, set())
+            if (index := _competencia_mes_indice(month)) is not None
+            and index >= start_index
+            and (end_index is None or index <= end_index)
+        })
+        for previous_index, next_index in zip(anchor_indices, anchor_indices[1:]):
+            missing_indices = [
+                index for index in range(previous_index + 1, next_index)
+                if index not in known_indices
+            ]
+            if not missing_indices:
+                continue
+
+            gap_start = gap_end = missing_indices[0]
+            gap_ranges: list[tuple[int, int]] = []
+            for month_index in missing_indices[1:]:
+                if month_index == gap_end + 1:
+                    gap_end = month_index
+                else:
+                    gap_ranges.append((gap_start, gap_end))
+                    gap_start = gap_end = month_index
+            gap_ranges.append((gap_start, gap_end))
+
+            for first_missing, last_missing in gap_ranges:
+                first_competence = _indice_competencia_mes(first_missing)
+                last_competence = _indice_competencia_mes(last_missing)
+                missing_count = last_missing - first_missing + 1
+                range_label = (
+                    first_competence
+                    if first_competence == last_competence
+                    else f"{first_competence} a {last_competence}"
+                )
+                findings.append(_finding(
+                    "LACUNA_COMPETENCIAS_REMUNERACAO",
+                    "CONFERIR",
+                    "Lacuna de lançamentos entre competências do vínculo",
+                    (
+                        f"Há lançamentos com salário de contribuição positivo em "
+                        f"{_indice_competencia_mes(previous_index)} e "
+                        f"{_indice_competencia_mes(next_index)}, mas não foi encontrado "
+                        f"lançamento importado nas competências {range_label} "
+                        f"({missing_count} competência(s)). Isso não comprova ausência de "
+                        "trabalho, remuneração ou contribuição: pode haver afastamento, "
+                        "suspensão, trecho não apresentado no extrato ou falha de extração. "
+                        "Confira o CNIS original e os documentos antes de concluir. "
+                        "O sistema não criou competências nem alterou valores."
+                    ),
+                    link_id=link_id,
+                    sequence=sequence,
+                    competence=first_competence,
+                ))
+
     for competence, rows in by_competence.items():
         values = [
             int(row.get("valor_centavos") or 0)
@@ -586,7 +736,48 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
             (int(client_id),),
         ).fetchall()]
 
-    findings = auditar_registros_cnis(links, salaries, salario_minimo=minimums, teto_rgps=ceilings)
+    links_by_sequence_for_raw: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for link in links:
+        sequence = _sequence_number(link.get("sequencia_cnis"))
+        if sequence is not None and link.get("id") is not None:
+            links_by_sequence_for_raw[sequence].append(link)
+
+    raw_competences_by_link: dict[int, set[str]] = defaultdict(set)
+    raw_positive_competences_by_link: dict[int, set[str]] = defaultdict(set)
+    for document in documents:
+        try:
+            extracted_document = json.loads(document.get("dados_extraidos_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            extracted_document = {}
+        if not isinstance(extracted_document, dict):
+            continue
+        for raw_salary in extracted_document.get("remuneracoes", []) or []:
+            if not isinstance(raw_salary, dict):
+                continue
+            raw_sequence = _sequence_number(raw_salary.get("sequencia_vinculo"))
+            matches = links_by_sequence_for_raw.get(raw_sequence, []) if raw_sequence is not None else []
+            if len(matches) != 1:
+                continue
+            competence = str(raw_salary.get("competencia") or "")
+            if _competencia_mes_indice(competence) is None:
+                continue
+            raw_link_id = int(matches[0]["id"])
+            raw_competences_by_link[raw_link_id].add(competence)
+            try:
+                raw_amount = int(raw_salary.get("salario_contribuicao_centavos"))
+            except (TypeError, ValueError, OverflowError):
+                raw_amount = 0
+            if raw_amount > 0:
+                raw_positive_competences_by_link[raw_link_id].add(competence)
+
+    findings = auditar_registros_cnis(
+        links,
+        salaries,
+        salario_minimo=minimums,
+        teto_rgps=ceilings,
+        competencias_documentadas_por_vinculo=raw_competences_by_link,
+        competencias_com_salario_por_vinculo=raw_positive_competences_by_link,
+    )
     known = {
         (item.get("codigo"), item.get("sequencia_cnis"), item.get("competencia"))
         for item in findings

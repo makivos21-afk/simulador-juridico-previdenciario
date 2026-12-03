@@ -1,6 +1,13 @@
-# Status geral do projeto — 0.9.4-dev
+# Status geral do projeto — 0.9.8-dev
 
-Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+Atualizado em 03/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
+
+## Atualização 0.9.8-dev — lacunas entre competências remuneratórias
+
+- A auditoria localiza intervalos sem lançamento entre competências com salário de contribuição positivo dentro do mesmo vínculo.
+- Só compara meses dentro do período cadastrado, com vínculo e associação identificáveis; não usa mera proximidade de datas nem sequências CNIS repetidas.
+- Competências documentadas no JSON bruto também são consideradas, inclusive lançamentos negativos que não foram importados para a tabela operacional.
+- A lacuna é classificada como CONFERIR, nunca como prova de falta de contribuição ou de tempo perdido. Não cria competências, não altera salários e não bloqueia a prévia.
 
 ## Atualização 0.9.7-dev — associação de remunerações e datas de pagamento
 

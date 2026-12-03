@@ -535,3 +535,143 @@ def test_auditoria_identifica_remuneracao_sem_associacao_e_data_pagamento_invali
         and item["remuneracao_id"] in {502, 503}
         for item in findings
     )
+
+
+
+def test_auditoria_sinaliza_lacuna_entre_competencias_do_mesmo_vinculo():
+    links = [{
+        "id": 70, "categoria": "COMUM",
+        "data_inicio": "2020-01-01", "data_fim": "2020-12-31",
+        "sequencia_cnis": 70,
+    }]
+    salaries = [
+        {"id": 1, "vinculo_id": 70, "competencia": "2020-01", "valor_centavos": 120000},
+        {"id": 2, "vinculo_id": 70, "competencia": "2020-04", "valor_centavos": 140000},
+    ]
+
+    findings = auditar_registros_cnis(links, salaries)
+    gaps = [
+        item for item in findings
+        if item["codigo"] == "LACUNA_COMPETENCIAS_REMUNERACAO"
+    ]
+
+    assert len(gaps) == 1
+    assert gaps[0]["severidade"] == "CONFERIR"
+    assert gaps[0]["vinculo_id"] == 70
+    assert gaps[0]["competencia"] == "2020-02"
+    assert "2020-02 a 2020-03" in gaps[0]["descricao"]
+    assert "não comprova ausência" in gaps[0]["descricao"]
+
+
+def test_auditoria_nao_cria_lacuna_quando_mes_tem_registro_sem_salario_legivel():
+    links = [{
+        "id": 71, "categoria": "COMUM",
+        "data_inicio": "2020-01-01", "data_fim": "2020-12-31",
+        "sequencia_cnis": 71,
+    }]
+    salaries = [
+        {"id": 1, "vinculo_id": 71, "competencia": "2020-01", "valor_centavos": 120000},
+        {
+            "id": 2, "vinculo_id": 71, "competencia": "2020-02",
+            "valor_centavos": 0, "salario_contribuicao_ausente": 1,
+        },
+        {"id": 3, "vinculo_id": 71, "competencia": "2020-03", "valor_centavos": 130000},
+    ]
+
+    findings = auditar_registros_cnis(links, salaries)
+
+    assert any(item["codigo"] == "SALARIO_CONTRIBUICAO_AUSENTE" for item in findings)
+    assert not any(item["codigo"] == "LACUNA_COMPETENCIAS_REMUNERACAO" for item in findings)
+
+
+def test_auditoria_nao_inventa_lacuna_com_uma_so_competencia_ou_em_beneficio():
+    one_month_link = [{
+        "id": 72, "categoria": "COMUM",
+        "data_inicio": "2020-01-01", "data_fim": "2020-12-31",
+        "sequencia_cnis": 72,
+    }]
+    benefit_link = [{
+        "id": 73, "categoria": "BENEFICIO",
+        "data_inicio": "2020-01-01", "data_fim": "2020-12-31",
+        "sequencia_cnis": 73,
+    }]
+    one_salary = [
+        {"id": 1, "vinculo_id": 72, "competencia": "2020-01", "valor_centavos": 120000},
+    ]
+    benefit_salaries = [
+        {"id": 2, "vinculo_id": 73, "competencia": "2020-01", "valor_centavos": 120000},
+        {"id": 3, "vinculo_id": 73, "competencia": "2020-04", "valor_centavos": 140000},
+    ]
+
+    assert not any(
+        item["codigo"] == "LACUNA_COMPETENCIAS_REMUNERACAO"
+        for item in auditar_registros_cnis(one_month_link, one_salary)
+    )
+    assert not any(
+        item["codigo"] == "LACUNA_COMPETENCIAS_REMUNERACAO"
+        for item in auditar_registros_cnis(benefit_link, benefit_salaries)
+    )
+
+
+def test_auditoria_considera_lancamento_negativo_preservado_no_json_bruto(tmp_path):
+    import json
+
+    db = Database(tmp_path / "auditoria-lacuna-json-bruto.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente fictício de lacuna documental",
+        cpf="32165498701",
+        data_nascimento="1971-03-14",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        link_cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                sequencia_cnis, confianca_extracao, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Empresa fictícia', '2020-01-01', '2020-04-30',
+                       17, 'ALTA', 0, 'PENDENTE_CONFERENCIA', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link_cursor.lastrowid)
+        for competence, amount in (("2020-01", 120000), ("2020-04", 140000)):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    origem, status_validacao, descartar, salario_contribuicao_ausente,
+                    observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, 'CNIS_PDF', 'PENDENTE_CONFERENCIA',
+                           0, 0, '{}', ?, ?)""",
+                (client_id, link_id, competence, amount, now, now),
+            )
+        extracted = {
+            "remuneracoes": [{
+                "sequencia_vinculo": 17,
+                "competencia": "2020-02",
+                "salario_contribuicao_centavos": -3500,
+                "texto_original": "02/2020 ajuste negativo",
+            }],
+            "inconsistencias": [],
+        }
+        conn.execute(
+            """INSERT INTO documentos_cnis
+               (cliente_id, nome_arquivo, caminho_arquivo, sha256, importado_em,
+                status_leitura, dados_extraidos_json)
+               VALUES (?, 'CNIS-lacuna-ficticio.pdf', 'local', 'hash-lacuna', ?,
+                       'EXTRAIDO_PENDENTE_REVISAO', ?)""",
+            (client_id, now, json.dumps(extracted, ensure_ascii=False)),
+        )
+
+    findings = auditar_cnis_cliente(db, client_id)
+
+    assert any(
+        item["codigo"] == "REMUNERACAO_IGNORADA_VALOR_NEGATIVO"
+        for item in findings
+    )
+    assert not any(
+        item["codigo"] == "LACUNA_COMPETENCIAS_REMUNERACAO"
+        for item in findings
+    )
