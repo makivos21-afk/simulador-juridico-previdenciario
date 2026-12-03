@@ -31,7 +31,7 @@ _ACOES = {
     "CORRIGIR_COMPETENCIA_REMUNERACAO": "REMUNERACAO",
     "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
     "REVISAR_REMUNERACAO": "REMUNERACAO",
-    "REMOVER_INDICADOR_CNIS": "REGISTRO",
+    "REMOVER_INDICADOR_CNIS": "QUALQUER",
     "INCLUIR_VINCULO_HIPOTETICO": "NOVO",
     "INCLUIR_REMUNERACAO_HIPOTETICA": "NOVO",
 }
@@ -137,8 +137,9 @@ def criar_cenario_acerto(
         if expected_target is None:
             raise ValueError(f"Ação de acerto não reconhecida: {action or '(vazia)'}.")
         target = str(raw.get("alvo_tipo") or "").strip().upper()
-        if target != expected_target:
-            raise ValueError(f"A ação {action} exige alvo_tipo={expected_target}.")
+        allowed_targets = {"VINCULO", "REMUNERACAO"} if expected_target == "QUALQUER" else {expected_target}
+        if target not in allowed_targets:
+            raise ValueError(f"A ação {action} exige alvo_tipo em {sorted(allowed_targets)}.")
         op = {
             "id": f"H{index:03d}",
             "acao": action,
@@ -212,6 +213,10 @@ def _validar_operacao(op: Mapping[str, Any]) -> None:
         grade = value.get("especial_grau")
         if grade is not None and grade not in (15, 20, 25):
             raise ValueError("Grau especial deve ser 15, 20 ou 25 anos.")
+        if category == "ESPECIAL" and grade not in (15, 20, 25):
+            raise ValueError("Vínculo especial exige grau de 15, 20 ou 25 anos.")
+        if category != "ESPECIAL" and grade is not None:
+            raise ValueError("Informe grau especial somente para vínculo da categoria ESPECIAL.")
     elif action == "INCLUIR_REMUNERACAO_HIPOTETICA":
         if not isinstance(value, Mapping):
             raise ValueError("Informe os dados da remuneração hipotética.")
@@ -322,6 +327,7 @@ def aplicar_cenario_acerto(
             before = deepcopy(row)
             if action == "EXCLUIR_VINCULO_DO_CENARIO":
                 excluded_link_ids.add(int(target_id))
+                after = {"excluido_do_cenario": True}
             elif action == "CORRIGIR_DATA_INICIO_VINCULO":
                 row["data_inicio"] = _validar_data(op["valor"])
             elif action == "CORRIGIR_DATA_FIM_VINCULO":
