@@ -559,6 +559,8 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
         except (TypeError, json.JSONDecodeError):
             extracted = {}
         for item in extracted.get("inconsistencias", []) or []:
+            if not isinstance(item, dict):
+                continue
             key = (item.get("codigo"), item.get("sequencia_cnis"), item.get("competencia"))
             if key in known:
                 continue
@@ -567,8 +569,84 @@ def auditar_cnis_cliente(database: Any, client_id: int) -> list[dict[str, Any]]:
                 "titulo": item.get("titulo") or item.get("codigo") or "Inconsistência de extração",
                 "origem": "leitor_cnis",
                 "documento_id": int(document["id"]),
+                "arquivo_origem": document.get("nome_arquivo"),
             })
             known.add(key)
+
+        # O importador preserva o JSON bruto, mas não grava vínculos sem início
+        # nem salários de contribuição negativos no banco operacional. A auditoria
+        # deve expor esses descartes para que não desapareçam da revisão.
+        for extracted_link in extracted.get("vinculos", []) or []:
+            if not isinstance(extracted_link, dict) or extracted_link.get("data_inicio"):
+                continue
+            sequence = _sequence_number(extracted_link.get("sequencia"))
+            nature = str(extracted_link.get("natureza_registro") or "VINCULO")
+            finding = _finding(
+                "VINCULO_IGNORADO_SEM_DATA_INICIO",
+                "BLOQUEIA_PREVIA",
+                "Vínculo extraído não foi importado por falta de data inicial",
+                (
+                    f"O leitor identificou um registro de natureza {nature}, mas não o "
+                    "gravou como vínculo porque a data inicial não foi reconhecida. "
+                    "Confira a linha no PDF original; nenhuma data foi presumida."
+                ),
+                sequence=sequence,
+                source=f"documento_cnis:{int(document['id'])}",
+            )
+            finding["documento_id"] = int(document["id"])
+            finding["arquivo_origem"] = document.get("nome_arquivo")
+            excerpt = _source_excerpt(extracted_link.get("texto_original"))
+            if excerpt:
+                finding["trecho_origem"] = excerpt
+            page = _positive_page(
+                extracted_link.get("pagina_origem")
+                or extracted_link.get("pagina_pdf")
+                or extracted_link.get("pagina")
+            )
+            if page is not None:
+                finding["paginas_origem"] = [page]
+            findings.append(finding)
+
+        for extracted_salary in extracted.get("remuneracoes", []) or []:
+            if not isinstance(extracted_salary, dict):
+                continue
+            raw_salary = extracted_salary.get("salario_contribuicao_centavos")
+            try:
+                negative_salary = raw_salary is not None and int(raw_salary) < 0
+            except (TypeError, ValueError, OverflowError):
+                negative_salary = False
+            if not negative_salary:
+                continue
+            sequence = _sequence_number(extracted_salary.get("sequencia_vinculo"))
+            competence = str(extracted_salary.get("competencia") or "") or None
+            finding = _finding(
+                "REMUNERACAO_IGNORADA_VALOR_NEGATIVO",
+                "BLOQUEIA_PREVIA",
+                "Remuneração extraída não foi importada por valor negativo",
+                (
+                    f"O leitor preservou no documento um valor de salário de contribuição "
+                    f"negativo ({raw_salary} centavos), mas não o gravou na tabela de "
+                    "remunerações. Confira se a linha representa ajuste/estorno ou erro "
+                    "de leitura. O sistema não converteu o valor em salário positivo."
+                ),
+                sequence=sequence,
+                competence=competence,
+                source=f"documento_cnis:{int(document['id'])}",
+            )
+            finding["documento_id"] = int(document["id"])
+            finding["arquivo_origem"] = document.get("nome_arquivo")
+            excerpt = _source_excerpt(extracted_salary.get("texto_original"))
+            if excerpt:
+                finding["trecho_origem"] = excerpt
+            page = _positive_page(
+                extracted_salary.get("pagina_origem")
+                or extracted_salary.get("pagina_pdf")
+                or extracted_salary.get("pagina")
+            )
+            if page is not None:
+                finding["paginas_origem"] = [page]
+            findings.append(finding)
+
         rejected = extracted.get("linhas_ocr_rejeitadas", []) or []
         requested = extracted.get("paginas_ocr_solicitadas", []) or []
         completed = extracted.get("paginas_ocr", []) or []

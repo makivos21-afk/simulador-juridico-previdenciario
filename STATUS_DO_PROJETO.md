@@ -2,6 +2,13 @@
 
 Atualizado em 02/12/2026. Este documento distingue código existente, validação automatizada e homologação jurídica/operacional.
 
+## Atualização 0.9.6-dev — auditoria de registros rejeitados na importação
+
+- A auditoria consulta o JSON original armazenado no documento CNIS e identifica vínculos que não foram gravados por ausência de data inicial.
+- Também identifica remunerações cujo salário de contribuição veio negativo e que, por segurança, não foram gravadas na tabela operacional.
+- Os achados indicam o PDF original, sequência/competência e trecho capturado quando disponíveis. Página só é informada se o extrator a tiver preservado.
+- Ambos são classificados como bloqueadores da prévia até conferência profissional; o aplicativo não inventa datas, não transforma valor negativo em positivo e não altera o CNIS.
+
 ## Atualização 0.9.5-dev — relatório Excel estruturado da auditoria
 
 - A janela de auditoria passa a oferecer exportação XLSX, além do CSV, com aba de resumo por gravidade e aba detalhada dos achados.

@@ -399,3 +399,91 @@ def test_exportacao_auditoria_xlsx_rejeita_estrutura_invalida(tmp_path):
     with pytest.raises(TypeError):
         exportar_auditoria_cnis_xlsx([None], destination)
     assert not destination.exists()
+
+
+
+def test_auditoria_identifica_registros_extraidos_que_importador_ignorou(tmp_path):
+    import json
+
+    db = Database(tmp_path / "auditoria-registros-ignorados.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente fictício de registros ignorados",
+        cpf="32165498700",
+        data_nascimento="1969-05-12",
+        sexo="F",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    extracted = {
+        "vinculos": [
+            {
+                "sequencia": 17,
+                "natureza_registro": "VINCULO",
+                "data_inicio": None,
+                "data_fim": "2018-12-31",
+                "texto_original": "EMPRESA EXEMPLO 01/2010 a 12/2018",
+            },
+            {
+                "sequencia": 18,
+                "natureza_registro": "VINCULO",
+                "data_inicio": "2019-01-01",
+                "data_fim": "2020-12-31",
+                "texto_original": "Vínculo com início reconhecido",
+            },
+        ],
+        "remuneracoes": [
+            {
+                "sequencia_vinculo": 17,
+                "competencia": "2018-10",
+                "salario_contribuicao_centavos": -12500,
+                "texto_original": "10/2018 ajuste negativo -R$ 125,00",
+            },
+            {
+                "sequencia_vinculo": 18,
+                "competencia": "2020-01",
+                "salario_contribuicao_centavos": 150000,
+                "texto_original": "01/2020 R$ 1.500,00",
+            },
+        ],
+        "inconsistencias": [],
+        "linhas_ocr_rejeitadas": [],
+        "paginas_ocr_solicitadas": [],
+        "paginas_ocr": [],
+    }
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO documentos_cnis
+               (cliente_id, nome_arquivo, caminho_arquivo, sha256, importado_em,
+                status_leitura, dados_extraidos_json)
+               VALUES (?, 'CNIS-registros-ignorados.pdf', 'local', 'hash-ignorados', ?,
+                       'EXTRAIDO_PENDENTE_REVISAO', ?)""",
+            (client_id, now, json.dumps(extracted, ensure_ascii=False)),
+        )
+
+    findings = auditar_cnis_cliente(db, client_id)
+    skipped_link = next(
+        item for item in findings
+        if item["codigo"] == "VINCULO_IGNORADO_SEM_DATA_INICIO"
+    )
+    skipped_salary = next(
+        item for item in findings
+        if item["codigo"] == "REMUNERACAO_IGNORADA_VALOR_NEGATIVO"
+    )
+    assert skipped_link["severidade"] == "BLOQUEIA_PREVIA"
+    assert skipped_link["sequencia_cnis"] == 17
+    assert skipped_link["arquivo_origem"] == "CNIS-registros-ignorados.pdf"
+    assert skipped_link["trecho_origem"] == "EMPRESA EXEMPLO 01/2010 a 12/2018"
+    assert "paginas_origem" not in skipped_link
+    assert skipped_salary["severidade"] == "BLOQUEIA_PREVIA"
+    assert skipped_salary["sequencia_cnis"] == 17
+    assert skipped_salary["competencia"] == "2018-10"
+    assert skipped_salary["arquivo_origem"] == "CNIS-registros-ignorados.pdf"
+    assert skipped_salary["trecho_origem"] == "10/2018 ajuste negativo -R$ 125,00"
+    assert not any(
+        item["codigo"] in {
+            "VINCULO_IGNORADO_SEM_DATA_INICIO",
+            "REMUNERACAO_IGNORADA_VALOR_NEGATIVO",
+        } and item.get("sequencia_cnis") == 18
+        for item in findings
+    )
