@@ -411,3 +411,59 @@ def test_extracao_reconhece_tres_grupos_de_competencias_no_mesmo_linha() -> None
     assert "PREM-EXT" not in first
     assert "PREM-EXT" not in second
     assert "PREM-EXT" in third
+
+
+
+def test_indicador_repetido_em_duas_colunas_e_preservado_duas_vezes() -> None:
+    class FakePage:
+        def extract_text_lines(self, **_kwargs):
+            return [
+                {
+                    "text": "Competência Data Pgto Contribuição Salário Indicadores "
+                            "Competência Data Pgto Contribuição Salário Indicadores",
+                    "top": 50.0,
+                },
+                {
+                    "text": "01/2020 15/02/2020 56,10 510,00 "
+                            "02/2020 15/03/2020 59,95 540,00",
+                    "top": 103.0,
+                },
+                {"text": "IREC-LC123 IREC-LC123", "top": 109.0},
+            ]
+
+        def extract_words(self, **_kwargs):
+            return [
+                {"text": "Competência", "x0": 10.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 100.0, "top": 50.0},
+                {"text": "Competência", "x0": 300.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 400.0, "top": 50.0},
+                {"text": "01/2020", "x0": 10.0, "top": 103.0},
+                {"text": "02/2020", "x0": 300.0, "top": 103.0},
+                {"text": "IREC-LC123", "x0": 105.0, "top": 109.0},
+                {"text": "IREC-LC123", "x0": 405.0, "top": 109.0},
+            ]
+
+    text, warnings, _layout = leitor_cnis._extract_pdfplumber_page_text(FakePage())
+    assert warnings == []
+    row = next(line for line in text.splitlines() if "01/2020" in line)
+    first, second = row.split("02/2020", 1)
+    assert "IREC-LC123" in first
+    assert "IREC-LC123" in second
+
+
+def test_codigo_quebrado_na_virada_de_linha_e_reconstruido() -> None:
+    assert leitor_cnis._extract_indicators(
+        "03/2019 10/04/2019 99,80 998,00 IREC-LC123, IREC-\nMEI, IREC-LIM-SM"
+    ) == ["IREC-LC123", "IREC-MEI", "IREC-LIM-SM"]
+
+
+def test_vinculo_reconhece_cei_de_doze_digitos() -> None:
+    raw_text = "\n".join([
+        "RELACOES PREVIDENCIARIAS",
+        "1 123.45678.90-1 123456789012 EMPRESA EXEMPLO "
+        "01/01/2020 31/12/2020 EMPREGADO",
+    ])
+    links = leitor_cnis._parse_vinculos(raw_text)
+    assert len(links) == 1
+    assert links[0].codigo_empregador == "123456789012"
+    assert links[0].empregador == "EMPRESA EXEMPLO"
