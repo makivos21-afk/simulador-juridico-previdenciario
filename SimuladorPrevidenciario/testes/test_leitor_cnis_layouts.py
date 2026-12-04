@@ -255,7 +255,7 @@ def test_leitor_preserva_indicadores_e_valores_de_contribuicao_por_competencia()
     by_month = {item.competencia: item for item in rows}
 
     assert len(links) == 1
-    assert links[0].indicadores == ["PEXT"]
+    assert links[0].indicadores == ["IEAN", "PEXT"]
     assert by_month["2020-01"].salario_contribuicao_centavos == 150000
     assert by_month["2020-01"].indicadores == ["IREM-INDPEND"]
     assert by_month["2020-02"].salario_contribuicao_centavos == 160000
@@ -304,7 +304,7 @@ def test_vinculo_reconhece_identificador_cnpj_sem_confundir_com_nome_da_empresa(
     raw_text = "\n".join([
         "RELACOES PREVIDENCIARIAS",
         "1 123.45678.90-1 12.345.678/0001-95 EMPRESA EXEMPLO LTDA "
-        "01/01/2020 31/12/2020 EMPREGADO PEXT",
+        "01/01/2020 31/12/2020 EMPREGADO IEAN PEXT",
     ])
     links = leitor_cnis._parse_vinculos(raw_text)
     assert len(links) == 1
