@@ -1753,6 +1753,45 @@ def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadore
     assert "Contribuição: R$ 300,00" in preview
     assert "Salário: R$ 1.500,00" in preview
     assert "Pagamento: 1990-02-15" in preview
+    assert "EMPRESA TESTE" in preview
+    assert "CNPJ: 12.345.678/0001-95" in preview
+    assert "Período: 1990-01-01 a 1995-12-31" in preview
+    assert "Categoria: EMPREGADO" in preview
+
+
+def test_previa_classifica_e_mostra_identificadores_cei_e_cpf() -> None:
+    from leitor_cnis import Vinculo
+
+    result = _cnis()
+    result.vinculos = [
+        Vinculo(
+            sequencia=2,
+            empregador="EMPRESA COM CEI",
+            codigo_empregador="123456789012",
+            data_inicio="2001-01-01",
+            data_fim="2005-12-31",
+            tipo_filiado="EMPREGADO",
+            indicadores=["PEXT"],
+            confianca="MEDIA",
+        ),
+        Vinculo(
+            sequencia=3,
+            empregador="EMPREGADOR PESSOA FISICA",
+            codigo_empregador="123.456.789-01",
+            data_inicio="2006-01-01",
+            data_fim=None,
+            tipo_filiado="EMPREGADO",
+            confianca="BAIXA",
+        ),
+    ]
+
+    preview = cnis_import_preview_text(result)
+
+    assert "CEI: 123456789012" in preview
+    assert "CPF: 123.456.789-01" in preview
+    assert "EMPRESA COM CEI" in preview
+    assert "EMPREGADOR PESSOA FISICA" in preview
+    assert "Indicadores: PEXT" in preview
 
 
 def test_previa_exibe_interpretacao_dos_indicadores_conhecidos_e_aviso_para_desconhecidos() -> None:
