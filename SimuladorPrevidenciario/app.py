@@ -181,9 +181,16 @@ CNIS_INDICATOR_GUIDANCE: dict[str, tuple[str, str]] = {
     ),
     "IREC-LC123": (
         "Indicador de recolhimento",
-        "Recolhimento pelo Plano Simplificado da LC 123/2006. Para uso em aposentadoria "
-        "por tempo de contribuição ou CTC, pode ser necessária complementação da alíquota, "
-        "conforme a regra e a finalidade do período.",
+        "Recolhimento pelo Plano Simplificado da LC 123/2006, com alíquotas reduzidas. "
+        "Para uso em aposentadoria por tempo de contribuição ou CTC, pode ser necessária "
+        "complementação para 20%, conforme a regra e a finalidade do período.",
+    ),
+    "IREC-LIM-SM": (
+        "Indicador de recolhimento",
+        "A contribuição foi limitada ao salário mínimo no CNIS. O Anexo V informa que, "
+        "na situação descrita para a LC 123, o recolhimento apropriado pode ter superado "
+        "o limite mínimo e o salário exibido permanece no piso; conferir o cálculo e eventual "
+        "pedido de restituição de excedente à Receita Federal.",
     ),
     "IREC-MEI": (
         "Indicador de recolhimento",
@@ -194,7 +201,9 @@ CNIS_INDICATOR_GUIDANCE: dict[str, tuple[str, str]] = {
     "PREC-FACULTCONC": (
         "Pendência",
         "Recolhimento ou período de segurado facultativo concomitante com outro vínculo. "
-        "Conferir as datas, a categoria obrigatória concomitante e a validade do recolhimento.",
+        "Não significa automaticamente perda do período: o Anexo V prevê que, se os vínculos "
+        "estiverem corretos e a filiação obrigatória concomitante for confirmada, pode não haver "
+        "impacto no reconhecimento. Conferir datas, categoria e código de pagamento.",
     ),
     "PREC-FBR": (
         "Pendência",
