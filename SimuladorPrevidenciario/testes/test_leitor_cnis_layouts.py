@@ -265,3 +265,49 @@ def test_leitor_preserva_indicadores_e_valores_de_contribuicao_por_competencia()
     assert contribution.valor_contribuicao_centavos == 18000
     assert contribution.salario_contribuicao_centavos == 180000
     assert contribution.indicadores == ["IREC-LC123"]
+
+
+
+def test_extracao_pdf_prefere_linhas_mensais_a_colunas_agrupadas() -> None:
+    columnar = (
+        "01/2020 02/2020 03/2020 04/2020 05/2020 06/2020 "
+        "1.500,00 1.600,00 1.700,00 1.800,00 1.900,00 2.000,00"
+    )
+    rowwise = "\n".join([
+        "01/2020 15/02/2020 56,10 510,00 IREC-LC123 02/2020 15/03/2020 56,10 510,00 IREC-LC123",
+        "03/2020 15/04/2020 59,95 545,00 IREC-LC123 04/2020 15/05/2020 59,95 545,00 IREC-LC123",
+    ])
+    assert leitor_cnis._page_text_structure_score(rowwise) > leitor_cnis._page_text_structure_score(columnar)
+    assert leitor_cnis._prefer_structured_page_text(columnar, rowwise) == rowwise
+
+
+def test_indicadores_nao_vazam_entre_competencias_na_mesma_linha() -> None:
+    raw_text = "\n".join([
+        "EXTRATO PREVIDENCIARIO CNIS",
+        "CONTRIBUICOES - SEQ. 1",
+        "Competência Data Pgto. Contribuição Salário Contribuição Indicadores",
+        "01/2020 15/02/2020 56,10 510,00 PREC-MENOR-MIN, IREC-LC123 "
+        "02/2020 15/03/2020 59,95 540,00 IREC-LC123",
+    ])
+    rows = leitor_cnis._parse_remunerations(raw_text, {1})
+    by_month = {row.competencia: row for row in rows}
+    assert by_month["2020-01"].valor_contribuicao_centavos == 5610
+    assert by_month["2020-01"].salario_contribuicao_centavos == 51000
+    assert by_month["2020-01"].indicadores == ["PREC-MENOR-MIN", "IREC-LC123"]
+    assert by_month["2020-02"].valor_contribuicao_centavos == 5995
+    assert by_month["2020-02"].salario_contribuicao_centavos == 54000
+    assert by_month["2020-02"].indicadores == ["IREC-LC123"]
+
+
+def test_vinculo_reconhece_identificador_cnpj_sem_confundir_com_nome_da_empresa() -> None:
+    raw_text = "\n".join([
+        "RELACOES PREVIDENCIARIAS",
+        "1 123.45678.90-1 12.345.678/0001-95 EMPRESA EXEMPLO LTDA "
+        "01/01/2020 31/12/2020 EMPREGADO PEXT",
+    ])
+    links = leitor_cnis._parse_vinculos(raw_text)
+    assert len(links) == 1
+    assert links[0].codigo_empregador == "12.345.678/0001-95"
+    assert links[0].empregador == "EMPRESA EXEMPLO LTDA"
+    assert links[0].tipo_filiado == "EMPREGADO"
+    assert links[0].indicadores == ["PEXT"]
