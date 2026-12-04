@@ -41,7 +41,6 @@ from importador_tabua_ibge import (
 )
 from atualizador_fatores_mps import consultar_links_mps, importar_fatores_mps
 from atualizador_app import (
-    AtualizadorError,
     baixar_instalador,
     carregar_metadados_build,
     verificar_ultima_atualizacao as verificar_atualizacao_remota,
