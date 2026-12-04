@@ -1771,7 +1771,7 @@ def test_previa_exibe_interpretacao_dos_indicadores_conhecidos_e_aviso_para_desc
                 data_pagamento="2011-02-15",
                 valor_contribuicao_centavos=5610,
                 salario_contribuicao_centavos=51000,
-                indicadores=["IREC-LC123", "IREC-LIM-SM", "CODIGO-NAO-CATALOGADO"],
+                indicadores=["IREC-LC123", "IREC-LIM-SM", "IREC-LC123-SUP", "CODIGO-NAO-CATALOGADO"],
                 sequencia_vinculo=1,
             )
         ],
@@ -1781,6 +1781,7 @@ def test_previa_exibe_interpretacao_dos_indicadores_conhecidos_e_aviso_para_desc
     assert "Contribuição com indicador agregado de pendência" in preview
     assert "IREC-LC123 [PENDENCIA_OFICIAL" in preview
     assert "IREC-LIM-SM [Indicador de recolhimento]" in preview
+    assert "IREC-LC123-SUP [Indicador de recolhimento]" in preview
     assert "CODIGO-NAO-CATALOGADO: código reconhecido, mas sem descrição no catálogo local" in preview
 
 
