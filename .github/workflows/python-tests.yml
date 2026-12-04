@@ -11,6 +11,11 @@ on:
       - ".github/workflows/python-tests.yml"
   workflow_dispatch:
 
+# Push e pull_request da mesma branch não precisam executar a suíte duas vezes.
+concurrency:
+  group: python-tests-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

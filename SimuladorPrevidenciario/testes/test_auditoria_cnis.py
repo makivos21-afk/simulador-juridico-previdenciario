@@ -1,10 +1,24 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from tempfile import mkdtemp
+
 from database import Database
 from auditoria_cnis import (
     auditar_cnis_cliente, auditar_registros_cnis,
     exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx,
     interpretar_indicador_cnis,
+)
+from integracao_calculos import (
+    _auto_cnis_indicators_allow_preview,
+    _auto_cnis_record_allowed,
+    _audit_finding_blocks_preview,
+    _summarize_cnis_indicator_impact,
+)
+from integracao_calculos import (
+    analisar_cliente,
+    analisar_cobertura_documental_atividade_especial,
 )
 
 
@@ -281,6 +295,15 @@ def test_exportacao_auditoria_csv_excel_preserva_rastreabilidade_e_nao_altera_ac
         "sequencia_cnis": 5,
         "competencia": "2020-03",
         "indicador": "PEXT",
+        "classe_anexo_v": "CsPendencia",
+        "grupo_anexo_v": "VÍNCULOS E REMUNERAÇÕES",
+        "descricao_oficial_indicador": "Vínculo extemporâneo",
+        "pagina_anexo_v": 27,
+        "efeito_preliminar": "VÍNCULO PENDENTE DE PROVA",
+        "bloqueia_previa": True,
+        "bloqueia_ajustes_ec103": False,
+        "catalogo_contexto_ambiguo": False,
+        "ocorrencias_catalogo_resumo": "",
         "origem": "documento_cnis:9",
         "documento_id": 9,
         "arquivo_origem": "CNIS fictício.pdf",
@@ -307,6 +330,11 @@ def test_exportacao_auditoria_csv_excel_preserva_rastreabilidade_e_nao_altera_ac
     assert row["Descrição"] == "Primeira linha; com separador\ne segunda linha"
     assert row["ID do vínculo"] == "12"
     assert row["Competência"] == "2020-03"
+    assert row["Classe no Anexo V"] == "CsPendencia"
+    assert row["Grupo no Anexo V"] == "VÍNCULOS E REMUNERAÇÕES"
+    assert row["Página do Anexo V"] == "27"
+    assert row["Bloqueia prévia automática"] == "True"
+    assert row["Contexto ambíguo"] == "False"
     assert row["Arquivo de origem"] == "CNIS fictício.pdf"
     assert row["Página(s) de origem"] == "2, 5"
     assert row["Trecho de origem"] == 'Trecho com ; ponto e vírgula e "aspas"'
@@ -323,6 +351,9 @@ def test_exportacao_auditoria_csv_vazia_gera_somente_cabecalho(tmp_path):
         rows = list(csv.reader(handle, delimiter=";"))
     assert len(rows) == 1
     assert "Gravidade" in rows[0]
+    assert "Classe no Anexo V" in rows[0]
+    assert "Página do Anexo V" in rows[0]
+    assert "Ocorrências possíveis" in rows[0]
     assert "Trecho de origem" in rows[0]
 
 
@@ -350,6 +381,13 @@ def test_exportacao_auditoria_xlsx_cria_resumo_filtros_e_destaque(tmp_path):
             "arquivo_origem": "CNIS fictício.pdf",
             "paginas_origem": [2, 5],
             "trecho_origem": "=HYPERLINK(\"https://exemplo.invalid\",\"abrir\")",
+            "classe_anexo_v": "CsPendencia",
+            "grupo_anexo_v": "VÍNCULOS E REMUNERAÇÕES",
+            "descricao_oficial_indicador": "Vínculo extemporâneo",
+            "pagina_anexo_v": 27,
+            "efeito_preliminar": "VÍNCULO PENDENTE DE PROVA",
+            "bloqueia_previa": True,
+            "catalogo_contexto_ambiguo": False,
         },
         {
             "severidade": "INFORMATIVO",
@@ -373,12 +411,17 @@ def test_exportacao_auditoria_xlsx_cria_resumo_filtros_e_destaque(tmp_path):
     sheet = workbook["Auditoria CNIS"]
     assert sheet.freeze_panes == "A2"
     assert "TabelaAuditoriaCNIS" in sheet.tables
-    assert sheet.auto_filter.ref == "A1:Q3"
+    assert sheet.auto_filter.ref == "A1:Z3"
     assert sheet["A2"].value == "BLOQUEIA_PREVIA"
     assert sheet["A2"].fill.fgColor.rgb.endswith("FCE4D6")
-    assert sheet["Q2"].value.startswith("'=HYPERLINK(")
-    assert sheet["Q2"].data_type in {"s", "inlineStr"}
-    assert sheet["Q2"].data_type != "f"
+    assert sheet["J2"].value == "CsPendencia"
+    assert sheet["K2"].value == "VÍNCULOS E REMUNERAÇÕES"
+    assert sheet["M2"].value == 27
+    assert sheet["O2"].value == "True"
+    assert sheet["Q2"].value == "False"
+    assert sheet["Z2"].value.startswith("'=HYPERLINK(")
+    assert sheet["Z2"].data_type in {"s", "inlineStr"}
+    assert sheet["Z2"].data_type != "f"
     assert findings == before
     workbook.close()
 
@@ -798,6 +841,29 @@ def test_indicadores_genericos_e_facultativo_concomitante_nao_bloqueiam_sozinhos
     assert by_indicator["PREC-FACULTCONC"]["severidade"] == "CONFERIR"
     assert "não invalida automaticamente" in by_indicator["PREC-FACULTCONC"]["descricao"].lower()
     assert by_indicator["PREC-FACULTCONC"]["fonte_oficial"].endswith("AnexoV.pdf")
+    assert by_indicator["IREC-INDPEND"]["indicador_agregador_com_detalhe"] is True
+    assert _audit_finding_blocks_preview(by_indicator["IREC-INDPEND"]) is False
+
+    salary_findings = auditar_registros_cnis(
+        [{
+            "id": 91, "categoria": "FACULTATIVO",
+            "data_inicio": "2020-01-01", "data_fim": None,
+            "sequencia_cnis": 91,
+        }],
+        [{
+            "id": 1, "vinculo_id": 91, "sequencia_cnis": 91,
+            "competencia": "2020-01", "valor_centavos": 104500,
+            "indicador_cnis": "IREM-INDPEND, PREC-FACULTCONC",
+        }],
+    )
+    salary_by_indicator = {
+        item["indicador"]: item
+        for item in salary_findings
+        if item.get("indicador")
+    }
+    assert salary_by_indicator["IREM-INDPEND"]["indicador_agregador_com_detalhe"] is True
+    assert _audit_finding_blocks_preview(salary_by_indicator["IREM-INDPEND"]) is False
+    assert _audit_finding_blocks_preview(salary_by_indicator["PREC-FACULTCONC"]) is False
 
 
 def test_prec_menor_min_tem_interpretacao_temporal_e_nao_confunde_psc():
@@ -830,3 +896,504 @@ def test_exportacao_auditoria_inclui_fundamento_e_fonte_oficial(tmp_path):
     assert "Fundamento normativo" in content
     assert "Fonte oficial" in content
     assert "Portaria DIRBEN/INSS nº 990/2022" in content
+
+
+
+def test_auditoria_preserva_ocorrencias_ambiguas_de_prec_cod1821():
+    links = [{
+        "id": 901, "cliente_id": 1, "categoria": "COMUM",
+        "data_inicio": "1998-02-01", "data_fim": "2004-09-30",
+        "sequencia_cnis": 901,
+        "indicador_cnis": "PREC-COD1821",
+        "observacoes": '{"indicadores":["PREC-COD1821"]}',
+    }]
+    findings = auditar_registros_cnis(links, [])
+    finding = next(
+        item for item in findings
+        if item.get("indicador") == "PREC-COD1821"
+    )
+
+    assert finding["catalogo_contexto_ambiguo"] is True
+    assert "CsPendencia / CONTRIBUIÇÕES / p. 3" in finding["ocorrencias_catalogo_resumo"]
+    assert "CsPendencia / VÍNCULOS E REMUNERAÇÕES / p. 28" in finding["ocorrencias_catalogo_resumo"]
+    assert "complementação" in finding["ocorrencias_catalogo_resumo"].lower()
+    assert "valor da contribuição ausente" in finding["ocorrencias_catalogo_resumo"].lower()
+
+
+def test_auditoria_preserva_duas_interpretacoes_de_prem_empr():
+    links = [{
+        "id": 902, "cliente_id": 1, "categoria": "COMUM",
+        "data_inicio": "2000-01-01", "data_fim": "2004-09-30",
+        "sequencia_cnis": 902,
+        "indicador_cnis": "PREM-EMPR",
+        "observacoes": '{"indicadores":["PREM-EMPR"]}',
+    }]
+    findings = auditar_registros_cnis(links, [])
+    finding = next(item for item in findings if item.get("indicador") == "PREM-EMPR")
+    summary = finding["ocorrencias_catalogo_resumo"].lower()
+
+    assert finding["catalogo_contexto_ambiguo"] is True
+    assert "após a data de encerramento" in summary
+    assert "antes da data de início" in summary
+
+
+def test_motor_respeita_bloqueia_previa_em_vez_de_usar_severidade_sozinha():
+    # ASE-IND exige revisão jurídica do período rural, mas a anotação do Anexo V
+    # não bloqueia automaticamente o registro inteiro; a regra rural própria
+    # ainda fará a análise do intervalo.
+    assert _audit_finding_blocks_preview({
+        "codigo": "INDICADOR_CNIS_ASE_IND",
+        "indicador": "ASE-IND",
+        "severidade": "REVISAO_OBRIGATORIA",
+        "bloqueia_previa": False,
+    }) is False
+    assert _audit_finding_blocks_preview({
+        "codigo": "INDICADOR_CNIS_PREM_FVIN",
+        "indicador": "PREM-FVIN",
+        "severidade": "CONFERIR",
+        "bloqueia_previa": True,
+    }) is True
+
+
+def test_achado_de_indicador_desconhecido_continua_bloqueado_por_seguranca():
+    assert _audit_finding_blocks_preview({
+        "codigo": "INDICADOR_CNIS_NAO_CATALOGADO",
+        "indicador": "CODIGO-AINDA-DESCONHECIDO",
+        "severidade": "CONFERIR",
+    }) is True
+
+
+def test_achados_tecnicos_nao_relacionados_a_indicador_preservam_severidade():
+    assert _audit_finding_blocks_preview({
+        "codigo": "DATA_VINCULO_INVALIDA",
+        "severidade": "REVISAO_OBRIGATORIA",
+    }) is True
+    assert _audit_finding_blocks_preview({
+        "codigo": "VINCULOS_CONCOMITANTES",
+        "severidade": "INFORMATIVO",
+    }) is False
+
+
+def test_previa_automatica_aceita_indicador_catalogado_nao_bloqueante():
+    link = {
+        "id": 1,
+        "categoria": "COMUM",
+        "data_inicio": "2010-01-01",
+        "data_fim": "2020-12-31",
+        "confianca_extracao": "ALTA",
+        "indicador_cnis": "PREC-FACULTCONC",
+        "observacoes": '{"documento_cnis_id":"doc-1"}',
+    }
+    assert _auto_cnis_indicators_allow_preview(link, category="COMUM") is True
+    assert _auto_cnis_record_allowed(link, link=True) is True
+
+
+def test_previa_automatica_aceita_ajuste_ec103_operacionalmente_bloqueado_sem_invalidar_salario():
+    salary = {
+        "competencia": "2023-04",
+        "valor_centavos": 132000,
+        "confianca_extracao": "ALTA",
+        "indicador_cnis": "PREM-BLOQ-EC103",
+        "observacoes": '{"documento_cnis_id":"doc-2"}',
+    }
+    metadata = interpretar_indicador_cnis("PREM-BLOQ-EC103", "2023-04")
+    assert metadata["bloqueia_previa"] is False
+    assert metadata["bloqueia_ajustes_ec103"] is True
+    assert _auto_cnis_indicators_allow_preview(salary, competence="2023-04") is True
+    assert _auto_cnis_record_allowed(salary, link=False) is True
+
+
+def test_previa_automatica_bloqueia_agregador_sem_detalhe_e_codigo_desconhecido():
+    aggregate = {
+        "confianca_extracao": "ALTA",
+        "indicador_cnis": "IREM-INDPEND",
+        "observacoes": '{"documento_cnis_id":"doc-3"}',
+    }
+    unknown = {
+        "confianca_extracao": "ALTA",
+        "indicador_cnis": "CODIGO-NAO-CATALOGADO",
+        "observacoes": '{"documento_cnis_id":"doc-4"}',
+    }
+    assert _auto_cnis_indicators_allow_preview(aggregate) is False
+    assert _auto_cnis_indicators_allow_preview(unknown) is False
+    with_detail = {
+        "confianca_extracao": "ALTA",
+        "indicador_cnis": "IREC-INDPEND, PREC-FACULTCONC",
+        "observacoes": '{"documento_cnis_id":"doc-7"}',
+    }
+    assert _auto_cnis_indicators_allow_preview(with_detail) is True
+
+
+def test_previa_automatica_bloqueia_so_a_remuneracao_com_indicador_de_salario():
+    salary = {
+        "competencia": "2018-07",
+        "valor_centavos": 180000,
+        "confianca_extracao": "ALTA",
+        "indicador_cnis": "PREM-FVIN",
+        "observacoes": '{"documento_cnis_id":"doc-5"}',
+    }
+    assert _auto_cnis_indicators_allow_preview(salary, competence="2018-07") is False
+    assert _audit_finding_blocks_preview({
+        "codigo": "INDICADOR_CNIS_PREM_FVIN",
+        "indicador": "PREM-FVIN",
+        "severidade": "PENDENCIA_OFICIAL",
+        "bloqueia_previa": True,
+        "remuneracao_id": 50,
+        "vinculo_id": 10,
+    }) is True
+
+
+def test_previa_automatica_usa_categoria_do_vinculo_ao_validar_remuneracao():
+    salary = {
+        "competencia": "2023-04",
+        "valor_centavos": 132000,
+        "confianca_extracao": "ALTA",
+        "indicador_cnis": "PREC-FACULTCONC",
+        "observacoes": '{"documento_cnis_id":"doc-6"}',
+    }
+    assert _auto_cnis_record_allowed(
+        salary,
+        link=False,
+        category="COMUM",
+    ) is True
+
+
+def test_resultado_da_previa_expoe_o_escopo_de_cada_indicador_cnis():
+    impact = _summarize_cnis_indicator_impact([
+        {
+            "codigo": "INDICADOR_CNIS_PREM_FVIN",
+            "indicador": "PREM-FVIN",
+            "titulo": "Remuneração posterior ao fim do vínculo",
+            "descricao": "A competência está fora do período do vínculo.",
+            "severidade": "PENDENCIA_OFICIAL",
+            "bloqueia_previa": True,
+            "bloqueia_ajustes_ec103": False,
+            "competencia": "2018-07",
+            "vinculo_id": 10,
+            "remuneracao_id": 50,
+            "classe_anexo_v": "CsPendencia",
+            "grupo_anexo_v": "VÍNCULOS E REMUNERAÇÕES",
+            "pagina_anexo_v": 33,
+        },
+        {
+            "codigo": "INDICADOR_CNIS_ASE_IND",
+            "indicador": "ASE-IND",
+            "titulo": "Período rural não ratificado",
+            "descricao": "Conferir tratamento rural.",
+            "severidade": "REVISAO_OBRIGATORIA",
+            "bloqueia_previa": False,
+            "bloqueia_ajustes_ec103": False,
+            "vinculo_id": 20,
+            "classe_anexo_v": "CsAcerto",
+        },
+        {
+            "codigo": "INDICADOR_CNIS_PREM_BLOQ_EC103",
+            "indicador": "PREM-BLOQ-EC103",
+            "titulo": "Remuneração bloqueada para ajustes",
+            "descricao": "Bloqueio apenas operacional.",
+            "severidade": "CONFERIR",
+            "bloqueia_previa": False,
+            "bloqueia_ajustes_ec103": True,
+            "competencia": "2023-04",
+            "remuneracao_id": 70,
+        },
+        {
+            "codigo": "COMPETENCIA_INVALIDA",
+            "severidade": "BLOQUEIA_PREVIA",
+        },
+    ])
+    assert len(impact) == 3
+    assert impact[0]["bloqueia_previa"] is True
+    assert impact[0]["remuneracao_id"] == 50
+    assert impact[0]["competencia"] == "2018-07"
+    assert impact[1]["bloqueia_previa"] is False
+    assert impact[1]["classe_anexo_v"] == "CsAcerto"
+    assert impact[2]["bloqueia_previa"] is False
+    assert impact[2]["bloqueia_ajustes_ec103"] is True
+
+def _insert_automatic_preview_client(db, *, link_indicator=None, salary_rows=None):
+    client_id = db.add_client(
+        nome="Cliente de teste CNIS",
+        cpf="12345678901",
+        data_nascimento="1965-04-23",
+        sexo="F",
+        der="2026-12-01",
+        dib="2026-12-01",
+    )
+    now = "2026-12-03T12:00:00"
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                sequencia_cnis, confianca_extracao, indicador_cnis,
+                incluir_calculo, status_revisao, observacoes, criado_em, atualizado_em)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                client_id, "COMUM", "Empregador de teste",
+                "2000-01-01", "2020-12-31", 77, "ALTA", link_indicator,
+                0, "NAO_REVISADO",
+                '{"documento_cnis_id":"doc-link","confianca_extracao":"ALTA"}',
+                now, now,
+            ),
+        )
+        link_id = int(cursor.lastrowid)
+        for index, row in enumerate(salary_rows or [], start=1):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, sequencia_cnis, competencia,
+                    valor_centavos, indicador_cnis, origem, status_validacao,
+                    descartar, salario_contribuicao_ausente, observacoes,
+                    criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    client_id, link_id, 77, row["competencia"],
+                    int(row.get("valor_centavos", 150000)), row.get("indicador_cnis"),
+                    "CNIS", "PENDENTE", 0, 0,
+                    json.dumps({
+                        "documento_cnis_id": f"doc-salario-{index}",
+                        "confianca_extracao": "ALTA",
+                    }),
+                    now, now,
+                ),
+            )
+    return client_id, link_id
+
+
+def test_previa_auto_bloqueia_apenas_competencia_com_indicador_de_remuneracao():
+    db = Database(Path(mkdtemp()) / "cnis-preview-salary.sqlite3")
+    db.initialize(seed=False)
+    client_id, link_id = _insert_automatic_preview_client(
+        db,
+        salary_rows=[
+            {"competencia": "2018-07", "indicador_cnis": "PREM-FVIN"},
+            {"competencia": "2018-08", "indicador_cnis": "PREC-FACULTCONC"},
+            {"competencia": "2018-09", "indicador_cnis": None},
+        ],
+    )
+    result = analisar_cliente(
+        db, client_id, "2026-12-03",
+        modo_automatico=True,
+        incluir_base_projecao=True,
+    )
+
+    assert result["vinculos_cnis_automaticos"] == 1
+    assert result["remuneracoes_cnis_automaticas"] == 2
+    assert result["remuneracoes_cnis_bloqueadas"] == 1
+    assert {row["competencia"] for row in result["base_projecao"]["salarios"]} == {
+        "2018-08", "2018-09"
+    }
+    impact = {item["indicador"]: item for item in result["indicadores_cnis_impacto"]}
+    assert impact["PREM-FVIN"]["bloqueia_previa"] is True
+    assert impact["PREM-FVIN"]["remuneracao_id"] is not None
+    assert impact["PREM-FVIN"]["vinculo_id"] == link_id
+    assert impact["PREC-FACULTCONC"]["bloqueia_previa"] is False
+
+
+def test_previa_auto_bloqueia_vinculo_e_suas_remuneracoes_quando_o_indicador_e_do_vinculo():
+    db = Database(Path(mkdtemp()) / "cnis-preview-link.sqlite3")
+    db.initialize(seed=False)
+    client_id, link_id = _insert_automatic_preview_client(
+        db,
+        link_indicator="PRPPS",
+        salary_rows=[
+            {"competencia": "2018-07", "indicador_cnis": None},
+        ],
+    )
+    result = analisar_cliente(
+        db, client_id, "2026-12-03",
+        modo_automatico=True,
+        incluir_base_projecao=True,
+    )
+
+    assert result["vinculos_cnis_automaticos"] == 0
+    assert result["vinculos_cnis_bloqueados"] == 1
+    assert result["remuneracoes_cnis_automaticas"] == 0
+    assert result["remuneracoes_cnis_bloqueadas"] == 1
+    assert result["base_projecao"]["periodos"] == []
+    assert result["base_projecao"]["salarios"] == []
+
+
+def test_cobertura_especial_usa_uniao_de_periodos_e_separa_marco_da_reforma():
+    links = [{
+        "id": 1,
+        "categoria": "ESPECIAL",
+        "data_inicio": "2018-01-01",
+        "data_fim": "2020-12-31",
+        "especial_grau": 25,
+    }]
+    documents = [
+        {
+            "id": 10, "vinculo_id": 1, "tipo_documento": "PPP",
+            "periodo_inicio": "2018-01-01", "periodo_fim": "2019-12-31",
+            "agente_nocivo": "Ruído", "criterio_avaliacao": "QUANTITATIVO",
+            "exposicao_habitual_permanente": "SIM",
+            "status_conferencia": "METADADOS_CONFERIDOS",
+        },
+        {
+            "id": 11, "vinculo_id": 1, "tipo_documento": "FORMULARIO_ANTIGO",
+            "periodo_inicio": "2018-06-01", "periodo_fim": "2019-03-31",
+            "agente_nocivo": "Ruído", "criterio_avaliacao": "QUANTITATIVO",
+            "exposicao_habitual_permanente": "SIM",
+            "status_conferencia": "METADADOS_CONFERIDOS",
+        },
+        {
+            "id": 12, "vinculo_id": 1, "tipo_documento": "LTCAT",
+            "periodo_inicio": "2018-01-01", "periodo_fim": "2020-12-31",
+            "agente_nocivo": "Ruído", "criterio_avaliacao": "QUANTITATIVO",
+            "exposicao_habitual_permanente": "SIM",
+            "status_conferencia": "METADADOS_CONFERIDOS",
+        },
+    ]
+
+    result = analisar_cobertura_documental_atividade_especial(
+        links, documents, "2026-12-03"
+    )[0]
+
+    assert result["documentos_primarios_com_cobertura"] == 2
+    assert result["documentos_de_apoio_nao_contabilizados"] == [12]
+    assert result["dias_potencialmente_cobertos_por_documentos"] == 730
+    assert result["dias_potencialmente_cobertos_ate_12_11_2019"] == 681
+    assert result["dias_potencialmente_cobertos_a_partir_13_11_2019"] == 49
+    assert result["pode_somar_tempo_automaticamente"] is False
+    assert result["pode_converter_para_comum_automaticamente"] is False
+    assert result["status"] == "CANDIDATOS_DOCUMENTAIS_PARA_REVISAO"
+
+
+def test_cobertura_especial_nao_conta_documento_pendente_divergente_ou_exposicao_nao_confirmada():
+    links = [{
+        "id": 2, "categoria": "ESPECIAL",
+        "data_inicio": "2010-01-01", "data_fim": "2012-12-31",
+        "especial_grau": 25,
+    }]
+    documents = [
+        {
+            "id": 20, "vinculo_id": 2, "tipo_documento": "PPP",
+            "periodo_inicio": "2010-01-01", "periodo_fim": "2010-12-31",
+            "agente_nocivo": "Ruído", "criterio_avaliacao": "QUANTITATIVO",
+            "exposicao_habitual_permanente": "SIM", "status_conferencia": "PENDENTE",
+        },
+        {
+            "id": 21, "vinculo_id": 2, "tipo_documento": "PPP",
+            "periodo_inicio": "2011-01-01", "periodo_fim": "2011-12-31",
+            "agente_nocivo": "Ruído", "criterio_avaliacao": "QUANTITATIVO",
+            "exposicao_habitual_permanente": "SIM", "status_conferencia": "DIVERGENCIA",
+        },
+        {
+            "id": 22, "vinculo_id": 2, "tipo_documento": "PPP",
+            "periodo_inicio": "2012-01-01", "periodo_fim": "2012-12-31",
+            "agente_nocivo": "Ruído", "criterio_avaliacao": "QUANTITATIVO",
+            "exposicao_habitual_permanente": "NAO",
+            "status_conferencia": "METADADOS_CONFERIDOS",
+        },
+    ]
+
+    result = analisar_cobertura_documental_atividade_especial(
+        links, documents, "2026-12-03"
+    )[0]
+
+    assert result["dias_potencialmente_cobertos_por_documentos"] == 0
+    assert result["documentos_primarios_pendentes"] == [20]
+    assert result["documentos_primarios_com_divergencia"] == [21]
+    assert result["status"] == "DOCUMENTACAO_INSUFICIENTE_OU_SEM_COBERTURA"
+
+
+def test_cobertura_especial_exige_periodo_e_campos_minimos_e_limita_ao_vinculo():
+    links = [{
+        "id": 3, "categoria": "ESPECIAL",
+        "data_inicio": "2005-01-01", "data_fim": "2005-12-31",
+        "especial_grau": 20,
+    }]
+    documents = [
+        {
+            "id": 30, "vinculo_id": 3, "tipo_documento": "PPP",
+            "periodo_inicio": "2004-01-01", "periodo_fim": "2006-12-31",
+            "agente_nocivo": "Calor", "criterio_avaliacao": "QUANTITATIVO",
+            "exposicao_habitual_permanente": "SIM",
+            "status_conferencia": "METADADOS_CONFERIDOS",
+        },
+        {
+            "id": 31, "vinculo_id": 3, "tipo_documento": "PPP",
+            "periodo_inicio": "2005-01-01", "periodo_fim": None,
+            "agente_nocivo": None, "criterio_avaliacao": "NAO_INFORMADO",
+            "exposicao_habitual_permanente": "NAO_INFORMADO",
+            "status_conferencia": "METADADOS_CONFERIDOS",
+        },
+    ]
+
+    result = analisar_cobertura_documental_atividade_especial(
+        links, documents, "2005-06-30"
+    )[0]
+
+    assert result["dias_do_vinculo_no_horizonte"] == 181
+    assert result["dias_potencialmente_cobertos_por_documentos"] == 181
+    assert result["documentos_primarios_incompletos"][0]["documento_id"] == 31
+    assert set(result["documentos_primarios_incompletos"][0]["campos_ausentes"]) == {
+        "fim do período", "agente nocivo", "critério de avaliação", "habitualidade/permanência"
+    }
+
+
+def test_analisar_cliente_preserva_documentos_especiais_em_snapshot_hipotetico(tmp_path):
+    db = Database(tmp_path / "especial-snapshot.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente fictício atividade especial",
+        cpf="12345678901",
+        data_nascimento="1968-06-10",
+        sexo="M",
+        der="2026-12-01",
+        dib="2026-12-01",
+    )
+    now = "2026-12-03T12:00:00"
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, especial_grau,
+                incluir_calculo, status_revisao, observacoes, criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', '2000-01-01', '2020-12-31', 25,
+                       1, 'REVISADO', '{}', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(cursor.lastrowid)
+    db.add_special_document(
+        client_id,
+        link_id,
+        tipo_documento="PPP",
+        identificacao="PPP fictício",
+        periodo_inicio="2000-01-01",
+        periodo_fim="2019-12-31",
+        agente_nocivo="Ruído",
+        criterio_avaliacao="QUANTITATIVO",
+        exposicao_habitual_permanente="SIM",
+        status_conferencia="METADADOS_CONFERIDOS",
+    )
+    snapshot = {
+        "cliente_id": client_id,
+        "vinculos": [{
+            "id": link_id,
+            "cliente_id": client_id,
+            "categoria": "ESPECIAL",
+            "data_inicio": "2000-01-01",
+            "data_fim": "2020-12-31",
+            "especial_grau": 25,
+            "incluir_calculo": 1,
+            "status_revisao": "REVISADO",
+            "observacoes": "{}",
+        }],
+        "remuneracoes": [],
+        "cenario": {"id": 1, "nome": "Hipótese sem alteração do documento"},
+    }
+
+    result = analisar_cliente(
+        db,
+        client_id,
+        "2026-12-03",
+        modo_automatico=True,
+        snapshot_cnis=snapshot,
+    )
+
+    coverage = result["atividade_especial_documental"]
+    assert len(coverage) == 1
+    assert coverage[0]["vinculo_id"] == link_id
+    assert coverage[0]["dias_potencialmente_cobertos_por_documentos"] > 0
+    assert coverage[0]["pode_somar_tempo_automaticamente"] is False
+    assert result["cenario_acerto"]["cnis_original_alterado"] is False

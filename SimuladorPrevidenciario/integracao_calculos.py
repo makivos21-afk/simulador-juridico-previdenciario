@@ -6,7 +6,7 @@ como REVISADO e não descartadas para entrar na prévia de carência.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 import json
 import re
 from decimal import Decimal
@@ -397,6 +397,199 @@ def triagem_beneficios_incapacidade(vinculos: list[dict[str, Any]], data_referen
         })
     return findings
 
+def analisar_cobertura_documental_atividade_especial(
+    vinculos: list[dict[str, Any]],
+    documentos: list[dict[str, Any]],
+    data_referencia: str,
+) -> list[dict[str, Any]]:
+    """Mede cobertura documental potencial sem reconhecer tempo especial.
+
+    Só considera intervalos delimitados em documentos primários (PPP,
+    formulário antigo ou laudo judicial), com metadados conferidos,
+    agente informado e exposição habitual/permanente marcada como SIM.
+    Mesmo assim, o resultado é exclusivamente uma trilha de conferência:
+    não converte dias em tempo especial reconhecido nem em tempo comum.
+    """
+    reference = date.fromisoformat(data_referencia)
+    reform_date = date(2019, 11, 13)
+    primary_types = {"PPP", "FORMULARIO_ANTIGO", "LAUDO_JUDICIAL"}
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for document in documentos:
+        raw_link_id = document.get("vinculo_id") or document.get("link_id")
+        try:
+            link_id = int(raw_link_id)
+        except (TypeError, ValueError):
+            continue
+        grouped.setdefault(link_id, []).append(document)
+
+    result: list[dict[str, Any]] = []
+    for link in vinculos:
+        category = str(link.get("categoria") or "").upper()
+        if category != "ESPECIAL" and link.get("especial_grau") not in {15, 20, 25}:
+            continue
+        try:
+            link_id = int(link.get("id"))
+        except (TypeError, ValueError):
+            continue
+
+        try:
+            link_start = date.fromisoformat(str(link.get("data_inicio") or ""))
+        except ValueError:
+            link_start = None
+        try:
+            link_end = date.fromisoformat(str(link.get("data_fim"))) if link.get("data_fim") else reference
+        except ValueError:
+            link_end = None
+
+        doc_rows = grouped.get(link_id, [])
+        candidates: list[tuple[date, date, int]] = []
+        supporting_docs: list[int] = []
+        pending_docs: list[int] = []
+        divergent_docs: list[int] = []
+        incomplete_docs: list[dict[str, Any]] = []
+        excluded_nonprimary: list[int] = []
+
+        for document in doc_rows:
+            try:
+                document_id = int(document.get("id"))
+            except (TypeError, ValueError):
+                document_id = 0
+            document_type = str(document.get("tipo_documento") or "").upper()
+            status = str(document.get("status_conferencia") or "PENDENTE").upper()
+
+            if document_type not in primary_types:
+                supporting_docs.append(document_id)
+                excluded_nonprimary.append(document_id)
+                continue
+            if status == "DIVERGENCIA":
+                divergent_docs.append(document_id)
+                continue
+            if status != "METADADOS_CONFERIDOS":
+                pending_docs.append(document_id)
+                continue
+
+            missing_fields: list[str] = []
+            if not document.get("periodo_inicio"):
+                missing_fields.append("início do período")
+            if not document.get("periodo_fim"):
+                missing_fields.append("fim do período")
+            if not str(document.get("agente_nocivo") or "").strip():
+                missing_fields.append("agente nocivo")
+            if str(document.get("criterio_avaliacao") or "NAO_INFORMADO").upper() == "NAO_INFORMADO":
+                missing_fields.append("critério de avaliação")
+            if str(document.get("exposicao_habitual_permanente") or "NAO_INFORMADO").upper() == "NAO_INFORMADO":
+                missing_fields.append("habitualidade/permanência")
+            if missing_fields:
+                incomplete_docs.append({
+                    "documento_id": document_id,
+                    "campos_ausentes": missing_fields,
+                })
+                continue
+            if str(document.get("exposicao_habitual_permanente")).upper() != "SIM":
+                continue
+
+            try:
+                doc_start = date.fromisoformat(str(document.get("periodo_inicio")))
+                doc_end = date.fromisoformat(str(document.get("periodo_fim")))
+            except ValueError:
+                incomplete_docs.append({
+                    "documento_id": document_id,
+                    "campos_ausentes": ["datas válidas do período"],
+                })
+                continue
+            if doc_end < doc_start:
+                incomplete_docs.append({
+                    "documento_id": document_id,
+                    "campos_ausentes": ["período invertido"],
+                })
+                continue
+            if link_start is None or link_end is None:
+                incomplete_docs.append({
+                    "documento_id": document_id,
+                    "campos_ausentes": ["datas válidas do vínculo para limitar a cobertura"],
+                })
+                continue
+
+            covered_start = max(doc_start, link_start)
+            covered_end = min(doc_end, link_end, reference)
+            if covered_start <= covered_end:
+                candidates.append((covered_start, covered_end, document_id))
+
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        merged: list[list[date]] = []
+        for start, end, _document_id in candidates:
+            if not merged or start > merged[-1][1] + timedelta(days=1):
+                merged.append([start, end])
+            elif end > merged[-1][1]:
+                merged[-1][1] = end
+
+        def days_in_range(start_limit: date | None, end_limit: date | None) -> int:
+            total = 0
+            for start, end in merged:
+                clipped_start = max(start, start_limit) if start_limit else start
+                clipped_end = min(end, end_limit) if end_limit else end
+                if clipped_start <= clipped_end:
+                    total += (clipped_end - clipped_start).days + 1
+            return total
+
+        candidate_days = days_in_range(None, None)
+        pre_reform_days = days_in_range(None, reform_date - timedelta(days=1))
+        post_reform_days = days_in_range(reform_date, None)
+        total_link_days = (
+            max(0, (min(link_end, reference) - link_start).days + 1)
+            if link_start and link_end and min(link_end, reference) >= link_start
+            else 0
+        )
+
+        result.append({
+            "vinculo_id": link_id,
+            "categoria": category,
+            "especial_grau": link.get("especial_grau"),
+            "data_inicio_vinculo": link.get("data_inicio"),
+            "data_fim_vinculo": link.get("data_fim"),
+            "data_referencia": data_referencia,
+            "quantidade_documentos": len(doc_rows),
+            "documentos_primarios_com_cobertura": len(candidates),
+            "documentos_de_apoio_nao_contabilizados": supporting_docs,
+            "documentos_primarios_pendentes": pending_docs,
+            "documentos_primarios_com_divergencia": divergent_docs,
+            "documentos_primarios_incompletos": incomplete_docs,
+            "documentos_primarios_fora_do_calculo_de_cobertura": excluded_nonprimary,
+            "intervalos_candidatos": [
+                {
+                    "inicio": start.isoformat(),
+                    "fim": end.isoformat(),
+                    "documentos": sorted({
+                        document_id
+                        for candidate_start, candidate_end, document_id in candidates
+                        if candidate_start <= end and candidate_end >= start
+                    }),
+                }
+                for start, end in merged
+            ],
+            "dias_potencialmente_cobertos_por_documentos": candidate_days,
+            "dias_potencialmente_cobertos_ate_12_11_2019": pre_reform_days,
+            "dias_potencialmente_cobertos_a_partir_13_11_2019": post_reform_days,
+            "dias_do_vinculo_no_horizonte": total_link_days,
+            "dias_sem_cobertura_documental_candidata": max(0, total_link_days - candidate_days),
+            "pode_somar_tempo_automaticamente": False,
+            "pode_converter_para_comum_automaticamente": False,
+            "status": (
+                "CANDIDATOS_DOCUMENTAIS_PARA_REVISAO"
+                if candidates else
+                "DOCUMENTACAO_INSUFICIENTE_OU_SEM_COBERTURA"
+            ),
+            "aviso_juridico": (
+                "Os intervalos medem apenas a cobertura potencial dos documentos transcritos. "
+                "METADADOS_CONFERIDOS não equivale a reconhecimento do enquadramento especial. "
+                "Agente nocivo, método, limites, responsável técnico, EPI/EPC, legislação da época "
+                "e demais requisitos dependem de análise documental e jurídica. Não somar nem "
+                "converter estes dias automaticamente."
+            ),
+        })
+    return result
+
+
 def resumir_periodos_nao_urbanos(vinculos: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Cria triagem documental por modalidade sem reconhecer tempo ou direito.
 
@@ -679,7 +872,12 @@ def _json_observation(row: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-from auditoria_cnis import INDICADORES_CNIS, auditar_registros_cnis
+from auditoria_cnis import (
+    INDICADORES_CNIS,
+    _indicator_tokens,
+    auditar_registros_cnis,
+    interpretar_indicador_cnis,
+)
 
 AUTO_BLOCK_CODES = {
     "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
@@ -692,10 +890,101 @@ AUTO_BLOCK_CODES = {
     "SEQUENCIA_REMUNERACAO_DIVERGENTE",
     "REMUNERACAO_VINCULO_NAO_ENCONTRADO",
 }
-AUTO_BLOCK_INDICATORS = {
-    code for code, metadata in INDICADORES_CNIS.items()
-    if metadata.get("bloqueia_previa")
+AUTO_INDICADORES_AGREGADOS_EXIGEM_DETALHE = {
+    "IREM-INDPEND",
+    "IREC-INDPEND",
 }
+
+
+def _auto_cnis_indicators_allow_preview(
+    row: dict[str, Any],
+    *,
+    competence: str | None = None,
+    category: str | None = None,
+) -> bool:
+    """Libera somente indicadores conhecidos que não bloqueiam a prévia.
+
+    A severidade descreve a natureza do achado; o campo bloqueia_previa é
+    quem decide a entrada na prévia. Indicadores agregadores sem o detalhe
+    correspondente e códigos ainda não catalogados permanecem conservadores.
+    """
+    indicators = _indicator_tokens(row)
+    interpreted = [
+        (
+            indicator,
+            interpretar_indicador_cnis(
+                indicator,
+                competencia=competence,
+                categoria=category,
+            ),
+        )
+        for indicator in indicators
+    ]
+    has_specific_detail = any(
+        metadata is not None
+        and str(metadata.get("codigo_oficial") or "").upper()
+        not in AUTO_INDICADORES_AGREGADOS_EXIGEM_DETALHE
+        for _, metadata in interpreted
+    )
+    for _, metadata in interpreted:
+        if metadata is None:
+            return False
+        official_code = str(metadata.get("codigo_oficial") or "").upper()
+        if official_code in AUTO_INDICADORES_AGREGADOS_EXIGEM_DETALHE:
+            if not has_specific_detail:
+                return False
+            continue
+        if bool(metadata.get("bloqueia_previa", True)):
+            return False
+    return True
+
+
+def _audit_finding_blocks_preview(finding: dict[str, Any]) -> bool:
+    """Aplica o bloqueio por escopo; para indicadores, respeita o catálogo."""
+    code = str(finding.get("codigo") or "").upper()
+    if code.startswith("INDICADOR_CNIS_"):
+        indicator = str(finding.get("indicador") or "")
+        metadata = interpretar_indicador_cnis(
+            indicator,
+            competencia=finding.get("competencia"),
+        ) if indicator else None
+        if metadata and str(metadata.get("codigo_oficial") or "").upper() in AUTO_INDICADORES_AGREGADOS_EXIGEM_DETALHE:
+            return not bool(finding.get("indicador_agregador_com_detalhe", False))
+        # Achado de indicador sem a flag explícita é tratado como bloqueante,
+        # por segurança. Quando presente, a flag prevalece sobre a severidade.
+        return bool(finding.get("bloqueia_previa", True))
+    return str(finding.get("severidade") or "") in {
+        "BLOQUEIA_PREVIA",
+        "PENDENCIA_OFICIAL",
+        "REVISAO_OBRIGATORIA",
+    }
+
+
+def _summarize_cnis_indicator_impact(
+    findings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Expõe o efeito de cada indicador sem alargar o bloqueio ao CNIS inteiro."""
+    result: list[dict[str, Any]] = []
+    for finding in findings:
+        if not str(finding.get("codigo") or "").upper().startswith("INDICADOR_CNIS_"):
+            continue
+        result.append({
+            "indicador": finding.get("indicador"),
+            "codigo": finding.get("codigo"),
+            "titulo": finding.get("titulo"),
+            "descricao": finding.get("descricao"),
+            "classe_anexo_v": finding.get("classe_anexo_v"),
+            "grupo_anexo_v": finding.get("grupo_anexo_v"),
+            "pagina_anexo_v": finding.get("pagina_anexo_v"),
+            "competencia": finding.get("competencia"),
+            "vinculo_id": finding.get("vinculo_id"),
+            "remuneracao_id": finding.get("remuneracao_id"),
+            "bloqueia_previa": _audit_finding_blocks_preview(finding),
+            "bloqueia_ajustes_ec103": bool(finding.get("bloqueia_ajustes_ec103", False)),
+            "contexto_ambiguo": bool(finding.get("catalogo_contexto_ambiguo", False)),
+            "ocorrencias_possiveis": finding.get("ocorrencias_catalogo_resumo") or "",
+        })
+    return result
 
 
 def _cnis_sequence(row: dict[str, Any]) -> int | None:
@@ -712,7 +1001,12 @@ def _cnis_sequence(row: dict[str, Any]) -> int | None:
     return parsed if parsed > 0 else None
 
 
-def _auto_cnis_record_allowed(row: dict[str, Any], *, link: bool = False) -> bool:
+def _auto_cnis_record_allowed(
+    row: dict[str, Any],
+    *,
+    link: bool = False,
+    category: str | None = None,
+) -> bool:
     """Verifica aptidão técnica para prévia automática, sem validar o direito."""
     payload = _json_observation(row)
     if not payload.get("documento_cnis_id"):
@@ -723,22 +1017,11 @@ def _auto_cnis_record_allowed(row: dict[str, Any], *, link: bool = False) -> boo
     if confidence not in {"ALTA", "MEDIA"}:
         return False
 
-    indicators = set(re.findall(
-        r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\b",
-        str(row.get("indicador_cnis") or "").upper(),
-    ))
-    raw_indicators = payload.get("indicadores") or []
-    if isinstance(raw_indicators, str):
-        raw_values = [raw_indicators]
-    else:
-        raw_values = raw_indicators if isinstance(raw_indicators, list) else []
-    for item in raw_values:
-        indicators.update(re.findall(
-            r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\b", str(item).upper()
-        ))
-    if indicators & AUTO_BLOCK_INDICATORS:
-        return False
-    if any(code not in {"IEAN", "IREM-ACD"} for code in indicators):
+    if not _auto_cnis_indicators_allow_preview(
+        row,
+        competence=str(row.get("competencia") or "") or None,
+        category=str(category or row.get("categoria") or "") or None,
+    ):
         return False
 
     validation_codes = set(
@@ -870,6 +1153,14 @@ def analisar_cliente(
             all_salaries = [dict(r) for r in conn.execute(
                 "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (client_id,)
             ).fetchall()]
+        special_document_rows = [dict(r) for r in conn.execute(
+            """SELECT d.*, v.id AS link_id
+               FROM documentos_atividade_especial d
+               JOIN vinculos v ON v.id=d.vinculo_id
+               WHERE v.cliente_id=?
+               ORDER BY v.data_inicio, v.id, d.periodo_inicio, d.id""",
+            (client_id,),
+        ).fetchall()]
         minimum_rows = conn.execute("SELECT competencia, valor_centavos FROM salario_minimo").fetchall()
         ceiling_rows = conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
         correction_rows = conn.execute(
@@ -891,14 +1182,32 @@ def analisar_cliente(
         salario_minimo=minimums_for_audit,
         teto_rgps=ceilings_for_audit,
     )
-    audit_blocking_severities = {
-        "BLOQUEIA_PREVIA", "PENDENCIA_OFICIAL", "REVISAO_OBRIGATORIA",
+    atividade_especial_documental = analisar_cobertura_documental_atividade_especial(
+        all_links,
+        special_document_rows,
+        referencia,
+    )
+    if atividade_especial_documental:
+        total_special_candidate_days = sum(
+            int(item["dias_potencialmente_cobertos_por_documentos"])
+            for item in atividade_especial_documental
+        )
+        warnings.append(
+            "Atividade especial — cobertura documental preliminar: "
+            f"{len(atividade_especial_documental)} vínculo(s) analisado(s), "
+            f"{total_special_candidate_days} dia(s) potencialmente abrangido(s) por documentos com "
+            "metadados conferidos. Nenhum desses dias foi somado ao tempo comum ou especial."
+        )
+    links_by_id_for_preview = {
+        int(item["id"]): item
+        for item in all_links
+        if item.get("id") is not None
     }
     audit_blocked_link_ids: set[int] = set()
     audit_blocked_salary_ids: set[int] = set()
     audit_blocked_sequences: set[int] = set()
     for finding in cnis_audit:
-        if finding.get("severidade") not in audit_blocking_severities:
+        if not _audit_finding_blocks_preview(finding):
             continue
         if finding.get("remuneracao_id") is not None:
             audit_blocked_salary_ids.add(int(finding["remuneracao_id"]))
@@ -909,6 +1218,22 @@ def analisar_cliente(
                 audit_blocked_sequences.add(int(finding["sequencia_cnis"]))
             except (TypeError, ValueError):
                 pass
+    indicadores_cnis_impacto = _summarize_cnis_indicator_impact(cnis_audit)
+    if indicadores_cnis_impacto:
+        bloqueios_previa_indicadores = sum(
+            1 for item in indicadores_cnis_impacto if item["bloqueia_previa"]
+        )
+        bloqueios_ajuste_ec103 = sum(
+            1 for item in indicadores_cnis_impacto if item["bloqueia_ajustes_ec103"]
+        )
+        warnings.append(
+            "Impacto dos indicadores CNIS nesta prévia: "
+            f"{len(indicadores_cnis_impacto)} achado(s), "
+            f"{bloqueios_previa_indicadores} bloqueio(s) aplicado(s) somente ao registro correspondente, "
+            f"{len(indicadores_cnis_impacto) - bloqueios_previa_indicadores} achado(s) mantido(s) como conferência "
+            f"e {bloqueios_ajuste_ec103} restrição(ões) a operações de ajuste EC 103."
+        )
+
     first_dates: list[str] = []
     confirmed_first_dates: list[str] = []
     selected_link_ids: set[int] = set()
@@ -1089,8 +1414,14 @@ def analisar_cliente(
             modo_automatico
             and row.get("status_validacao") != "REVISADO"
             and not row.get("descartar")
-            and _auto_cnis_record_allowed(row, link=False)
             and row.get("vinculo_id") is not None
+            and _auto_cnis_record_allowed(
+                row,
+                link=False,
+                category=(
+                    links_by_id_for_preview.get(int(row["vinculo_id"])) or {}
+                ).get("categoria"),
+            )
             and (
                 int(row.get("vinculo_id")) in selected_link_ids
                 or int(row.get("vinculo_id")) in automatic_link_ids
@@ -1365,7 +1696,9 @@ def analisar_cliente(
         "divisor_historico_60": divisor_historico_60,
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
+        "atividade_especial_documental": atividade_especial_documental,
         "avisos": warnings,
+        "indicadores_cnis_impacto": indicadores_cnis_impacto,
         "rmi_disponivel": rmi_disponivel,
         "modo_analise": "AUTOMATICO_PRELIMINAR" if modo_automatico else "SOMENTE_REVISADOS",
         "vinculos_cnis_automaticos": len(automatic_link_ids),

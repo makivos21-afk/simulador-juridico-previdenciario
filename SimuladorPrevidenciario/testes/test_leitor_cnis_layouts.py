@@ -226,6 +226,14 @@ def test_validador_sinaliza_marcadores_de_categoria_conflitantes() -> None:
 
 
 
+def test_leitor_preserva_integralmente_codigo_cnis_com_sublinhado():
+    extracted = leitor_cnis.INDICATOR_RE.findall(
+        "PREC-COD1821_FORA_VIG"
+    )
+    assert extracted == ["PREC-COD1821_FORA_VIG"]
+
+
+
 def test_extrator_reconhece_codigos_de_indicador_sem_transformar_palavras_em_codigos() -> None:
     raw = "EMPREGADO ATIVO COMPETENCIA 2020-04 15-04-2020 IREM-INDPEND PEXT IEAN PRPPS PREC-MENOR-MIN PDESFAZ-AJ-EC103 ASE-DEF AEXT-VT PREC-FBR FBR-AUT-PENDPROCES EMPRESA-TESTE"
     assert leitor_cnis._extract_indicators(raw) == [

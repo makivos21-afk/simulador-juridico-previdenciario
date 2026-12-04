@@ -17,6 +17,7 @@ from typing import Any
 from catalogo_indicadores_cnis import (
     extrair_codigo_e_subindicador,
     localizar_ocorrencia_prec_fbr,
+    localizar_ocorrencias_codigo,
 )
 
 SOURCE_INDICATORS = ("https://portalin.inss.gov.br/assets/anexos/pt990/AnexoV.pdf",)
@@ -191,11 +192,85 @@ def interpretar_indicador_cnis(
     official_code, subindicator = extrair_codigo_e_subindicador(raw_code)
     official_code = INDICADOR_ALIASES.get(official_code, official_code)
     base = INDICADORES_CNIS.get(official_code)
-    if base is None:
+    catalog_occurrences = localizar_ocorrencias_codigo(official_code)
+    if base is None and len(catalog_occurrences) == 1:
+        occurrence = catalog_occurrences[0]
+        base = {
+            "classe": occurrence["classe"],
+            "severidade_padrao": occurrence["severidade_padrao"],
+            "titulo": occurrence["titulo"],
+            "explicacao": occurrence["esclarecimentos"],
+            "bloqueia_previa": occurrence["bloqueia_previa"],
+            "fundamento": (
+                "Portaria DIRBEN/INSS nº 990/2022, Anexo V, "
+                "alterado pela Portaria DIRBEN/INSS nº 1.316/2025."
+            ),
+            "fonte_url": occurrence["fonte_url"],
+        }
+    if base is None and not catalog_occurrences:
         return None
-    result = dict(base)
+    result = dict(base or {
+        "classe": "INDICADOR_CNIS_AMBIGUO",
+        "severidade_padrao": "CONFERIR",
+        "titulo": "Indicador CNIS com mais de uma ocorrência no Anexo V",
+        "explicacao": (
+            "Este código aparece em mais de um contexto no Anexo V. "
+            "O simulador preservou as ocorrências, mas não escolheu uma descrição "
+            "por aproximação. Confira o grupo, a descrição e os indicadores "
+            "associados no extrato original."
+        ),
+        "bloqueia_previa": False,
+        "fundamento": (
+            "Portaria DIRBEN/INSS nº 990/2022, Anexo V, "
+            "alterado pela Portaria DIRBEN/INSS nº 1.316/2025."
+        ),
+        "fonte_url": SOURCE_INDICATORS[0],
+    })
     result["codigo_oficial"] = official_code
     result["severidade"] = result.get("severidade_padrao", result.get("classe", "CONFERIR"))
+
+    if len(catalog_occurrences) == 1:
+        occurrence = catalog_occurrences[0]
+        result.update({
+            "severidade": occurrence["severidade_padrao"],
+            "ocorrencia_catalogo_id": occurrence["id"],
+            "classe_anexo_v": occurrence["classe"],
+            "grupo_anexo_v": occurrence["grupo"],
+            "descricao_oficial_indicador": occurrence["descricao_oficial"],
+            "pagina_anexo_v": occurrence["pagina_anexo_v"],
+            "efeito_preliminar": occurrence["efeito_preliminar"],
+            "data_versao_anexo": occurrence["data_versao_anexo"],
+            "bloqueia_ajustes_ec103": bool(occurrence.get("bloqueia_ajustes_ec103", False)),
+            "catalogo_contexto_ambiguo": False,
+        })
+        # O Anexo V separa alerta e acerto de pendência. A anotação da classe
+        # nunca deve ser convertida em bloqueio apenas porque o registro tem sigla.
+        result["bloqueia_previa"] = bool(occurrence["bloqueia_previa"])
+    elif len(catalog_occurrences) > 1:
+        result.update({
+            "catalogo_contexto_ambiguo": True,
+            "ocorrencias_catalogo": [
+                {
+                    "id": item["id"],
+                    "classe": item["classe"],
+                    "grupo": item["grupo"],
+                    "descricao_oficial": item["descricao_oficial"],
+                    "pagina_anexo_v": item["pagina_anexo_v"],
+                }
+                for item in catalog_occurrences
+            ],
+        })
+        if not subindicator:
+            result["severidade"] = "REVISAO_OBRIGATORIA"
+            result["bloqueia_previa"] = True
+            result["titulo"] = "Indicador com múltiplos contextos no Anexo V — revisão obrigatória"
+            result["explicacao"] = (
+                "O Anexo V apresenta mais de uma ocorrência vinculada a este código. "
+                "Sem subindicador, classe ou contexto que permita distinguir a ocorrência, "
+                "o simulador não seleciona uma delas nem presume seu efeito. A competência "
+                "fica fora da prévia automática até que o advogado confira o extrato detalhado, "
+                "identifique a ocorrência correta e registre a hipótese documentada."
+            )
 
     # PREC-FBR é um código principal com motivos operacionais distintos.
     # A ocorrência específica complementa a interpretação geral sem alterar
@@ -205,19 +280,27 @@ def interpretar_indicador_cnis(
         result["subindicador_oficial"] = subindicator
         if occurrence:
             result.update({
+                "severidade": occurrence["severidade_padrao"],
                 "titulo": occurrence["titulo"],
                 "explicacao": occurrence["esclarecimentos"],
                 "ocorrencia_catalogo_id": occurrence["id"],
                 "descricao_oficial_subindicador": occurrence["descricao_oficial"],
                 "pagina_anexo_v": occurrence["pagina_anexo_v"],
                 "versao_catalogo": occurrence["versao_normativa"],
+                "data_versao_anexo": occurrence["data_versao_anexo"],
+                "classe_anexo_v": occurrence["classe"],
+                "grupo_anexo_v": occurrence["grupo"],
+                "efeito_preliminar": occurrence["efeito_preliminar"],
+                "bloqueia_previa": occurrence["bloqueia_previa"],
+                "catalogo_contexto_ambiguo": False,
                 "catalogo_ocorrencia_especifica": True,
                 "subindicador_catalogado": True,
             })
         else:
             result.update({
-                "severidade": "CONFERIR",
-                "titulo": "Subindicador PREC-FBR ainda não catalogado",
+                "severidade": "REVISAO_OBRIGATORIA",
+                "bloqueia_previa": True,
+                "titulo": "Subindicador PREC-FBR ainda não catalogado — revisão obrigatória",
                 "explicacao": (
                     "O CNIS apresenta o subindicador " + subindicator + ", mas ele não "
                     "está reconhecido nesta versão do catálogo contextual. Não foi "
@@ -226,10 +309,26 @@ def interpretar_indicador_cnis(
                     "vigente na competência antes de qualquer ajuste."
                 ),
                 "catalogo_ocorrencia_especifica": False,
+                "catalogo_contexto_ambiguo": False,
                 "subindicador_catalogado": False,
             })
     normalized_competence = str(competencia or "").strip()
     category_text = str(categoria or "").strip().upper()
+
+    # PREM-BLOQ-EC103 bloqueia a operação de ajuste entre competências, mas
+    # não é sinônimo de salário abaixo do mínimo nem prova de invalidade do
+    # pagamento para todos os fins. Preserve o bloqueio operacional separado.
+    if official_code == "PREM-BLOQ-EC103":
+        result["severidade"] = "CONFERIR"
+        result["bloqueia_previa"] = False
+        result["bloqueia_ajustes_ec103"] = True
+        result["explicacao"] = (
+            "O Anexo V indica bloqueio da remuneração/contribuição para operações de "
+            "ajuste entre competências. Este marcador não é sinônimo de PSC-MEN-SM-EC103 "
+            "e não prova, isoladamente, que a competência esteja abaixo do mínimo ou que "
+            "a remuneração seja inválida para todos os fins. Identifique a pendência de "
+            "origem antes de decidir sobre tempo, carência ou salário de contribuição."
+        )
 
     if official_code == "PREC-MENOR-MIN":
         if normalized_competence and normalized_competence < "2019-11":
@@ -294,7 +393,7 @@ SEVERITY_ORDER = {
     "CONFERIR": 3,
     "INFORMATIVO": 4,
 }
-_INDICATOR_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*\b")
+_INDICATOR_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)*\b")
 
 
 def _payload(row: dict[str, Any]) -> dict[str, Any]:
@@ -505,7 +604,18 @@ def auditar_registros_cnis(
                 "A extração contém incerteza. Conferir a página e o texto original antes de utilizar datas ou categoria.",
                 link_id=link_id, sequence=sequence,
             ))
-        for indicator in _indicator_tokens(link):
+        link_indicator_tokens = _indicator_tokens(link)
+        link_has_specific_detail = any(
+            (
+                detail := interpretar_indicador_cnis(
+                    item, categoria=link.get("categoria")
+                )
+            ) is not None
+            and str(detail.get("codigo_oficial") or "").upper()
+            not in {"IREM-INDPEND", "IREC-INDPEND"}
+            for item in link_indicator_tokens
+        )
+        for indicator in link_indicator_tokens:
             metadata = interpretar_indicador_cnis(
                 indicator, categoria=link.get("categoria")
             )
@@ -520,6 +630,28 @@ def auditar_registros_cnis(
                 finding["fundamento"] = metadata.get("fundamento")
                 finding["fonte_oficial"] = metadata.get("fonte_url")
                 finding["vigencia_regra"] = metadata.get("vigencia_regra")
+                finding["classe_anexo_v"] = metadata.get("classe_anexo_v")
+                finding["grupo_anexo_v"] = metadata.get("grupo_anexo_v")
+                finding["descricao_oficial_indicador"] = metadata.get("descricao_oficial_indicador")
+                finding["pagina_anexo_v"] = metadata.get("pagina_anexo_v")
+                finding["efeito_preliminar"] = metadata.get("efeito_preliminar")
+                finding["bloqueia_previa"] = bool(metadata.get("bloqueia_previa", False))
+                finding["bloqueia_ajustes_ec103"] = bool(metadata.get("bloqueia_ajustes_ec103", False))
+                finding["indicador_agregador_com_detalhe"] = (
+                    str(metadata.get("codigo_oficial") or "").upper()
+                    in {"IREM-INDPEND", "IREC-INDPEND"}
+                    and link_has_specific_detail
+                )
+                finding["catalogo_contexto_ambiguo"] = metadata.get("catalogo_contexto_ambiguo", False)
+                possible_occurrences = metadata.get("ocorrencias_catalogo") or []
+                finding["ocorrencias_catalogo_resumo"] = " | ".join(
+                    (
+                        f"{entry.get('classe')} / {entry.get('grupo')} / "
+                        f"p. {entry.get('pagina_anexo_v')}: "
+                        f"{entry.get('descricao_oficial')}"
+                    )
+                    for entry in possible_occurrences
+                )
                 findings.append(finding)
             else:
                 finding = _finding(
@@ -738,10 +870,22 @@ def auditar_registros_cnis(
                     link_id=link_id, remuneration_id=salary_id, sequence=sequence,
                     competence=competence,
                 ))
-        for indicator in _indicator_tokens(salary):
+        salary_indicator_tokens = _indicator_tokens(salary)
+        salary_category = (link or {}).get("categoria") or salary.get("categoria")
+        salary_has_specific_detail = any(
+            (
+                detail := interpretar_indicador_cnis(
+                    item, competencia=competence, categoria=salary_category
+                )
+            ) is not None
+            and str(detail.get("codigo_oficial") or "").upper()
+            not in {"IREM-INDPEND", "IREC-INDPEND"}
+            for item in salary_indicator_tokens
+        )
+        for indicator in salary_indicator_tokens:
             metadata = interpretar_indicador_cnis(
                 indicator, competencia=competence,
-                categoria=(link or {}).get("categoria") or salary.get("categoria"),
+                categoria=salary_category,
             )
             if metadata:
                 finding = _finding(
@@ -756,6 +900,28 @@ def auditar_registros_cnis(
                 finding["fundamento"] = metadata.get("fundamento")
                 finding["fonte_oficial"] = metadata.get("fonte_url")
                 finding["vigencia_regra"] = metadata.get("vigencia_regra")
+                finding["classe_anexo_v"] = metadata.get("classe_anexo_v")
+                finding["grupo_anexo_v"] = metadata.get("grupo_anexo_v")
+                finding["descricao_oficial_indicador"] = metadata.get("descricao_oficial_indicador")
+                finding["pagina_anexo_v"] = metadata.get("pagina_anexo_v")
+                finding["efeito_preliminar"] = metadata.get("efeito_preliminar")
+                finding["bloqueia_previa"] = bool(metadata.get("bloqueia_previa", False))
+                finding["bloqueia_ajustes_ec103"] = bool(metadata.get("bloqueia_ajustes_ec103", False))
+                finding["indicador_agregador_com_detalhe"] = (
+                    str(metadata.get("codigo_oficial") or "").upper()
+                    in {"IREM-INDPEND", "IREC-INDPEND"}
+                    and salary_has_specific_detail
+                )
+                finding["catalogo_contexto_ambiguo"] = metadata.get("catalogo_contexto_ambiguo", False)
+                possible_occurrences = metadata.get("ocorrencias_catalogo") or []
+                finding["ocorrencias_catalogo_resumo"] = " | ".join(
+                    (
+                        f"{entry.get('classe')} / {entry.get('grupo')} / "
+                        f"p. {entry.get('pagina_anexo_v')}: "
+                        f"{entry.get('descricao_oficial')}"
+                    )
+                    for entry in possible_occurrences
+                )
                 findings.append(finding)
             else:
                 finding = _finding(
@@ -1321,6 +1487,15 @@ CSV_AUDIT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("Sequência CNIS", "sequencia_cnis"),
     ("Competência", "competencia"),
     ("Indicador", "indicador"),
+    ("Classe no Anexo V", "classe_anexo_v"),
+    ("Grupo no Anexo V", "grupo_anexo_v"),
+    ("Descrição oficial do indicador", "descricao_oficial_indicador"),
+    ("Página do Anexo V", "pagina_anexo_v"),
+    ("Efeito preliminar", "efeito_preliminar"),
+    ("Bloqueia prévia automática", "bloqueia_previa"),
+    ("Bloqueia ajustes EC 103", "bloqueia_ajustes_ec103"),
+    ("Contexto ambíguo", "catalogo_contexto_ambiguo"),
+    ("Ocorrências possíveis", "ocorrencias_catalogo_resumo"),
     ("Fundamento normativo", "fundamento"),
     ("Fonte oficial", "fonte_oficial"),
     ("Vigência/regra temporal", "vigencia_regra"),
@@ -1420,7 +1595,9 @@ def exportar_auditoria_cnis_xlsx(
     sheet.sheet_view.showGridLines = False
     sheet.freeze_panes = "A2"
     sheet.sheet_properties.tabColor = "4472C4"
-    widths = [21, 34, 42, 62, 16, 19, 17, 16, 20, 38, 44, 29, 25, 18, 34, 19, 62]
+    widths = [21, 34, 42, 62, 16, 19, 17, 16, 20, 20, 30, 52, 14, 38, 18, 18, 18, 52, 38, 44, 29, 25, 18, 34, 19, 62]
+    if len(widths) != len(headers):
+        raise RuntimeError("A configuração de larguras do relatório não corresponde às colunas.")
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     for cell in sheet[1]:
