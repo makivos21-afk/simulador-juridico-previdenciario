@@ -4085,6 +4085,7 @@ class PrevidenciarioApp:
             f"Desembolsos futuros no horizonte: {money(result['custo_total_contribuicoes_futuras_centavos_no_horizonte'])}. Investimento contributivo histórico não estimado por ausência de registro completo de pagamentos.",
             "Legenda: verde = primeira data mais rápida; azul = maior renda estimada; amarelo = menor recuperação simples.",
             *result.get("premissas", []),
+            *result.get("fundamentos_modalidade", []),
             *result.get("avisos", []),
         ]
         assumptions.insert("1.0", "\n".join("• " + str(item) for item in assumption_lines))
