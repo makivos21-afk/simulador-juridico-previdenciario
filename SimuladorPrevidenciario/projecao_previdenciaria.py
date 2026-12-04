@@ -291,7 +291,13 @@ def simular_projecao(
                 Decimal("1"), rounding=ROUND_HALF_UP
             )
         )
-        projected_salary = max(minimum_current, min(proposed, ceiling_current))
+        # Os planos de 5% e 11% só admitem salário mínimo. Crescimento real
+        # não pode elevar a base acima do mínimo nesses recolhimentos.
+        projected_salary = (
+            minimum_current
+            if modality["base_minima_obrigatoria"]
+            else max(minimum_current, min(proposed, ceiling_current))
+        )
         # O cálculo do mês é feito por deslocamento inteiro, sem aproximações de 30 dias.
         absolute = contribution_start.year * 12 + contribution_start.month - 1 + offset - 1
         project_year, project_month_zero = divmod(absolute, 12)
@@ -409,6 +415,11 @@ def simular_projecao(
     if salary_capped:
         warnings.append(
             "O salário projetado foi limitado ao teto RGPS da data-base; a base usada está expressa em valores reais atuais."
+        )
+    if modality["base_minima_obrigatoria"] and growth != 0:
+        warnings.append(
+            "O crescimento real informado não altera a base de contribuição desta modalidade, "
+            "pois os planos de 5% e 11% usam exclusivamente o salário mínimo."
         )
     if modality["somente_aposentadoria_por_idade"]:
         warnings.append(
