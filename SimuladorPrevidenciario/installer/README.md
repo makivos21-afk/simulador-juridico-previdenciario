@@ -1,29 +1,35 @@
 # Empacotamento e instalação
 
-O build nativo do Windows usa PyInstaller + Inno Setup 6. O script build_windows.ps1 é executado na máquina de compilação ou no CI, não pelo usuário final.
+## Fluxo oficial
 
-## O instalador Windows está configurado para
+O único fluxo de distribuição mantido é `.github/workflows/package-release.yml`. O instalador Windows é compilado com PyInstaller e Inno Setup 6 pelo script `build_windows.ps1`; não use workflows antigos de build separados nem instaladores gerados por revisões anteriores.
 
-- Instalar o aplicativo em pasta própria sob a área de programas do usuário.
-- Registrar a desinstalação no Windows.
-- Criar atalho no Menu Iniciar.
-- Oferecer atalho na Área de Trabalho, marcado por padrão na primeira instalação.
-- Oferecer abertura do aplicativo ao concluir a instalação.
-- Manter banco SQLite, PDFs CNIS, documentos e backups em %LOCALAPPDATA%\SimuladorPrevidenciario, fora da pasta do programa.
-- Preservar os dados por padrão durante a desinstalação. A exclusão exige duas confirmações explícitas. Em execução silenciosa de automação, ambas usam resposta padrão NÃO, sem bloquear o processo nem autorizar exclusão.
+O script de build executa a compilação Python, os testes e o empacotamento. Se a compilação ou a suíte de testes falhar, a etapa de geração do instalador não deve ser considerada válida.
 
-## Arquivo esperado
+## Instalação Windows
 
-release-assets/Instalador_Simulador_Juridico_Previdenciario-<versão>.exe
+O instalador:
 
-## Antes da distribuição
+- Instala o aplicativo em pasta própria.
+- Registra a desinstalação em Aplicativos Instalados/Programas e Recursos.
+- Cria atalho no Menu Iniciar e oferece atalho na Área de Trabalho.
+- Mantém banco SQLite, PDFs CNIS, documentos e backups em `%LOCALAPPDATA%\SimuladorPrevidenciario`, fora da pasta do programa.
+- Preserva os dados por padrão durante a desinstalação. Apagá-los exige duas confirmações explícitas.
 
-O script realiza compileall, executa pytest, empacota a aplicação e só então chama o Inno Setup. Se a compilação ou qualquer teste falhar, o instalador não é gerado.
+O nome do executável de distribuição é `SimuladorJuridicoPrevidenciarioSetup.exe`, publicado como ativo da página de [Releases do GitHub](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases).
 
-O workflow de empacotamento executa um teste em runner Windows descartável: instala em pasta temporária, confere executável, registro em Aplicativos Instalados e atalhos; cria um banco SQLite fictício e um arquivo-sentinela na pasta de dados; reinstala o mesmo pacote sobre a instalação existente para simular atualização in-place; compara o SHA-256 do banco antes/depois; desinstala em modo silencioso e verifica a remoção do programa/atalhos e a preservação do banco e do arquivo-sentinela. O teste aborta se a pasta de dados já existir no runner e remove somente os arquivos fictícios criados por ele. A reinstalação do mesmo pacote não substitui a validação de atualização entre versões diferentes. A escolha interativa de apagar dados e as duas confirmações continuam exigindo teste manual específico em ambiente descartável.
+## Teste automatizado em Windows
+
+O workflow usa um runner descartável para instalar o pacote, conferir o executável, o registro de desinstalação e os atalhos, criar dados fictícios, simular uma reinstalação e comparar o SHA-256 do banco antes/depois. Em seguida, desinstala e confere que o programa foi removido e que os dados fictícios foram preservados.
+
+Esse smoke test verifica a instalação e a reinstalação do mesmo pacote; não substitui o teste de atualização entre duas versões distintas. A escolha interativa de apagar dados e as duas confirmações devem ser testadas apenas em ambiente descartável.
+
+## macOS
+
+O fluxo único de pacotes também contém uma etapa macOS, executada em tags de versão ou por acionamento manual. A existência da etapa não significa que há um pacote macOS homologado; consulte os resultados reais em Actions antes de distribuir.
 
 ## Segurança e limites
 
-- O executável ainda não tem assinatura digital; o Windows pode exibir aviso de editor desconhecido.
+- O executável Windows não tem assinatura digital; o sistema pode exibir aviso de editor desconhecido.
 - Dados locais nunca devem ser incluídos no pacote nem publicados no repositório.
-- A versão 0.5.0-dev não libera RMI definitiva.
+- A aprovação do empacotamento não homologa os cálculos previdenciários. Consulte o quadro de limites e validação no [status do projeto](../../STATUS_DO_PROJETO.md).
