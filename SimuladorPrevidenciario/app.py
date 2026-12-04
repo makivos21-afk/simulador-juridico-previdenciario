@@ -355,6 +355,9 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
             lines.append(
                 f"{code} [{classification}; {count} ocorrência(s)] {title_text}: {description}"
             )
+            friendly_guidance = CNIS_INDICATOR_GUIDANCE.get(code.split(" (", 1)[0])
+            if friendly_guidance:
+                lines.append(f"  Classificação do extrato: {code} [{friendly_guidance[0]}]")
             if rule_period:
                 lines.append(f"  Contexto: {rule_period}")
         for code, count in sorted(unknown_codes.items()):
@@ -527,6 +530,39 @@ def month_or_raise(value: str) -> str:
     return raw
 
 
+def formatar_impacto_indicador_cnis(item: dict[str, Any]) -> str:
+    """Formata o escopo real do indicador CNIS para a prévia e o histórico."""
+    indicator = str(item.get("indicador") or item.get("codigo") or "INDICADOR NÃO INFORMADO")
+    title = str(item.get("titulo") or "Conferir indicador no Anexo V")
+    competence = str(item.get("competencia") or "")
+    remuneration_id = item.get("remuneracao_id")
+    link_id = item.get("vinculo_id")
+    if remuneration_id is not None:
+        scope = f"remuneração #{remuneration_id}"
+        if competence:
+            scope += f", competência {competence}"
+    elif link_id is not None:
+        scope = f"vínculo #{link_id}"
+    elif competence:
+        scope = f"competência {competence}"
+    else:
+        scope = "registro CNIS sem associação segura"
+
+    if item.get("bloqueia_previa"):
+        effect = "bloqueia este registro na prévia automática"
+    else:
+        effect = "não bloqueia a prévia; exige conferência conforme o contexto"
+
+    if item.get("bloqueia_ajustes_ec103"):
+        effect += "; restringe operações de ajuste EC 103"
+    if item.get("contexto_ambiguo") or item.get("catalogo_contexto_ambiguo"):
+        effect += "; contexto ambíguo, revisão obrigatória"
+
+    page = item.get("pagina_anexo_v")
+    source = f" — Anexo V, p. {page}" if page else ""
+    return f"{indicator} — {title} — {scope}: {effect}{source}"
+
+
 def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
     """Cria fotografia auditável da prévia sem duplicar CPF, nome ou outros dados pessoais."""
     rmi_snapshot_permitted = result.get("rmi_disponivel") is True
@@ -576,12 +612,14 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "pbc_marco_confirmado": bool(result.get("pbc_marco_confirmado")),
         "rmi_disponivel": bool(result.get("rmi_disponivel", False)),
         "avisos": list(result.get("avisos") or []),
+        "indicadores_cnis_impacto": list(result.get("indicadores_cnis_impacto") or []),
         "memoria_media_100": result.get("memoria_media_100") or {},
         "memoria_media_80": result.get("memoria_media_80") or {},
         "divisor_minimo_108": result.get("divisor_minimo_108") or {},
         "regras": rules,
         "diagnostico_requisitos": result.get("diagnostico_requisitos") or {},
         "periodos_nao_urbanos": result.get("periodos_nao_urbanos") or [],
+        "atividade_especial_documental": result.get("atividade_especial_documental") or [],
     }
 
 
@@ -1441,15 +1479,22 @@ class PrevidenciarioApp:
             "origem": "auditoria_local",
         }]
         counts: dict[str, int] = {}
+        class_counts: dict[str, int] = {}
         for item in display_items:
             severity = str(item.get("severidade") or "CONFERIR")
             counts[severity] = counts.get(severity, 0) + 1
+            official_class = str(item.get("classe_anexo_v") or "")
+            if official_class:
+                class_counts[official_class] = class_counts.get(official_class, 0) + 1
         summary = (
             f"Achados: {len(findings)} | Bloqueiam prévia: {counts.get('BLOQUEIA_PREVIA', 0)}"
             f" | Pendências oficiais: {counts.get('PENDENCIA_OFICIAL', 0)}"
             f" | Revisão obrigatória: {counts.get('REVISAO_OBRIGATORIA', 0)}"
             f" | Conferir: {counts.get('CONFERIR', 0)}"
             f" | Informativos: {counts.get('INFORMATIVO', 0)}"
+            f" | Anexo V - pendências: {class_counts.get('CsPendencia', 0)}"
+            f" | alertas: {class_counts.get('CsIndicador', 0)}"
+            f" | acertos: {class_counts.get('CsAcerto', 0)}"
         )
         tk.Label(
             window, text="Auditoria automática — vínculos, competências e indicadores",
@@ -1463,13 +1508,14 @@ class PrevidenciarioApp:
 
         frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
         frame.pack(fill="both", expand=True, padx=18, pady=(0, 8))
-        columns = ("severity", "code", "link", "competence", "indicator", "file", "title")
+        columns = ("severity", "code", "class", "page", "link", "competence", "indicator", "file", "title")
         tree = ttk.Treeview(frame, columns=columns, show="headings", height=14)
         for key, label, width in [
-            ("severity", "Gravidade", 135), ("code", "Código", 205),
+            ("severity", "Gravidade", 135), ("code", "Código", 185),
+            ("class", "Classe", 95), ("page", "Pág. Anexo V", 88),
             ("link", "Vínculo", 65), ("competence", "Competência", 90),
-            ("indicator", "Indicador", 130), ("file", "Arquivo CNIS", 155),
-            ("title", "Ocorrência", 360),
+            ("indicator", "Indicador", 130), ("file", "Arquivo CNIS", 145),
+            ("title", "Ocorrência", 310),
         ]:
             tree.heading(key, text=label)
             tree.column(key, width=width, minwidth=55, anchor="w")
@@ -1496,6 +1542,8 @@ class PrevidenciarioApp:
                 "", "end", iid=iid,
                 values=(
                     severity, item.get("codigo") or "—",
+                    item.get("classe_anexo_v") or "—",
+                    item.get("pagina_anexo_v") or "—",
                     item.get("vinculo_id") or "—",
                     item.get("competencia") or "—",
                     item.get("indicador") or "—",
@@ -1515,6 +1563,26 @@ class PrevidenciarioApp:
                 f"Código: {item.get('codigo') or '—'}",
                 f"Vínculo: {item.get('vinculo_id') or '—'} | Sequência CNIS: {item.get('sequencia_cnis') or '—'} | Competência: {item.get('competencia') or '—'}",
                 f"Indicador: {item.get('indicador') or '—'}",
+                f"Classe no Anexo V: {item.get('classe_anexo_v') or 'não identificada nesta ocorrência'}",
+                f"Grupo no Anexo V: {item.get('grupo_anexo_v') or 'não identificado nesta ocorrência'}",
+                f"Descrição oficial: {item.get('descricao_oficial_indicador') or 'não catalogada'}",
+                f"Página do Anexo V: {item.get('pagina_anexo_v') or 'não catalogada'}",
+                f"Bloqueia prévia automática: {'SIM' if item.get('bloqueia_previa') else 'NÃO / NÃO APLICÁVEL'}",
+                f"Efeito preliminar: {item.get('efeito_preliminar') or 'conferir descrição e contexto'}",
+                (
+                    "Bloqueia ajustes entre competências EC 103: SIM (não significa, isoladamente, inválido para todos os fins)."
+                    if item.get("bloqueia_ajustes_ec103") else ""
+                ),
+                (
+                    "Contexto ambíguo: o código possui mais de uma ocorrência oficial. "
+                    "Nenhuma delas foi escolhida automaticamente."
+                    if item.get("catalogo_contexto_ambiguo") else ""
+                ),
+                (
+                    "Ocorrências possíveis: "
+                    + str(item.get("ocorrencias_catalogo_resumo"))
+                    if item.get("ocorrencias_catalogo_resumo") else ""
+                ),
                 f"Documento: {item.get('arquivo_origem') or 'não associado a arquivo importado'}",
                 f"Página(s): {', '.join(map(str, item.get('paginas_origem') or [])) if item.get('paginas_origem') else 'não identificada(s) na extração'}",
                 "",
@@ -3888,6 +3956,37 @@ class PrevidenciarioApp:
             ), tags=("yes" if rule.elegivel else "no",))
             self.calc_rule_objects[iid] = rule
 
+        indicator_impact = result.get("indicadores_cnis_impacto") or []
+        indicator_warnings = []
+        if indicator_impact:
+            indicator_warnings.append("IMPACTO INDIVIDUAL DOS INDICADORES CNIS:")
+            indicator_warnings.extend(
+                formatar_impacto_indicador_cnis(item)
+                for item in indicator_impact[:40]
+            )
+            if len(indicator_impact) > 40:
+                indicator_warnings.append(
+                    f"... e mais {len(indicator_impact) - 40} indicador(es); consulte a auditoria CNIS completa."
+                )
+        special_coverage = result.get("atividade_especial_documental") or []
+        special_messages = []
+        if special_coverage:
+            special_messages.append("COBERTURA DOCUMENTAL — ATIVIDADE ESPECIAL:")
+            for item in special_coverage[:30]:
+                special_messages.append(
+                    f"Vínculo #{item.get('vinculo_id')}: "
+                    f"{item.get('dias_potencialmente_cobertos_por_documentos', 0)} dia(s) potencialmente cobertos; "
+                    f"{item.get('dias_potencialmente_cobertos_ate_12_11_2019', 0)} até 12/11/2019; "
+                    f"{item.get('dias_potencialmente_cobertos_a_partir_13_11_2019', 0)} desde 13/11/2019; "
+                    f"documentos pendentes {len(item.get('documentos_primarios_pendentes') or [])}, "
+                    f"divergentes {len(item.get('documentos_primarios_com_divergencia') or [])}, "
+                    f"incompletos {len(item.get('documentos_primarios_incompletos') or [])}. "
+                    "Não equivale a tempo especial reconhecido."
+                )
+            if len(special_coverage) > 30:
+                special_messages.append(
+                    f"... e mais {len(special_coverage) - 30} vínculo(s) na análise documental especial."
+                )
         warnings = [
             "Esta tela é uma prévia de requisitos; não é parecer jurídico nem cálculo oficial do INSS.",
             f"Vínculos usados na contagem urbana geral: {result['vinculos_selecionados']} (CNIS preliminares: {result.get('vinculos_cnis_automaticos', 0)}).",
@@ -3896,7 +3995,7 @@ class PrevidenciarioApp:
             f"Competências sem salário de contribuição identificado: {result.get('competencias_sem_salario_identificado', 0)}; não entram na carência nem na média.",
             "Para conferir mês a mês a carência, selecione uma regra na tabela; o painel de detalhes mostra competências contadas, abaixo do mínimo e sem tabela mínima.",
             "RMI indisponível nesta versão: mesmo com fatores importados, tetos, ajustes posteriores a 2019 e regras de cálculo ainda exigem homologação integral.",
-        ] + result["avisos"]
+        ] + result["avisos"] + indicator_warnings + special_messages
         self.calc_warnings.configure(state="normal")
         self.calc_warnings.delete("1.0", "end")
         self.calc_warnings.insert("1.0", "\n".join("• " + item for item in warnings))
@@ -4047,6 +4146,24 @@ class PrevidenciarioApp:
                     lines.append(f"  - {warning}")
             if snapshot.get("avisos"):
                 lines.extend(["", "PENDÊNCIAS GERAIS:"] + [f"• {warning}" for warning in snapshot["avisos"]])
+            if snapshot.get("indicadores_cnis_impacto"):
+                impacts = snapshot["indicadores_cnis_impacto"]
+                lines.extend(
+                    ["", "IMPACTO INDIVIDUAL DOS INDICADORES CNIS:"]
+                    + [f"• {formatar_impacto_indicador_cnis(item)}" for item in impacts[:40]]
+                )
+                if len(impacts) > 40:
+                    lines.append(f"... e mais {len(impacts) - 40} indicador(es).")
+            if snapshot.get("atividade_especial_documental"):
+                lines.extend(["", "COBERTURA DOCUMENTAL — ATIVIDADE ESPECIAL:"])
+                for item in snapshot["atividade_especial_documental"]:
+                    lines.append(
+                        f"• Vínculo #{item.get('vinculo_id')}: "
+                        f"{item.get('dias_potencialmente_cobertos_por_documentos', 0)} dia(s) potencialmente cobertos; "
+                        f"até 12/11/2019: {item.get('dias_potencialmente_cobertos_ate_12_11_2019', 0)}; "
+                        f"desde 13/11/2019: {item.get('dias_potencialmente_cobertos_a_partir_13_11_2019', 0)}. "
+                        "Não equivale a tempo especial reconhecido."
+                    )
             detail.configure(state="normal")
             detail.delete("1.0", "end")
             detail.insert("1.0", "\n".join(lines))
