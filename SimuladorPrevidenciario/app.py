@@ -806,8 +806,8 @@ class PrevidenciarioApp:
             self.nav_buttons[key] = btn
         tk.Frame(self.sidebar, bg="#334867", height=1).pack(fill="x", padx=18, pady=(24, 12))
         tk.Label(self.sidebar, text="DADOS LOCAIS", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=22)
-        tk.Label(self.sidebar, text="Offline • SQLite", bg=NAV, fg="#FFFFFF", font=("Segoe UI", 9)).pack(anchor="w", padx=22, pady=(5, 0))
-        tk.Label(self.sidebar, text="Versão de desenvolvimento", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8)).pack(anchor="w", padx=22, pady=(2, 18))
+        tk.Label(self.sidebar, text="Banco local • SQLite", bg=NAV, fg="#FFFFFF", font=("Segoe UI", 9)).pack(anchor="w", padx=22, pady=(5, 0))
+        tk.Label(self.sidebar, text=f"Versão {APP_VERSION}", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8)).pack(anchor="w", padx=22, pady=(2, 18))
 
         right = tk.Frame(self.root, bg=BG)
         right.grid(row=0, column=1, sticky="nsew")
