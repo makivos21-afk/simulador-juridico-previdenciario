@@ -372,6 +372,7 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
     if vinculos:
         lines.append("")
         lines.append(f"Amostra dos primeiros {min(len(vinculos), max(1, limit))} vínculos e identificadores:")
+        lines.append("Tipo de identificador estimado pelo formato/tamanho; os dígitos verificadores não são validados.")
         for item in vinculos[:max(1, limit)]:
             sequence = getattr(item, "sequencia", None)
             employer = (
