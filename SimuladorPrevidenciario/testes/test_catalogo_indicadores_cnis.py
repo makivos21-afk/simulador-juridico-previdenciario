@@ -339,7 +339,7 @@ def test_atividade_especial_iean_e_parcela_coletiva_irem_acd_sao_alertas():
     collective = interpretar_indicador_cnis("IREM-ACD", "2020-01", "EMPREGADO")
     assert special["classe_anexo_v"] == "CsIndicador"
     assert special["bloqueia_previa"] is False
-    assert "não implica em conversão automática" in special["explicacao"].lower()
+    assert "não reconhece automaticamente a atividade especial" in special["explicacao"].lower()
     assert special["pagina_anexo_v"] == 109
     assert collective["classe_anexo_v"] == "CsIndicador"
     assert collective["severidade"] == "INFORMATIVO"
@@ -431,7 +431,10 @@ def test_pdiv_pres_empr_e_prpse_tem_efeitos_distintos_de_prpps():
     exterior = interpretar_indicador_cnis("PRPSE", "2010-01", "EMPREGADO")
     rpps = interpretar_indicador_cnis("PRPPS", "2010-01", "SERVIDOR PÚBLICO")
     assert divergencia["pagina_anexo_v"] == 25 and divergencia["bloqueia_previa"] is True
-    assert rescisao["pagina_anexo_v"] == 39 and rescisao["bloqueia_previa"] is False
+    assert rescisao["catalogo_contexto_ambiguo"] is True
+    assert {item["pagina_anexo_v"] for item in rescisao["ocorrencias_catalogo"]} == {39, 40}
+    assert rescisao["severidade"] == "REVISAO_OBRIGATORIA"
+    assert rescisao["bloqueia_previa"] is True
     assert exterior["pagina_anexo_v"] == 42 and exterior["bloqueia_previa"] is True
     assert rpps["pagina_anexo_v"] == 41
     assert rpps["codigo_oficial"] != exterior["codigo_oficial"]
@@ -557,8 +560,8 @@ def test_tsve_de_reclamatoria_exige_prova_e_nao_cria_vinculo_automatico():
     assert parsed["pagina_anexo_v"] == 18
     assert parsed["classe_anexo_v"] == "CsPendencia"
     assert parsed["bloqueia_previa"] is True
-    assert "sem reconhecimento de vínculo" in parsed["descricao_oficial_indicador"].lower()
-    assert "não reconheceu o vínculo empregatício" in parsed["explicacao"].lower()
+    assert "trabalhador sem vínculo" in parsed["descricao_oficial_indicador"].lower()
+    assert "não transformar automaticamente a remuneração em vínculo de emprego" in parsed["explicacao"].lower()
 
 
 def test_idade_minima_e_remuneracao_antes_do_nascimento_bloqueiam_uso():

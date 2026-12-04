@@ -355,6 +355,9 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
             lines.append(
                 f"{code} [{classification}; {count} ocorrência(s)] {title_text}: {description}"
             )
+            friendly_guidance = CNIS_INDICATOR_GUIDANCE.get(code.split(" (", 1)[0])
+            if friendly_guidance:
+                lines.append(f"  Classificação do extrato: {code} [{friendly_guidance[0]}]")
             if rule_period:
                 lines.append(f"  Contexto: {rule_period}")
         for code, count in sorted(unknown_codes.items()):
@@ -552,7 +555,7 @@ def formatar_impacto_indicador_cnis(item: dict[str, Any]) -> str:
 
     if item.get("bloqueia_ajustes_ec103"):
         effect += "; restringe operações de ajuste EC 103"
-    if item.get("contexto_ambiguo"):
+    if item.get("contexto_ambiguo") or item.get("catalogo_contexto_ambiguo"):
         effect += "; contexto ambíguo, revisão obrigatória"
 
     page = item.get("pagina_anexo_v")

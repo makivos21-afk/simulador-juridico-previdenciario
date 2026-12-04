@@ -233,6 +233,9 @@ def interpretar_indicador_cnis(
         occurrence = catalog_occurrences[0]
         result.update({
             "severidade": occurrence["severidade_padrao"],
+            "titulo": occurrence["titulo"],
+            "explicacao": occurrence["esclarecimentos"],
+            "fonte_url": occurrence["fonte_url"],
             "ocorrencia_catalogo_id": occurrence["id"],
             "classe_anexo_v": occurrence["classe"],
             "grupo_anexo_v": occurrence["grupo"],
@@ -256,6 +259,8 @@ def interpretar_indicador_cnis(
                     "grupo": item["grupo"],
                     "descricao_oficial": item["descricao_oficial"],
                     "pagina_anexo_v": item["pagina_anexo_v"],
+                    "efeito_preliminar": item["efeito_preliminar"],
+                    "esclarecimentos": item["esclarecimentos"],
                 }
                 for item in catalog_occurrences
             ],
@@ -648,7 +653,8 @@ def auditar_registros_cnis(
                     (
                         f"{entry.get('classe')} / {entry.get('grupo')} / "
                         f"p. {entry.get('pagina_anexo_v')}: "
-                        f"{entry.get('descricao_oficial')}"
+                        f"{entry.get('descricao_oficial')} — "
+                        f"Efeito: {entry.get('efeito_preliminar')}"
                     )
                     for entry in possible_occurrences
                 )
@@ -918,7 +924,8 @@ def auditar_registros_cnis(
                     (
                         f"{entry.get('classe')} / {entry.get('grupo')} / "
                         f"p. {entry.get('pagina_anexo_v')}: "
-                        f"{entry.get('descricao_oficial')}"
+                        f"{entry.get('descricao_oficial')} — "
+                        f"Efeito: {entry.get('efeito_preliminar')}"
                     )
                     for entry in possible_occurrences
                 )
@@ -1618,13 +1625,21 @@ def exportar_auditoria_cnis_xlsx(
         severity = str(finding.get("severidade") or "CONFERIR")
         severity_counts[severity] = severity_counts.get(severity, 0) + 1
         # Todas as células são texto, nunca fórmulas vindas do CNIS.
-        row_values = [_csv_audit_cell(finding.get(key)) for _label, key in CSV_AUDIT_COLUMNS]
+        numeric_keys = {"vinculo_id", "remuneracao_id", "sequencia_cnis", "pagina_anexo_v", "documento_id"}
+        row_keys = [key for _label, key in CSV_AUDIT_COLUMNS]
+        row_values = []
+        for key in row_keys:
+            value = finding.get(key)
+            if key in numeric_keys and isinstance(value, int) and not isinstance(value, bool):
+                row_values.append(value)
+            else:
+                row_values.append(_csv_audit_cell(value))
         sheet.append(row_values)
         row_number = sheet.max_row
         row_fill = severity_fills.get(severity)
         max_lines = 1
-        for cell in sheet[row_number]:
-            cell.number_format = "@"
+        for cell, key in zip(sheet[row_number], row_keys):
+            cell.number_format = "0" if key in numeric_keys and isinstance(cell.value, int) else "@"
             cell.alignment = Alignment(vertical="top", wrap_text=True)
             cell.border = Border(bottom=thin_grey)
             if row_fill:

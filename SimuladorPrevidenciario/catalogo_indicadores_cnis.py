@@ -308,7 +308,7 @@ _OCORRENCIAS_GERAIS: tuple[dict[str, Any], ...] = (
         "esclarecimentos": (
             "Indica recolhimento de segurado especial sem ratificação da atividade. O Anexo V "
             "orienta conferir se existe registro de segurado especial no CNIS e a natureza "
-            "da guia (por exemplo, código 1503); o período precisa ser ratificado por "
+            "da guia (por exemplo, código 1503); a atividade precisa ser ratificada por "
             "requerimento no Portal CNIS. Se a pessoa não for segurada especial, avaliar "
             "eventual enquadramento em outra categoria, observados os requisitos legais."
         ),
@@ -458,16 +458,19 @@ _OCORRENCIAS_GERAIS: tuple[dict[str, Any], ...] = (
     },
     {
         "classe": "CsPendencia", "grupo": "VÍNCULOS E REMUNERAÇÕES", "codigo": "PRPPS",
-        "titulo": "Vínculo em regime previdenciário no exterior",
-        "descricao_oficial": "Vínculo de empregado do Regime de Previdência no Exterior",
+        "titulo": "Vínculo de empregado com informações de Regime Próprio (Servidor Público)",
+        "descricao_oficial": "Vínculo de empregado com informações de Regime Próprio (Servidor Público)",
         "esclarecimentos": (
-            "O vínculo indica regime previdenciário estrangeiro e, segundo o Anexo V, "
-            "não é disponibilizado para reconhecimento de direitos no RGPS. Não somar "
-            "automaticamente como tempo do RGPS. Se a classificação estiver errada, a "
-            "correção é feita na origem pelo empregador/eSocial, não por um acerto comum no CNIS."
+            "O indicador sinaliza período de RPPS em parte ou na totalidade do vínculo "
+            "empregatício. Um vínculo de agente público pode conter períodos intercalados "
+            "de RGPS e RPPS após mudanças de regime; delimitar cada intervalo com base "
+            "na documentação comprobatória. O Anexo V também descreve situações de "
+            "trabalhador não vinculado ao RGPS, mas com direito ao FGTS, informado na "
+            "categoria 03 da GFIP. Não somar automaticamente todo o vínculo como RGPS "
+            "nem presumir que todo o período seja RPPS sem segmentar e conferir."
         ),
-        "pagina_anexo_v": 41, "severidade_padrao": "REVISAO_OBRIGATORIA",
-        "bloqueia_previa": True, "efeito_preliminar": "NÃO COMPUTAR COMO RGPS SEM CORREÇÃO",
+        "pagina_anexo_v": 41, "severidade_padrao": "PENDENCIA_OFICIAL",
+        "bloqueia_previa": True, "efeito_preliminar": "SEGMENTAR E CONFERIR OS PERÍODOS RGPS/RPPS",
     },
 
     # II - Alertas: informam a situação do dado, mas não são pendência por si sós.
