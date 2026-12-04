@@ -41,4 +41,4 @@ jobs:
           name: bases-oficiais-inpc-salario-minimo-teto
           path: SimuladorPrevidenciario/dist/BasesOficiais_SimuladorPrevidenciario.zip
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7
