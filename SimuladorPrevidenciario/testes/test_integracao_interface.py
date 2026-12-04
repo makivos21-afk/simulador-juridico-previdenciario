@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text
+from app import month_or_raise, money, cnis_import_preview_text, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1726,3 +1726,138 @@ def test_pdf_inclui_triagem_documental_especial_rural_professor_e_pcd(tmp_path: 
     assert "avaliação médica e funcional" in text
     assert "Documentação não homologada" in text
     assert "Tempo reconhecido automaticamente nesta triagem: nenhum" in text
+
+
+
+def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadores() -> None:
+    result = _cnis()
+    row = result.remuneracoes[0]
+    row.data_pagamento = "1990-02-15"
+    row.indicadores = ["IREM-INDPEND", "PEXT"]
+
+    preview = cnis_import_preview_text(result)
+
+    assert "Vínculos identificados: 1" in preview
+    assert "Com salário de contribuição reconhecido: 1" in preview
+    assert "Com valor de contribuição pago reconhecido: 1" in preview
+    assert "Com data de pagamento reconhecida: 1" in preview
+    result.vinculos[0].codigo_empregador = "12.345.678/0001-95"
+    result.vinculos[0].indicadores = ["IREC-INDPEND"]
+    preview = cnis_import_preview_text(result)
+
+    assert "Vínculos com CNPJ/CEI/CPF reconhecido: 1" in preview
+    assert "Vínculos com indicador: 1" in preview
+    assert "Competências com indicador: 1" in preview
+    assert "IREC-INDPEND (1)" in preview
+    assert "IREM-INDPEND (1), PEXT (1)" in preview
+    assert "Contribuição: R$ 300,00" in preview
+    assert "Salário: R$ 1.500,00" in preview
+    assert "Pagamento: 1990-02-15" in preview
+    assert "EMPRESA TESTE" in preview
+    assert "CNPJ: 12.345.678/0001-95" in preview
+    assert "Período: 1990-01-01 a 1995-12-31" in preview
+    assert "Categoria: EMPREGADO" in preview
+    assert "dígitos verificadores não são validados" in preview
+
+
+def test_previa_classifica_e_mostra_identificadores_cei_e_cpf() -> None:
+    from leitor_cnis import Vinculo
+
+    result = _cnis()
+    result.vinculos = [
+        Vinculo(
+            sequencia=2,
+            empregador="EMPRESA COM CEI",
+            codigo_empregador="123456789012",
+            data_inicio="2001-01-01",
+            data_fim="2005-12-31",
+            tipo_filiado="EMPREGADO",
+            indicadores=["PEXT"],
+            confianca="MEDIA",
+        ),
+        Vinculo(
+            sequencia=3,
+            empregador="EMPREGADOR PESSOA FISICA",
+            codigo_empregador="123.456.789-01",
+            data_inicio="2006-01-01",
+            data_fim=None,
+            tipo_filiado="EMPREGADO",
+            confianca="BAIXA",
+        ),
+    ]
+
+    preview = cnis_import_preview_text(result)
+
+    assert "CEI: 123456789012" in preview
+    assert "CPF: 123.456.789-01" in preview
+    assert "EMPRESA COM CEI" in preview
+    assert "EMPREGADOR PESSOA FISICA" in preview
+    assert "Indicadores: PEXT" in preview
+
+
+def test_previa_exibe_interpretacao_dos_indicadores_conhecidos_e_aviso_para_desconhecidos() -> None:
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(
+        vinculos=[
+            SimpleNamespace(
+                indicadores=["IREC-INDPEND"],
+                codigo_empregador=None,
+            )
+        ],
+        remuneracoes=[
+            SimpleNamespace(
+                competencia="2011-01",
+                data_pagamento="2011-02-15",
+                valor_contribuicao_centavos=5610,
+                salario_contribuicao_centavos=51000,
+                indicadores=["IREC-LC123", "IREC-LIM-SM", "IREC-LC123-SUP", "CODIGO-NAO-CATALOGADO"],
+                sequencia_vinculo=1,
+            )
+        ],
+    )
+    preview = cnis_import_preview_text(result)
+    assert "IREC-INDPEND [PENDENCIA_OFICIAL" in preview
+    assert "Contribuição com indicador agregado de pendência" in preview
+    assert "IREC-LC123 [PENDENCIA_OFICIAL" in preview
+    assert "IREC-LIM-SM [Indicador de recolhimento]" in preview
+    assert "IREC-LC123-SUP [Indicador de recolhimento]" in preview
+    assert "CODIGO-NAO-CATALOGADO: código reconhecido, mas sem descrição no catálogo local" in preview
+
+
+
+def test_previa_distingue_prec_menor_min_antes_e_depois_da_reforma() -> None:
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(
+        vinculos=[
+            SimpleNamespace(
+                sequencia=1,
+                tipo_filiado="FACULTATIVO",
+                indicadores=[],
+                codigo_empregador=None,
+            )
+        ],
+        remuneracoes=[
+            SimpleNamespace(
+                competencia="2011-01",
+                sequencia_vinculo=1,
+                data_pagamento="2011-02-15",
+                valor_contribuicao_centavos=5610,
+                salario_contribuicao_centavos=51000,
+                indicadores=["PREC-MENOR-MIN"],
+            ),
+            SimpleNamespace(
+                competencia="2020-01",
+                sequencia_vinculo=1,
+                data_pagamento="2020-02-15",
+                valor_contribuicao_centavos=11495,
+                salario_contribuicao_centavos=103900,
+                indicadores=["PREC-MENOR-MIN"],
+            ),
+        ],
+    )
+    preview = cnis_import_preview_text(result)
+    assert "competência anterior a 11/2019" in preview
+    assert "competência a partir de 11/2019" in preview
+    assert "PREC-MENOR-MIN" in preview
