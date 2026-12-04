@@ -28,6 +28,7 @@ CHUNK_BYTES = 1024 * 1024
 USER_AGENT = "SimuladorJuridicoPrevidenciario-Updater"
 
 _ALLOWED_REDIRECT_HOSTS = {
+    "api.github.com",
     "github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
