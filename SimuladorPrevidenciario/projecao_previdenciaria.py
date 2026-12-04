@@ -514,14 +514,14 @@ def simular_projecao(
                 if modality["somente_aposentadoria_por_idade"]
                 else "A projeção considera o plano normal de 20% do contribuinte individual ou facultativo."
             ),
-            (
-                "A contribuição de 5% do facultativo baixa renda exige ausência de renda própria e atividade remunerada, dedicação exclusiva ao trabalho doméstico na própria residência, renda familiar de até 2 salários mínimos e CadÚnico atualizado nos últimos 2 anos."
+            *(
+                ["A contribuição de 5% do facultativo baixa renda exige ausência de renda própria e atividade remunerada, dedicação exclusiva ao trabalho doméstico na própria residência, renda familiar de até 2 salários mínimos e CadÚnico atualizado nos últimos 2 anos."]
                 if modalidade == "FACULTATIVO_BAIXA_RENDA_5"
-                else "O plano simplificado de 11% exige contribuinte individual que trabalhe por conta própria sem relação de trabalho com empresa/equiparada, ou segurado facultativo sem atividade remunerada."
+                else ["O plano simplificado de 11% exige contribuinte individual que trabalhe por conta própria sem relação de trabalho com empresa/equiparada, ou segurado facultativo sem atividade remunerada."]
                 if modalidade in {"CONTRIBUINTE_INDIVIDUAL_11", "FACULTATIVO_11"}
-                else "A modalidade MEI de 5% pressupõe enquadramento e inscrição ativos como microempreendedor individual."
+                else ["A modalidade MEI de 5% pressupõe enquadramento e inscrição ativos como microempreendedor individual."]
                 if modalidade == "MEI_5"
-                else ""
+                else []
             ),
             "O salário de contribuição projetado é mantido em reais de hoje e pode receber crescimento real anual informado. A inflação nominal futura não é prevista.",
             "Salário mínimo e teto futuros são mantidos constantes em poder de compra, usando os valores oficiais da data-base.",
