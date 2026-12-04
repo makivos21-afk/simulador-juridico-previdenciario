@@ -315,7 +315,7 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
 
     # Agrupa interpretações equivalentes e separa situações em que a competência
     # muda a regra aplicável (por exemplo, PREC-MENOR-MIN antes/depois da EC 103).
-    interpretations: dict[tuple[str, str, str, str], int] = {}
+    interpretations: dict[tuple[str, str, str, str, str], int] = {}
     unknown_codes: dict[str, int] = {}
     for code, competence, category in contexts:
         parsed = interpretar_indicador_cnis(code, competence, category)
@@ -325,21 +325,16 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
                 str(parsed.get("classe") or "INDICADOR"),
                 str(parsed.get("vigencia_regra") or ""),
                 str(parsed.get("titulo") or ""),
+                str(parsed.get("explicacao") or ""),
             )
             interpretations[key] = interpretations.get(key, 0) + 1
         else:
-            base_code = code.split(" (", 1)[0]
-            if base_code in CNIS_INDICATOR_GUIDANCE:
-                unknown_codes[code] = unknown_codes.get(code, 0) + 1
-            else:
-                unknown_codes[code] = unknown_codes.get(code, 0) + 1
+            unknown_codes[code] = unknown_codes.get(code, 0) + 1
 
     if contexts:
         lines.append("")
         lines.append("Interpretação inicial dos indicadores (Anexo V do INSS):")
-        for (code, classification, rule_period, title_text), count in sorted(interpretations.items()):
-            details = interpretar_indicador_cnis(code)
-            description = str(details.get("explicacao") or "") if details else ""
+        for (code, classification, rule_period, title_text, description), count in sorted(interpretations.items()):
             lines.append(
                 f"{code} [{classification}; {count} ocorrência(s)] {title_text}: {description}"
             )
