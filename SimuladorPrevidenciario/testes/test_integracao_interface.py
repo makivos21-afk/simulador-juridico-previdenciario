@@ -1741,7 +1741,14 @@ def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadore
     assert "Com salário de contribuição reconhecido: 1" in preview
     assert "Com valor de contribuição pago reconhecido: 1" in preview
     assert "Com data de pagamento reconhecida: 1" in preview
-    assert "Com pelo menos um indicador: 1" in preview
+    result.vinculos[0].codigo_empregador = "12.345.678/0001-95"
+    result.vinculos[0].indicadores = ["IREC-INDPEND"]
+    preview = cnis_import_preview_text(result)
+
+    assert "Vínculos com CNPJ/CEI/CPF reconhecido: 1" in preview
+    assert "Vínculos com indicador: 1" in preview
+    assert "Competências com indicador: 1" in preview
+    assert "IREC-INDPEND (1)" in preview
     assert "IREM-INDPEND (1), PEXT (1)" in preview
     assert "Contribuição: R$ 300,00" in preview
     assert "Salário: R$ 1.500,00" in preview
