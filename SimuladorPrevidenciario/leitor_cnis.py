@@ -48,7 +48,7 @@ MONEY_RE = re.compile(r"(?<![\w/])(?:R\$\s*)?\(?-?\d{1,3}(?:\.\d{3})*,\d{2}\)?|(
 NIT_RE = re.compile(r"\b\d{3}\.?\d{5}\.?\d{2}-?\d\b")
 CPF_RE = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 CNPJ_RE = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
-INDICATOR_RE = re.compile(r"\b[A-Z][A-Z0-9]{1,}(?:-[A-Z0-9]+)*\b")
+INDICATOR_RE = re.compile(r"\b(?:[A-Z0-9]{2,}(?:-[A-Z0-9]{2,})+|PEXT|PRPPS|IEAN)\b")
 
 STOP_INDICATORS = {
     "INSS", "CNIS", "CADASTRO", "NACIONAL", "INFORMACOES", "SOCIAIS",
@@ -711,7 +711,10 @@ def _parse_relation_block(sequence: int, block: str) -> Optional[Vinculo]:
     tail_and_block = f"{block} {after_dates}"
     last_comp_matches = list(COMPETENCIA_RE.finditer(after_dates))
     last_rem = _parse_competencia(last_comp_matches[-1].group(0)) if last_comp_matches else None
-    indicators = _extract_indicators(after_dates)
+    # Indicadores podem ficar depois das datas, no fim do bloco ou em linha própria.
+    # O extrator reconhece somente códigos com formato oficial (ou códigos simples
+    # conhecidos), evitando transformar palavras como EMPREGADO/ATIVO em indicadores.
+    indicators = _extract_indicators(block)
     nature = "BENEFICIO" if tipo == "BENEFICIO" or re.search(r"(?i)\bBENEFICIO\b", block) else "VINCULO"
     if re.search(r"(?i)RECOLHIMENTO|CONTRIBUINTE INDIVIDUAL|FACULTATIVO", block) and not empregador:
         nature = "RECOLHIMENTO"
@@ -805,6 +808,11 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         start = comp_match.start()
         end = competencies[index + 1].start() if index + 1 < len(competencies) else min(len(text), comp_match.end() + 240)
         chunk = text[comp_match.end():end]
+        line_start = text.rfind("\\n", 0, start) + 1
+        line_end = text.find("\\n", start)
+        if line_end < 0:
+            line_end = len(text)
+        row_line = text[line_start:line_end]
 
         # A competência deve ser preservada quando a linha pertence claramente
         # a uma tabela de remunerações/contribuições, mesmo sem valor legível.
@@ -914,7 +922,10 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
             tipo = "REMUNERACAO"
             paid_value, salary_value = None, values[0]
 
-        indicators = _extract_indicators(chunk)
+        # Une a linha física da competência ao trecho até a próxima competência.
+        # Alguns PDFs separam indicadores em uma linha visual contígua; não associamos
+        # códigos de competências seguintes, pois o chunk termina antes da próxima.
+        indicators = _extract_indicators(row_line + " " + chunk)
         seq = _current_sequence_before(text, start)
         if seq not in known_sequences:
             seq = None
