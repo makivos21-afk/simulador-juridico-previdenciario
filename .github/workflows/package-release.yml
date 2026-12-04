@@ -52,9 +52,16 @@ jobs:
             $version = "0.9.13-dev"
           }
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $releaseTag = "${{ github.ref_name }}"
+          } else {
+            $releaseTag = "v$version-$shortSha"
+          }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
+          "APP_BUILD_ID=$shortSha" >> $env:GITHUB_ENV
+          "APP_RELEASE_TAG=$releaseTag" >> $env:GITHUB_ENV
           "app_version=$version" >> $env:GITHUB_OUTPUT
-          "release_tag=v$version-$shortSha" >> $env:GITHUB_OUTPUT
+          "release_tag=$releaseTag" >> $env:GITHUB_OUTPUT
       - name: Conferir versão do aplicativo
         shell: pwsh
         run: |
@@ -136,7 +143,9 @@ jobs:
             Instalador Windows compilado e aprovado no teste automatizado de instalação e desinstalação.
             Builds da branch principal são pré-versões identificadas pelo commit.
             Versões com sufixo -dev são versões de desenvolvimento e não representam homologação jurídica de todos os cálculos.
-          files: SimuladorPrevidenciario/release-assets/*.exe
+          files: |
+            SimuladorPrevidenciario/release-assets/*.exe
+            SimuladorPrevidenciario/release-assets/build-info.json
           fail_on_unmatched_files: true
           overwrite_files: true
       - name: Publicar artefato Windows apenas em execução manual fora da branch principal

@@ -40,6 +40,11 @@ from importador_tabua_ibge import (
     baixar_e_importar_tabua_ibge_rgps,
 )
 from atualizador_fatores_mps import consultar_links_mps, importar_fatores_mps
+from atualizador_app import (
+    baixar_instalador,
+    carregar_metadados_build,
+    verificar_ultima_atualizacao as verificar_atualizacao_remota,
+)
 from bases_oficiais import build_official_update_package
 from pacote_bases import importar_pacote_bases, validar_pacote_bases, PackageValidationError
 from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
@@ -51,6 +56,7 @@ except Exception:  # permite desenvolvimento/testes em ambientes sem o pacote
 
 APP_NAME = "Simulador Jurídico Previdenciário"
 APP_VERSION = "0.9.13-dev"
+APP_BUILD_INFO = carregar_metadados_build()
 PBC_MARCO_OPCOES = {
     "DER — Entrada do requerimento": "DER",
     "DAT — Afastamento do trabalho": "DAT",
@@ -747,10 +753,16 @@ class PrevidenciarioApp:
         self.selected_client: Optional[dict[str, Any]] = None
         self.current_view = "dashboard"
         self.content: Optional[tk.Frame] = None
+        self._update_check_in_progress = False
+        self._update_download_in_progress = False
+        self.update_button: Optional[ttk.Button] = None
         self._style()
         self._build_shell()
         self._select_first_client()
         self.show_dashboard()
+        # A checagem inicial é silenciosa e não bloqueia a abertura do sistema.
+        if getattr(sys, "frozen", False) and sys.platform == "win32":
+            self.root.after(3000, self._verificar_atualizacoes_automaticamente)
 
     def _style(self) -> None:
         style = ttk.Style(self.root)
@@ -794,8 +806,8 @@ class PrevidenciarioApp:
             self.nav_buttons[key] = btn
         tk.Frame(self.sidebar, bg="#334867", height=1).pack(fill="x", padx=18, pady=(24, 12))
         tk.Label(self.sidebar, text="DADOS LOCAIS", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=22)
-        tk.Label(self.sidebar, text="Offline • SQLite", bg=NAV, fg="#FFFFFF", font=("Segoe UI", 9)).pack(anchor="w", padx=22, pady=(5, 0))
-        tk.Label(self.sidebar, text="Versão de desenvolvimento", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8)).pack(anchor="w", padx=22, pady=(2, 18))
+        tk.Label(self.sidebar, text="Banco local • SQLite", bg=NAV, fg="#FFFFFF", font=("Segoe UI", 9)).pack(anchor="w", padx=22, pady=(5, 0))
+        tk.Label(self.sidebar, text=f"Versão {APP_VERSION}", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8)).pack(anchor="w", padx=22, pady=(2, 18))
 
         right = tk.Frame(self.root, bg=BG)
         right.grid(row=0, column=1, sticky="nsew")
@@ -810,6 +822,11 @@ class PrevidenciarioApp:
         self.client_context.grid(row=1, column=0, sticky="w", padx=26, pady=(0, 12))
         self.header_actions = tk.Frame(self.header, bg=PANEL)
         self.header_actions.grid(row=0, column=1, rowspan=2, sticky="e", padx=20)
+        if sys.platform == "win32":
+            self.update_button = ttk.Button(
+                self.header_actions, text="Verificar atualizações", command=self.verificar_atualizacoes
+            )
+            self.update_button.pack(side="right", padx=(0, 8))
         ttk.Button(self.header_actions, text="Selecionar cliente", command=self._choose_client).pack(side="right")
         self.content_host = tk.Frame(right, bg=BG)
         self.content_host.grid(row=1, column=0, sticky="nsew")
@@ -4648,6 +4665,143 @@ class PrevidenciarioApp:
         self.calc_detail.delete("1.0", "end")
         self.calc_detail.insert("1.0", "\n".join(lines))
         self.calc_detail.configure(state="disabled")
+
+    def verificar_atualizacoes(self) -> None:
+        """Dispara uma verificação manual sem congelar a janela."""
+        if self.update_button is None:
+            return
+        self._iniciar_verificacao_atualizacoes(automatica=False)
+
+    def _verificar_atualizacoes_automaticamente(self) -> None:
+        self._iniciar_verificacao_atualizacoes(automatica=True)
+
+    def _iniciar_verificacao_atualizacoes(self, automatica: bool) -> None:
+        if self.update_button is None or self._update_check_in_progress or self._update_download_in_progress:
+            return
+        self._update_check_in_progress = True
+        self.update_button.configure(state="disabled", text="Verificando...")
+
+        build_id = str(APP_BUILD_INFO.get("commit") or APP_BUILD_INFO.get("commit_short") or "")
+
+        def worker() -> None:
+            result = None
+            error: Optional[Exception] = None
+            try:
+                result = verificar_atualizacao_remota(
+                    current_build_id=build_id,
+                    current_version=APP_VERSION,
+                )
+            except Exception as exc:
+                error = exc
+            try:
+                self.root.after(
+                    0,
+                    lambda: self._concluir_verificacao_atualizacoes(result, error, automatica),
+                )
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=worker, name="verificar-atualizacao", daemon=True).start()
+
+    def _concluir_verificacao_atualizacoes(
+        self,
+        result: Any,
+        error: Optional[Exception],
+        automatica: bool,
+    ) -> None:
+        self._update_check_in_progress = False
+        if self.update_button is not None:
+            self.update_button.configure(state="normal", text="Verificar atualizações")
+        if error:
+            if not automatica:
+                messagebox.showerror(
+                    "Não foi possível verificar atualizações",
+                    str(error),
+                    parent=self.root,
+                )
+            return
+
+        if not result or not result.update_available:
+            if not automatica:
+                messagebox.showinfo(
+                    "Simulador atualizado",
+                    f"Você já está usando a versão mais recente disponível ({APP_VERSION}).",
+                    parent=self.root,
+                )
+            return
+
+        release = result.release
+        answer = messagebox.askyesno(
+            "Atualização disponível",
+            (
+                f"Foi encontrada uma nova versão do Simulador.\n\n"
+                f"Versão disponível: {release.version}\n"
+                f"Publicada em: {release.published_at or 'data não informada'}\n\n"
+                "Deseja baixar e instalar agora? O programa será fechado durante a instalação. "
+                "O banco de clientes, os CNIS, documentos e backups locais ficam preservados."
+            ),
+            parent=self.root,
+        )
+        if answer:
+            self._baixar_e_instalar_atualizacao(release)
+
+    def _baixar_e_instalar_atualizacao(self, release: Any) -> None:
+        if self.update_button is None or self._update_download_in_progress:
+            return
+        self._update_download_in_progress = True
+        self.update_button.configure(state="disabled", text="Baixando atualização...")
+
+        def worker() -> None:
+            installer_path: Optional[Path] = None
+            error: Optional[Exception] = None
+            try:
+                installer_path = baixar_instalador(release)
+            except Exception as exc:
+                error = exc
+            try:
+                self.root.after(
+                    0,
+                    lambda: self._concluir_download_atualizacao(installer_path, error),
+                )
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=worker, name="baixar-atualizacao", daemon=True).start()
+
+    def _concluir_download_atualizacao(
+        self,
+        installer_path: Optional[Path],
+        error: Optional[Exception],
+    ) -> None:
+        self._update_download_in_progress = False
+        if self.update_button is not None:
+            self.update_button.configure(state="normal", text="Verificar atualizações")
+        if error or not installer_path or not installer_path.is_file():
+            messagebox.showerror(
+                "Falha no download",
+                str(error or "O instalador não foi encontrado após o download."),
+                parent=self.root,
+            )
+            return
+
+        try:
+            # O Inno Setup fecha a aplicação, substitui apenas os arquivos do
+            # programa e mantém o diretório local de banco e documentos.
+            subprocess.Popen(
+                [str(installer_path), "/CLOSEAPPLICATIONS"],
+                cwd=str(installer_path.parent),
+                shell=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            messagebox.showerror(
+                "Não foi possível iniciar a instalação",
+                f"O instalador foi baixado e verificado, mas não abriu.\n\n{exc}\n\n"
+                f"Arquivo: {installer_path}",
+                parent=self.root,
+            )
+            return
+
+        self.root.after(250, self._on_close)
 
     def _on_close(self) -> None:
         self.root.destroy()
