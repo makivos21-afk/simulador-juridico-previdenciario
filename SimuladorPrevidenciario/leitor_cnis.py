@@ -493,33 +493,43 @@ def _extract_pdfplumber_page_text(
         if any(value.startswith("COMPETENCIA") for value in folded_words) and "INDICADORES" in folded_words:
             add_header_layout(top, row_words)
 
-    # Último fallback: algumas versões do pdfplumber devolvem palavras sem
-    # agrupá-las em uma mesma linha. Recupera as posições dos cabeçalhos em
-    # toda a página, deduplicando coordenadas repetidas de cabeçalho.
-    if not header_layouts:
-        competence_words = [
-            word for word in words
-            if _fold(str(word.get("text", ""))).startswith("competencia")
-        ]
-        indicator_words = [
-            word for word in words
-            if _fold(str(word.get("text", ""))) == "indicadores"
-        ]
-        competence_x = sorted({
-            round(float(word["x0"]), 2) for word in competence_words
-        })
-        indicator_x = sorted({
-            round(float(word["x0"]), 2) for word in indicator_words
-        })
-        if competence_x and len(competence_x) == len(indicator_x):
-            header_top = min(
-                [float(word.get("top", 0.0)) for word in competence_words + indicator_words],
-                default=0.0,
-            )
-            header_layouts.append((header_top, competence_x, indicator_x))
+    # Fallback independente do agrupamento de linhas: recupera as posições
+    # de todos os cabeçalhos da página. Isso cobre PDFs em que o pdfplumber
+    # mistura ou fragmenta os grupos de competências lado a lado.
+    pagewide_layout: Optional[tuple[float, list[float], list[float]]] = None
+    competence_words = [
+        word for word in words
+        if _fold(str(word.get("text", ""))).startswith("competencia")
+    ]
+    indicator_words = [
+        word for word in words
+        if _fold(str(word.get("text", ""))) == "indicadores"
+    ]
+    competence_x = sorted({
+        round(float(word["x0"]), 2) for word in competence_words
+    })
+    indicator_x = sorted({
+        round(float(word["x0"]), 2) for word in indicator_words
+    })
+    if competence_x and len(competence_x) == len(indicator_x):
+        header_top = min(
+            [float(word.get("top", 0.0)) for word in competence_words + indicator_words],
+            default=0.0,
+        )
+        pagewide_layout = (header_top, competence_x, indicator_x)
+        if not any(
+            existing[1] == competence_x and existing[2] == indicator_x
+            for existing in header_layouts
+        ):
+            header_layouts.append(pagewide_layout)
 
     updated_layout = known_layout
-    if header_layouts:
+    if pagewide_layout:
+        updated_layout = {
+            "competencia_x": pagewide_layout[1],
+            "indicadores_x": pagewide_layout[2],
+        }
+    elif header_layouts:
         latest = max(header_layouts, key=lambda item: item[0])
         updated_layout = {
             "competencia_x": latest[1],
@@ -562,11 +572,25 @@ def _extract_pdfplumber_page_text(
         if abs(row_top - indicator_top) > 12.0:
             continue
 
+        row_matches = list(COMPETENCIA_RE.finditer(str(row.get("text", ""))))
         eligible_headers = [
             item for item in header_layouts if item[0] <= row_top + 1.0
         ]
-        if eligible_headers:
-            header = max(eligible_headers, key=lambda item: item[0])
+        # Prefere o leiaute cujas colunas correspondam à quantidade efetiva
+        # de competências desta linha; um cabeçalho incompleto não deve
+        # bloquear a associação de uma tabela válida.
+        matching_headers = [
+            item for item in eligible_headers
+            if len(item[1]) == len(row_matches) == len(item[2])
+        ]
+        if (
+            pagewide_layout
+            and pagewide_layout[0] <= row_top + 1.0
+            and len(pagewide_layout[1]) == len(row_matches) == len(pagewide_layout[2])
+        ):
+            matching_headers.insert(0, pagewide_layout)
+        if matching_headers:
+            header = max(matching_headers, key=lambda item: item[0])
             layout = {
                 "competencia_x": header[1],
                 "indicadores_x": header[2],
@@ -581,7 +605,6 @@ def _extract_pdfplumber_page_text(
 
         competence_columns = layout["competencia_x"]
         indicator_columns = layout["indicadores_x"]
-        row_matches = list(COMPETENCIA_RE.finditer(str(row.get("text", ""))))
         # Os blocos mensais e os cabeçalhos são ordenados da esquerda para a direita.
         # Associar pelo índice da coluna evita depender de palavras de competência
         # que podem ser omitidas ou fragmentadas pelo extrator PDF.
