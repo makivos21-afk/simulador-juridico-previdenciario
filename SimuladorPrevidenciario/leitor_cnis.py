@@ -407,6 +407,48 @@ def _page_image_coverage(page: Any) -> float:
         return 0.0
 
 
+
+def _page_text_structure_score(text: str) -> float:
+    """Pontua a preservação de linhas de tabelas mensais em PDFs CNIS.
+
+    Alguns PDFs posicionam cada coluna em blocos verticais. Nesses casos, a
+    extração textual ordenada por bloco pode colocar salários, contribuições
+    e indicadores fora da competência correta. Um texto com competências
+    agrupadas em linhas curtas é preferível para a leitura tabular.
+    """
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if not lines:
+        return -1_000_000.0
+
+    competence_counts = [
+        len(COMPETENCIA_RE.findall(line))
+        for line in lines
+        if COMPETENCIA_RE.search(line)
+    ]
+    longest_line = max(len(line) for line in lines)
+    if competence_counts:
+        row_like = sum(1 for count in competence_counts if count <= 4)
+        oversized = sum(max(0, count - 4) for count in competence_counts)
+        return (
+            row_like * 6
+            + len(competence_counts) * 2
+            - oversized * 4
+            - max(0, longest_line - 260) / 300
+        )
+    return min(len(lines), 120) * 2 - longest_line / 500
+
+
+def _prefer_structured_page_text(primary: str, alternative: str) -> str:
+    """Escolhe a extração que melhor preserva a estrutura mensal do CNIS."""
+    if not str(alternative or "").strip():
+        return primary or ""
+    if not str(primary or "").strip():
+        return alternative
+    if _page_text_structure_score(alternative) > _page_text_structure_score(primary):
+        return alternative
+    return primary
+
+
 def _extract_pdf_text_details(
     pdf_path: str | Path,
 ) -> tuple[str, int, list[str], list[int], list[int], list[dict[str, Any]]]:
@@ -438,26 +480,26 @@ def _extract_pdf_text_details(
     except Exception as exc:
         warnings.append(f"PyMuPDF não conseguiu ler o arquivo: {exc}")
 
-    # Aplica a extração alternativa por página para PDFs mistos (texto + imagem).
-    if not page_texts or any(len(re.sub(r"\s", "", value)) < 80 for value in page_texts):
-        try:
-            import pdfplumber
-            with pdfplumber.open(path) as pdf:
-                if not page_count:
-                    page_count = len(pdf.pages)
-                if not page_texts:
-                    page_texts = [""] * len(pdf.pages)
-                while len(page_image_coverages) < len(pdf.pages):
-                    page_image_coverages.append(0.0)
-                for index, pdf_page in enumerate(pdf.pages):
-                    if index >= len(page_texts):
-                        page_texts.append("")
-                    if len(re.sub(r"\s", "", page_texts[index])) < 80:
-                        fallback = pdf_page.extract_text(x_tolerance=2, y_tolerance=3) or ""
-                        if len(fallback) > len(page_texts[index]):
-                            page_texts[index] = fallback
-        except Exception as exc:
-            warnings.append(f"pdfplumber não conseguiu extrair texto: {exc}")
+    # Compara a extração do PyMuPDF com a leitura de linhas do pdfplumber.
+    # Em tabelas CNIS com colunas lado a lado, o PyMuPDF pode agrupar cada
+    # coluna verticalmente e trocar a ordem visual de contribuição/salário.
+    # O pdfplumber é escolhido somente quando preserva melhor as linhas mensais.
+    try:
+        import pdfplumber
+        with pdfplumber.open(path) as pdf:
+            if not page_count:
+                page_count = len(pdf.pages)
+            while len(page_texts) < len(pdf.pages):
+                page_texts.append("")
+            while len(page_image_coverages) < len(pdf.pages):
+                page_image_coverages.append(0.0)
+            for index, pdf_page in enumerate(pdf.pages):
+                alternative = pdf_page.extract_text(x_tolerance=2, y_tolerance=3) or ""
+                page_texts[index] = _prefer_structured_page_text(
+                    page_texts[index], alternative
+                )
+    except Exception as exc:
+        warnings.append(f"pdfplumber não conseguiu comparar a estrutura das páginas: {exc}")
 
     ocr_pages: list[int] = []
     rejected_lines: list[dict[str, Any]] = []
@@ -876,7 +918,7 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
             if seq not in known_sequences:
                 seq = None
             tipo = "CONTRIBUICAO" if is_contribution_table else "REMUNERACAO"
-            indicators = _extract_indicators(row_line)
+            indicators = _extract_indicators(chunk)
             competencia = f"{comp_match.group(2)}-{comp_match.group(1)}"
             key = (seq, competencia, None, None, None, tuple(indicators), tipo)
             if key in seen:
@@ -922,10 +964,10 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
             tipo = "REMUNERACAO"
             paid_value, salary_value = None, values[0]
 
-        # Une a linha física da competência ao trecho até a próxima competência.
-        # Alguns PDFs separam indicadores em uma linha visual contígua; não associamos
-        # códigos de competências seguintes, pois o chunk termina antes da próxima.
-        indicators = _extract_indicators(row_line + " " + chunk)
+        # O chunk termina na competência seguinte. Não usar a linha física inteira:
+        # layouts com duas ou três competências lado a lado poderiam copiar o
+        # indicador de uma competência vizinha para esta.
+        indicators = _extract_indicators(chunk)
         seq = _current_sequence_before(text, start)
         if seq not in known_sequences:
             seq = None
