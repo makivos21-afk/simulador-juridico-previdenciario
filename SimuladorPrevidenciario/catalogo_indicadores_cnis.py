@@ -605,7 +605,8 @@ _OCORRENCIAS_GERAIS: tuple[dict[str, Any], ...] = (
             "Indica possível enquadramento para atividade especial porque o empregador "
             "informou contribuição relacionada à exposição. O indicador não reconhece "
             "automaticamente a atividade especial nem dispensa a análise administrativa "
-            "e técnica da prova, como PPP e documentos ambientais."
+            "e técnica da prova, como PPP e documentos ambientais. Não converte tempo "
+            "automaticamente nem reconhece especialidade sem análise da prova."
         ),
         "pagina_anexo_v": 109, "severidade_padrao": "INFORMATIVO",
         "bloqueia_previa": False, "efeito_preliminar": "POSSÍVEL ATIVIDADE ESPECIAL - EXIGE PROVA",
@@ -1062,7 +1063,7 @@ _OCORRENCIAS_GERAIS: tuple[dict[str, Any], ...] = (
         "codigo": "PREC-FACULTCONC",
         "titulo": "Contribuição facultativa concomitante com outros vínculos",
         "descricao_oficial": "Recolhimento ou período de contribuinte facultativo concomitante com outros vínculos",
-        "esclarecimentos": "Indica recolhimento facultativo concomitante com outra filiação. O Anexo V esclarece que não há impacto quando os vínculos obrigatórios estão corretos e a concomitância está confirmada. Revisar vínculos sem data de rescisão ou códigos de pagamento equivocados; não presumir invalidade sem conferir datas e categoria.",
+        "esclarecimentos": "Indica recolhimento facultativo concomitante com outra filiação. O Anexo V esclarece que não há impacto quando os vínculos obrigatórios estão corretos e a concomitância está confirmada. Não invalida automaticamente a competência. Revisar vínculos sem data de rescisão ou códigos de pagamento equivocados; não presumir invalidade sem conferir datas e categoria.",
         "pagina_anexo_v": 4,
         "severidade_padrao": "CONFERIR",
         "bloqueia_previa": False,

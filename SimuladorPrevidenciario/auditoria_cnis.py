@@ -341,7 +341,9 @@ def interpretar_indicador_cnis(
             result["explicacao"] = (
                 "Competência anterior a 11/2019: o Anexo V relaciona este indicador a recolhimentos "
                 "inferiores ao mínimo, desde 07/1994, em categorias como contribuinte individual, "
-                "facultativo e segurado especial. Sem ajuste válido, o lançamento não deve ser "
+                "facultativo e segurado especial, observando o marco de 09/2015 indicado no Anexo V. "
+                "Para empregado doméstico, desde 10/2015 o CNIS utiliza remunerações do eSocial. "
+                "Sem ajuste válido, o lançamento não deve ser "
                 "utilizado automaticamente para tempo, carência ou salário de contribuição. "
                 "Confira a categoria, alíquota, base de cálculo e prova do pagamento."
             )
