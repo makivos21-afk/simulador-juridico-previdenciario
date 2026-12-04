@@ -368,3 +368,46 @@ def test_indicador_isolado_sem_cabecalho_nao_e_atribuido_por_acao() -> None:
     text, warnings, _layout = leitor_cnis._extract_pdfplumber_page_text(FakePage())
     assert warnings == ["PREC-MENOR-MIN"]
     assert "PREC-MENOR-MIN" not in text
+
+
+
+def test_extracao_reconhece_tres_grupos_de_competencias_no_mesmo_linha() -> None:
+    class FakePage:
+        def extract_text_lines(self, **_kwargs):
+            return [
+                {
+                    "text": "Competência Remuneração Indicadores "
+                            "Competência Remuneração Indicadores "
+                            "Competência Remuneração Indicadores",
+                    "top": 50.0,
+                },
+                {
+                    "text": "01/2020 1.500,00 02/2020 1.600,00 03/2020 1.700,00",
+                    "top": 103.0,
+                },
+                {"text": "PREM-EXT", "top": 109.0},
+            ]
+
+        def extract_words(self, **_kwargs):
+            return [
+                {"text": "Competência", "x0": 10.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 100.0, "top": 50.0},
+                {"text": "Competência", "x0": 300.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 400.0, "top": 50.0},
+                {"text": "Competência", "x0": 590.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 700.0, "top": 50.0},
+                {"text": "01/2020", "x0": 10.0, "top": 103.0},
+                {"text": "02/2020", "x0": 300.0, "top": 103.0},
+                {"text": "03/2020", "x0": 590.0, "top": 103.0},
+                {"text": "PREM-EXT", "x0": 705.0, "top": 109.0},
+            ]
+
+    text, warnings, layout = leitor_cnis._extract_pdfplumber_page_text(FakePage())
+    assert warnings == []
+    assert len(layout["competencia_x"]) == 3
+    row = next(line for line in text.splitlines() if "01/2020" in line)
+    first, rest = row.split("02/2020", 1)
+    second, third = rest.split("03/2020", 1)
+    assert "PREM-EXT" not in first
+    assert "PREM-EXT" not in second
+    assert "PREM-EXT" in third
