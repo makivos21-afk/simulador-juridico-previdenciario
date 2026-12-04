@@ -187,10 +187,16 @@ CNIS_INDICATOR_GUIDANCE: dict[str, tuple[str, str]] = {
     ),
     "IREC-LIM-SM": (
         "Indicador de recolhimento",
-        "A contribuição foi limitada ao salário mínimo no CNIS. O Anexo V informa que, "
-        "na situação descrita para a LC 123, o recolhimento apropriado pode ter superado "
-        "o limite mínimo e o salário exibido permanece no piso; conferir o cálculo e eventual "
-        "pedido de restituição de excedente à Receita Federal.",
+        "O Anexo V descreve recolhimento apropriado superior ao limite mínimo estabelecido "
+        "na LC 123/2006: o CNIS exibe o salário de contribuição limitado ao piso. O segurado "
+        "pode solicitar à Receita Federal a restituição do excedente, desde que não alcançado "
+        "pela prescrição. Não confundir com PREC-MENOR-MIN, que indica recolhimento abaixo do mínimo.",
+    ),
+    "IREC-LC123-SUP": (
+        "Indicador de recolhimento",
+        "Recolhimento no Plano Simplificado da LC 123/2006 superior ao salário mínimo. "
+        "O salário de contribuição é limitado ao mínimo; o Anexo V prevê possibilidade de "
+        "solicitar à Receita Federal a restituição do excedente, desde que não alcançado pela prescrição.",
     ),
     "IREC-MEI": (
         "Indicador de recolhimento",
