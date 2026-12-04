@@ -476,7 +476,7 @@ def _extract_pdfplumber_page_text(
         remainder = line_text
         for code in codes:
             remainder = re.sub(re.escape(code), "", remainder, flags=re.IGNORECASE)
-        remainder = re.sub(r"[\\s,;.:]+", "", remainder)
+        remainder = re.sub(r"[\s,;.:]+", "", remainder)
         if remainder:
             continue
 
@@ -586,7 +586,7 @@ def _extract_pdfplumber_page_text(
         modified[row_index] = "".join(pieces)
         removed_lines.add(indicator_line_index)
 
-    output = "\\n".join(
+    output = "\n".join(
         text for index, text in modified.items()
         if index not in removed_lines and text.strip()
     )
