@@ -362,7 +362,7 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
             guidance = CNIS_INDICATOR_GUIDANCE.get(base_code)
             if guidance:
                 kind, description = guidance
-                lines.append(f"{code} [{kind}; {count} ocorrência(s)]: {description}")
+                lines.append(f"{code} [{kind}] ({count} ocorrência(s)): {description}")
             else:
                 lines.append(
                     f"{code}: código reconhecido, mas sem descrição no catálogo local; "

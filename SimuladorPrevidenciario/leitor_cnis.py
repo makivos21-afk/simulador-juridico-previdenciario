@@ -436,6 +436,27 @@ def _extract_pdfplumber_page_text(
         return fallback, [], known_layout
 
     header_layouts: list[tuple[float, list[float], list[float]]] = []
+
+    def add_header_layout(top: float, header_words: list[dict[str, Any]]) -> None:
+        competence_x = sorted(
+            float(word["x0"]) for word in header_words
+            if _fold(str(word.get("text", ""))).startswith("competencia")
+        )
+        indicator_x = sorted(
+            float(word["x0"]) for word in header_words
+            if _fold(str(word.get("text", ""))) == "indicadores"
+        )
+        if competence_x and len(competence_x) == len(indicator_x):
+            candidate = (top, competence_x, indicator_x)
+            if not any(
+                abs(existing[0] - top) <= 1.0
+                and existing[1] == competence_x
+                and existing[2] == indicator_x
+                for existing in header_layouts
+            ):
+                header_layouts.append(candidate)
+
+    # Primeiro, utiliza as linhas de cabeçalho reconhecidas pelo pdfplumber.
     for line in lines:
         folded = _fold(str(line.get("text", "")))
         if "competencia" not in folded or "indicadores" not in folded or not (
@@ -451,16 +472,26 @@ def _extract_pdfplumber_page_text(
             word for word in words
             if abs(float(word.get("top", 0.0)) - top) <= 3.5
         ]
-        competence_x = sorted(
-            float(word["x0"]) for word in header_words
-            if _fold(str(word.get("text", ""))).startswith("competencia")
-        )
-        indicator_x = sorted(
-            float(word["x0"]) for word in header_words
-            if _fold(str(word.get("text", ""))) == "indicadores"
-        )
-        if competence_x and len(competence_x) == len(indicator_x):
-            header_layouts.append((top, competence_x, indicator_x))
+        add_header_layout(top, header_words)
+
+    # Em alguns PDFs a extração de linhas omite o cabeçalho, embora as palavras
+    # e suas coordenadas estejam disponíveis. Reconstrói os grupos por posição.
+    word_rows: list[list[dict[str, Any]]] = []
+    word_row_tops: list[float] = []
+    for word in sorted(words, key=lambda item: float(item.get("top", 0.0))):
+        top = float(word.get("top", 0.0))
+        if word_rows and abs(top - word_row_tops[-1]) <= 3.5:
+            word_rows[-1].append(word)
+            word_row_tops[-1] = sum(
+                float(item.get("top", 0.0)) for item in word_rows[-1]
+            ) / len(word_rows[-1])
+        else:
+            word_rows.append([word])
+            word_row_tops.append(top)
+    for top, row_words in zip(word_row_tops, word_rows):
+        folded_words = [_fold(str(word.get("text", ""))) for word in row_words]
+        if any(value.startswith("COMPETENCIA") for value in folded_words) and "INDICADORES" in folded_words:
+            add_header_layout(top, row_words)
 
     updated_layout = known_layout
     if header_layouts:
@@ -526,17 +557,12 @@ def _extract_pdfplumber_page_text(
         competence_columns = layout["competencia_x"]
         indicator_columns = layout["indicadores_x"]
         row_matches = list(COMPETENCIA_RE.finditer(str(row.get("text", ""))))
-        row_competence_words = sorted(
-            [
-                word for word in words
-                if COMPETENCIA_RE.fullmatch(str(word.get("text", "")).strip())
-                and abs(float(word.get("top", 0.0)) - row_top) <= 4.5
-            ],
-            key=lambda word: float(word["x0"]),
-        )
+        # Os blocos mensais e os cabeçalhos são ordenados da esquerda para a direita.
+        # Associar pelo índice da coluna evita depender de palavras de competência
+        # que podem ser omitidas ou fragmentadas pelo extrator PDF.
         if (
             not row_matches
-            or len(row_matches) != len(row_competence_words)
+            or len(row_matches) != len(competence_columns)
             or len(competence_columns) != len(indicator_columns)
         ):
             removed_lines.add(indicator_line_index)
@@ -561,13 +587,7 @@ def _extract_pdfplumber_page_text(
                 range(len(indicator_columns)),
                 key=lambda index: abs(x_position - indicator_columns[index]),
             )
-            target_index = min(
-                range(len(row_competence_words)),
-                key=lambda index: abs(
-                    float(row_competence_words[index]["x0"])
-                    - competence_columns[group_index]
-                ),
-            )
+            target_index = group_index
             if target_index < len(row_matches):
                 codes_by_competence.setdefault(target_index, []).append(code)
 
@@ -712,7 +732,7 @@ def _extract_pdf_text_details(
     needs_ocr = [
         index for index, value in enumerate(page_texts)
         if (
-            len(re.sub(r"\s", "", value)) < 80
+            not re.sub(r"\s", "", value)
             or (
                 index < len(page_image_coverages)
                 and page_image_coverages[index] >= 0.30

@@ -254,7 +254,8 @@ def test_leitor_preserva_indicadores_e_valores_de_contribuicao_por_competencia()
     by_month = {item.competencia: item for item in rows}
 
     assert len(links) == 1
-    assert links[0].indicadores == ["IEAN", "PEXT"]
+    # IEAN aparece no bloco mensal de 02/2020; no vínculo, o PDF informa PEXT.
+    assert links[0].indicadores == ["PEXT"]
     assert by_month["2020-01"].salario_contribuicao_centavos == 150000
     assert by_month["2020-01"].indicadores == ["IREM-INDPEND"]
     assert by_month["2020-02"].salario_contribuicao_centavos == 160000
@@ -310,7 +311,7 @@ def test_vinculo_reconhece_identificador_cnpj_sem_confundir_com_nome_da_empresa(
     assert links[0].codigo_empregador == "12.345.678/0001-95"
     assert links[0].empregador == "EMPRESA EXEMPLO LTDA"
     assert links[0].tipo_filiado == "EMPREGADO"
-    assert links[0].indicadores == ["PEXT"]
+    assert links[0].indicadores == ["IEAN", "PEXT"]
 
 
 
