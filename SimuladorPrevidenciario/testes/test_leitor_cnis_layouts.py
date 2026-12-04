@@ -223,3 +223,43 @@ def test_validador_sinaliza_marcadores_de_categoria_conflitantes() -> None:
     assert link.confianca == "BAIXA"
     assert findings[0]["codigo"] == "CATEGORIAS_FILIADO_CONFLITANTES"
     assert findings[0]["categorias_detectadas"] == ["FACULTATIVO", "EMPREGADO"]
+
+
+
+def test_extrator_reconhece_codigos_de_indicador_sem_transformar_palavras_em_codigos() -> None:
+    raw = "EMPREGADO ATIVO COMPETENCIA IREM-INDPEND PEXT IEAN PRPPS PREC-MENOR-MIN"
+    assert leitor_cnis._extract_indicators(raw) == [
+        "IREM-INDPEND", "PEXT", "IEAN", "PRPPS", "PREC-MENOR-MIN"
+    ]
+
+
+def test_leitor_preserva_indicadores_e_valores_de_contribuicao_por_competencia() -> None:
+    raw_text = "\\n".join([
+        "EXTRATO PREVIDENCIARIO CNIS",
+        "RELACOES PREVIDENCIARIAS",
+        "1 EMPRESA TESTE 01/01/2019 31/12/2020 EMPREGADO PEXT",
+        "DETALHAMENTO DE REMUNERACOES - SEQ. 1",
+        "Competência Salário de Contribuição Indicadores",
+        "01/2020 1.500,00 IREM-INDPEND",
+        "02/2020 1.600,00 IEAN",
+        "CONTRIBUICOES - SEQ. 1",
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição Indicadores",
+        "03/2020 15/04/2020 180,00 1.800,00 IREC-LC123",
+    ])
+
+    links = leitor_cnis._parse_vinculos(raw_text)
+    rows = leitor_cnis._parse_remunerations(raw_text, {1})
+    by_month = {item.competencia: item for item in rows}
+
+    assert len(links) == 1
+    assert links[0].indicadores == ["PEXT"]
+    assert by_month["2020-01"].salario_contribuicao_centavos == 150000
+    assert by_month["2020-01"].indicadores == ["IREM-INDPEND"]
+    assert by_month["2020-02"].salario_contribuicao_centavos == 160000
+    assert by_month["2020-02"].indicadores == ["IEAN"]
+    contribution = by_month["2020-03"]
+    assert contribution.tipo_lancamento == "CONTRIBUICAO"
+    assert contribution.data_pagamento == "2020-04-15"
+    assert contribution.valor_contribuicao_centavos == 18000
+    assert contribution.salario_contribuicao_centavos == 180000
+    assert contribution.indicadores == ["IREC-LC123"]
