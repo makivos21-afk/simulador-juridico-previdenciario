@@ -551,7 +551,7 @@ def _extract_pdfplumber_page_text(
 
         if not layout:
             removed_lines.add(indicator_line_index)
-            unassociated.extend(codes)
+            unassociated.extend(f"{code}::SEM_LAYOUT" for code in codes)
             continue
 
         competence_columns = layout["competencia_x"]
@@ -566,7 +566,7 @@ def _extract_pdfplumber_page_text(
             or len(competence_columns) != len(indicator_columns)
         ):
             removed_lines.add(indicator_line_index)
-            unassociated.extend(codes)
+            unassociated.extend(f"{code}::LINHA_INCOMPATIVEL({len(row_matches)}/{len(competence_columns)}/{len(indicator_columns)})" for code in codes)
             continue
 
         # Não deduplicar aqui: o mesmo código pode aparecer nas duas
@@ -595,7 +595,7 @@ def _extract_pdfplumber_page_text(
 
         if not codes_by_competence:
             removed_lines.add(indicator_line_index)
-            unassociated.extend(codes)
+            unassociated.extend(f"{code}::SEM_POSICAO_DE_PALAVRA" for code in codes)
             continue
 
         source = str(row.get("text", ""))
