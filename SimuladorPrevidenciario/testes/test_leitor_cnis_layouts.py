@@ -467,3 +467,23 @@ def test_vinculo_reconhece_cei_de_doze_digitos() -> None:
     assert len(links) == 1
     assert links[0].codigo_empregador == "123456789012"
     assert links[0].empregador == "EMPRESA EXEMPLO"
+
+
+
+def test_indicador_geral_do_vinculo_seguinte_nao_vaza_para_ultima_competencia() -> None:
+    text = "\n".join([
+        "CONTRIBUICOES - SEQ. 1",
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição Indicadores",
+        "01/2020 15/02/2020 56,10 510,00 IREC-LC123",
+        "Seq. NIT Origem do Vínculo Tipo Filiado Data Início Data Fim Indicadores",
+        "2 123.45678.90-1 RECOLHIMENTO Facultativo 01/02/2020 29/02/2020 IREC-INDPEND",
+        "CONTRIBUICOES - SEQ. 2",
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição Indicadores",
+        "02/2020 15/03/2020 56,10 510,00 IREC-LC123",
+    ])
+    rows = leitor_cnis._parse_remunerations(text, {1, 2})
+    by_month = {row.competencia: row for row in rows}
+    assert by_month["2020-01"].indicadores == ["IREC-LC123"]
+    assert by_month["2020-02"].indicadores == ["IREC-LC123"]
+    assert by_month["2020-01"].sequencia_vinculo == 1
+    assert by_month["2020-02"].sequencia_vinculo == 2
