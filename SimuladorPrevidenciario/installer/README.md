@@ -27,7 +27,7 @@ O atualizador:
 - Consulta somente metadados públicos de versão do repositório GitHub. Não lê nem envia nome, CPF, NIT, CNIS, banco SQLite, documentos ou backups dos clientes.
 - Usa a data de publicação e o identificador do commit para distinguir builds de desenvolvimento que compartilham o mesmo número de versão.
 - Baixa o instalador oficial Windows da Release, confere tamanho, formato executável e SHA-256 antes de abri-lo.
-- Inicia o instalador Inno Setup existente. O banco e os documentos ficam em `%LOCALAPPDATA%\\SimuladorPrevidenciario`, fora da pasta substituída pelo instalador.
+- Inicia o instalador Inno Setup existente. O banco e os documentos ficam em `%LOCALAPPDATA%\SimuladorPrevidenciario`, fora da pasta substituída pelo instalador.
 
 A checagem depende de conexão HTTPS com GitHub. Se a rede estiver indisponível, o aplicativo continua funcionando normalmente e a consulta manual pode ser repetida depois. O SHA-256 detecta alterações ou corrupção do arquivo em trânsito; ele não substitui uma assinatura digital Authenticode do editor, que ainda não está configurada.
 
