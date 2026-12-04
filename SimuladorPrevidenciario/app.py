@@ -755,12 +755,13 @@ class PrevidenciarioApp:
         self.content: Optional[tk.Frame] = None
         self._update_check_in_progress = False
         self._update_download_in_progress = False
+        self.update_button: Optional[ttk.Button] = None
         self._style()
         self._build_shell()
         self._select_first_client()
         self.show_dashboard()
         # A checagem inicial é silenciosa e não bloqueia a abertura do sistema.
-        if getattr(sys, "frozen", False):
+        if getattr(sys, "frozen", False) and sys.platform == "win32":
             self.root.after(3000, self._verificar_atualizacoes_automaticamente)
 
     def _style(self) -> None:
@@ -821,10 +822,11 @@ class PrevidenciarioApp:
         self.client_context.grid(row=1, column=0, sticky="w", padx=26, pady=(0, 12))
         self.header_actions = tk.Frame(self.header, bg=PANEL)
         self.header_actions.grid(row=0, column=1, rowspan=2, sticky="e", padx=20)
-        self.update_button = ttk.Button(
-            self.header_actions, text="Verificar atualizações", command=self.verificar_atualizacoes
-        )
-        self.update_button.pack(side="right", padx=(0, 8))
+        if sys.platform == "win32":
+            self.update_button = ttk.Button(
+                self.header_actions, text="Verificar atualizações", command=self.verificar_atualizacoes
+            )
+            self.update_button.pack(side="right", padx=(0, 8))
         ttk.Button(self.header_actions, text="Selecionar cliente", command=self._choose_client).pack(side="right")
         self.content_host = tk.Frame(right, bg=BG)
         self.content_host.grid(row=1, column=0, sticky="nsew")
@@ -4666,13 +4668,15 @@ class PrevidenciarioApp:
 
     def verificar_atualizacoes(self) -> None:
         """Dispara uma verificação manual sem congelar a janela."""
+        if self.update_button is None:
+            return
         self._iniciar_verificacao_atualizacoes(automatica=False)
 
     def _verificar_atualizacoes_automaticamente(self) -> None:
         self._iniciar_verificacao_atualizacoes(automatica=True)
 
     def _iniciar_verificacao_atualizacoes(self, automatica: bool) -> None:
-        if self._update_check_in_progress or self._update_download_in_progress:
+        if self.update_button is None or self._update_check_in_progress or self._update_download_in_progress:
             return
         self._update_check_in_progress = True
         self.update_button.configure(state="disabled", text="Verificando...")
@@ -4706,7 +4710,8 @@ class PrevidenciarioApp:
         automatica: bool,
     ) -> None:
         self._update_check_in_progress = False
-        self.update_button.configure(state="normal", text="Verificar atualizações")
+        if self.update_button is not None:
+            self.update_button.configure(state="normal", text="Verificar atualizações")
         if error:
             if not automatica:
                 messagebox.showerror(
@@ -4741,7 +4746,7 @@ class PrevidenciarioApp:
             self._baixar_e_instalar_atualizacao(release)
 
     def _baixar_e_instalar_atualizacao(self, release: Any) -> None:
-        if self._update_download_in_progress:
+        if self.update_button is None or self._update_download_in_progress:
             return
         self._update_download_in_progress = True
         self.update_button.configure(state="disabled", text="Baixando atualização...")
@@ -4769,7 +4774,8 @@ class PrevidenciarioApp:
         error: Optional[Exception],
     ) -> None:
         self._update_download_in_progress = False
-        self.update_button.configure(state="normal", text="Verificar atualizações")
+        if self.update_button is not None:
+            self.update_button.configure(state="normal", text="Verificar atualizações")
         if error or not installer_path or not installer_path.is_file():
             messagebox.showerror(
                 "Falha no download",
