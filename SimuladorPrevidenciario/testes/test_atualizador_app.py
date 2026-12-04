@@ -169,3 +169,41 @@ def test_metadados_de_build_ausentes_nao_quebram_codigo_fonte(monkeypatch):
     monkeypatch.setattr(atualizador_app.sys, "frozen", False, raising=False)
 
     assert carregar_metadados_build() == {}
+
+
+def test_usa_metadados_da_release_para_versoes_sem_sha_no_tag():
+    tag = "v1.0.0"
+    commit = "abcdef0123456789abcdef0123456789abcdef01"
+    api_release = make_release(tag, "2026-12-05T10:00:00Z", commit=commit)
+    api_release["assets"].append(
+        {
+            "name": "build-info.json",
+            "browser_download_url": (
+                "https://github.com/makivos21-afk/simulador-juridico-previdenciario/"
+                f"releases/download/{tag}/build-info.json"
+            ),
+            "size": 100,
+        }
+    )
+    metadata = {
+        "version": "1.0.0",
+        "commit": commit,
+        "release_tag": tag,
+    }
+
+    def opener(request: Request, timeout: int = 20):
+        if request.full_url.endswith("/releases?per_page=30"):
+            payload = json.dumps([api_release]).encode("utf-8")
+        else:
+            payload = json.dumps(metadata).encode("utf-8")
+        return FakeResponse(payload, request.full_url)
+
+    result = verificar_ultima_atualizacao(
+        current_build_id="1234567",
+        current_version="0.9.13-dev",
+        opener=opener,
+    )
+
+    assert result.release.version == "1.0.0"
+    assert result.release.commit_sha == commit
+    assert result.update_available is True
