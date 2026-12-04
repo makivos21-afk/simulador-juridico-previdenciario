@@ -661,7 +661,15 @@ def _extract_pdfplumber_page_text(
                 if code not in _extract_indicators(segment)
             ]
             if extra_codes:
-                segment = segment.rstrip() + " " + ", ".join(extra_codes) + " "
+                # Posiciona o indicador logo após a competência. Assim ele
+                # permanece dentro do bloco mensal mesmo quando a data de
+                # pagamento contém uma sequência MM/AAAA semelhante.
+                competence_end = match.end() - match.start()
+                segment = (
+                    segment[:competence_end]
+                    + " " + ", ".join(extra_codes) + " "
+                    + segment[competence_end:]
+                )
             pieces.append(source[cursor:match.start()] + segment)
             cursor = segment_end
         pieces.append(source[cursor:])
