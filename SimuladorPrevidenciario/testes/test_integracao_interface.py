@@ -1771,7 +1771,7 @@ def test_previa_exibe_interpretacao_dos_indicadores_conhecidos_e_aviso_para_desc
                 data_pagamento="2011-02-15",
                 valor_contribuicao_centavos=5610,
                 salario_contribuicao_centavos=51000,
-                indicadores=["IREC-LC123", "CODIGO-NAO-CATALOGADO"],
+                indicadores=["IREC-LC123", "IREC-LIM-SM", "CODIGO-NAO-CATALOGADO"],
                 sequencia_vinculo=1,
             )
         ],
@@ -1779,4 +1779,5 @@ def test_previa_exibe_interpretacao_dos_indicadores_conhecidos_e_aviso_para_desc
     preview = cnis_import_preview_text(result)
     assert "IREC-INDPEND [Indicador geral]" in preview
     assert "IREC-LC123 [Indicador de recolhimento]" in preview
+    assert "IREC-LIM-SM [Indicador de recolhimento]" in preview
     assert "CODIGO-NAO-CATALOGADO: código reconhecido, mas sem descrição no catálogo local" in preview
