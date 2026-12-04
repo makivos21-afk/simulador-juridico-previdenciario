@@ -26,7 +26,7 @@ from typing import Any, Optional
 
 from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
-from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx
+from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx, interpretar_indicador_cnis
 from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
@@ -230,7 +230,7 @@ CNIS_INDICATOR_GUIDANCE: dict[str, tuple[str, str]] = {
 
 
 def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
-    """Resume campos reconhecidos por vínculo e competência, sem transformar ausência em zero."""
+    """Resume campos do CNIS e interpreta indicadores com contexto de competência/categoria."""
     remuneracoes = list(getattr(result, "remuneracoes", []) or [])
     vinculos = list(getattr(result, "vinculos", []) or [])
     with_salary = sum(item.salario_contribuicao_centavos is not None for item in remuneracoes)
@@ -242,12 +242,46 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
 
     link_indicator_counts: dict[str, int] = {}
     remuneration_indicator_counts: dict[str, int] = {}
+    category_by_sequence: dict[int, str] = {}
+    contexts: list[tuple[str, Optional[str], Optional[str]]] = []
+
     for item in vinculos:
-        for code in item.indicadores or []:
+        sequence = getattr(item, "sequencia", None)
+        category = getattr(item, "tipo_filiado", None)
+        if sequence is not None and category:
+            category_by_sequence[int(sequence)] = str(category)
+        codes = list(item.indicadores or [])
+        for code in codes:
             link_indicator_counts[str(code)] = link_indicator_counts.get(str(code), 0) + 1
+        subindicator = next((code for code in codes if str(code).startswith("FBR-AUT-")), None)
+        for code in codes:
+            normalized = str(code)
+            if normalized.startswith("FBR-AUT-") and "PREC-FBR" in codes:
+                continue
+            if normalized == "PREC-FBR" and subindicator:
+                normalized = f"PREC-FBR ({subindicator})"
+            contexts.append((normalized, None, str(category) if category else None))
+
     for item in remuneracoes:
-        for code in item.indicadores or []:
-            remuneration_indicator_counts[str(code)] = remuneration_indicator_counts.get(str(code), 0) + 1
+        codes = list(item.indicadores or [])
+        sequence = getattr(item, "sequencia_vinculo", None)
+        category = category_by_sequence.get(int(sequence)) if sequence is not None else None
+        for code in codes:
+            remuneration_indicator_counts[str(code)] = (
+                remuneration_indicator_counts.get(str(code), 0) + 1
+            )
+        subindicator = next((code for code in codes if str(code).startswith("FBR-AUT-")), None)
+        for code in codes:
+            normalized = str(code)
+            if normalized.startswith("FBR-AUT-") and "PREC-FBR" in codes:
+                continue
+            if normalized == "PREC-FBR" and subindicator:
+                normalized = f"PREC-FBR ({subindicator})"
+            contexts.append((
+                normalized,
+                str(item.competencia) if getattr(item, "competencia", None) else None,
+                category,
+            ))
 
     lines = [
         f"Vínculos identificados: {len(vinculos)}",
@@ -279,20 +313,44 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
             "confira a coluna Indicadores no PDF original."
         )
 
-    all_codes = sorted(set(link_indicator_counts) | set(remuneration_indicator_counts))
-    if all_codes:
+    # Agrupa interpretações equivalentes e separa situações em que a competência
+    # muda a regra aplicável (por exemplo, PREC-MENOR-MIN antes/depois da EC 103).
+    interpretations: dict[tuple[str, str, str, str], int] = {}
+    unknown_codes: dict[str, int] = {}
+    for code, competence, category in contexts:
+        parsed = interpretar_indicador_cnis(code, competence, category)
+        if parsed:
+            key = (
+                code,
+                str(parsed.get("classe") or "INDICADOR"),
+                str(parsed.get("vigencia_regra") or ""),
+                str(parsed.get("titulo") or ""),
+            )
+            interpretations[key] = interpretations.get(key, 0) + 1
+        else:
+            base_code = code.split(" (", 1)[0]
+            if base_code in CNIS_INDICATOR_GUIDANCE:
+                unknown_codes[code] = unknown_codes.get(code, 0) + 1
+            else:
+                unknown_codes[code] = unknown_codes.get(code, 0) + 1
+
+    if contexts:
         lines.append("")
         lines.append("Interpretação inicial dos indicadores (Anexo V do INSS):")
-        for code in all_codes:
-            guidance = CNIS_INDICATOR_GUIDANCE.get(code)
+        for (code, classification, rule_period, title_text), count in sorted(interpretations.items()):
+            details = interpretar_indicador_cnis(code)
+            description = str(details.get("explicacao") or "") if details else ""
+            lines.append(
+                f"{code} [{classification}; {count} ocorrência(s)] {title_text}: {description}"
+            )
+            if rule_period:
+                lines.append(f"  Contexto: {rule_period}")
+        for code, count in sorted(unknown_codes.items()):
+            base_code = code.split(" (", 1)[0]
+            guidance = CNIS_INDICATOR_GUIDANCE.get(base_code)
             if guidance:
                 kind, description = guidance
-                lines.append(f"{code} [{kind}]: {description}")
-            elif code.startswith("FBR-AUT-"):
-                lines.append(
-                    f"{code} [Subindicador]: motivo específico da pendência de facultativo "
-                    "de baixa renda; conferir a descrição correspondente no Anexo V."
-                )
+                lines.append(f"{code} [{kind}; {count} ocorrência(s)]: {description}")
             else:
                 lines.append(
                     f"{code}: código reconhecido, mas sem descrição no catálogo local; "
