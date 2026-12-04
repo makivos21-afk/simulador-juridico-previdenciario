@@ -408,6 +408,191 @@ def _page_image_coverage(page: Any) -> float:
 
 
 
+def _extract_pdfplumber_page_text(
+    pdf_page: Any,
+    known_layout: Optional[dict[str, list[float]]] = None,
+    y_tolerance: float = 4.0,
+) -> tuple[str, list[str], Optional[dict[str, list[float]]]]:
+    """Reconstrói linhas CNIS e reassocia indicadores isolados pela posição da coluna.
+
+    Há extratos em que um indicador fica poucos pontos acima/abaixo da linha mensal.
+    Somente a proximidade vertical não basta: o código também precisa coincidir com
+    a coluna "Indicadores" do mesmo bloco mensal (o CNIS pode ter 2 ou 3 blocos lado a lado).
+    """
+    try:
+        lines = pdf_page.extract_text_lines(x_tolerance=2, y_tolerance=y_tolerance)
+        words = pdf_page.extract_words(x_tolerance=2, y_tolerance=y_tolerance)
+    except (AttributeError, TypeError):
+        fallback = pdf_page.extract_text(x_tolerance=2, y_tolerance=y_tolerance) or ""
+        return fallback, [], known_layout
+
+    header_layouts: list[tuple[float, list[float], list[float]]] = []
+    for line in lines:
+        folded = _fold(str(line.get("text", "")))
+        if "competencia" not in folded or "indicadores" not in folded or not (
+            "data" in folded or "pgto" in folded
+        ):
+            continue
+        top = float(line.get("top", 0.0))
+        header_words = [
+            word for word in words
+            if abs(float(word.get("top", 0.0)) - top) <= 3.5
+        ]
+        competence_x = sorted(
+            float(word["x0"]) for word in header_words
+            if _fold(str(word.get("text", ""))).startswith("competencia")
+        )
+        indicator_x = sorted(
+            float(word["x0"]) for word in header_words
+            if _fold(str(word.get("text", ""))) == "indicadores"
+        )
+        if competence_x and len(competence_x) == len(indicator_x):
+            header_layouts.append((top, competence_x, indicator_x))
+
+    updated_layout = known_layout
+    if header_layouts:
+        latest = max(header_layouts, key=lambda item: item[0])
+        updated_layout = {
+            "competencia_x": latest[1],
+            "indicadores_x": latest[2],
+        }
+
+    modified = {index: str(line.get("text", "")) for index, line in enumerate(lines)}
+    removed_lines: set[int] = set()
+    unassociated: list[str] = []
+    competence_rows = [
+        (index, line) for index, line in enumerate(lines)
+        if COMPETENCIA_RE.search(str(line.get("text", "")))
+    ]
+
+    for indicator_line_index, indicator_line in enumerate(lines):
+        line_text = str(indicator_line.get("text", ""))
+        codes = _extract_indicators(line_text)
+        if not codes or COMPETENCIA_RE.search(line_text):
+            continue
+
+        # Só trata linhas compostas apenas por códigos. Textos de relação/vínculo
+        # que também contenham datas ou descrições continuam no texto original.
+        remainder = line_text
+        for code in codes:
+            remainder = re.sub(re.escape(code), "", remainder, flags=re.IGNORECASE)
+        remainder = re.sub(r"[\\s,;.:]+", "", remainder)
+        if remainder:
+            continue
+
+        indicator_top = float(indicator_line.get("top", 0.0))
+        nearest = min(
+            competence_rows,
+            key=lambda pair: abs(float(pair[1].get("top", 0.0)) - indicator_top),
+            default=None,
+        )
+        if nearest is None:
+            continue
+        row_index, row = nearest
+        row_top = float(row.get("top", 0.0))
+        if abs(row_top - indicator_top) > 12.0:
+            continue
+
+        eligible_headers = [
+            item for item in header_layouts if item[0] <= row_top + 1.0
+        ]
+        if eligible_headers:
+            header = max(eligible_headers, key=lambda item: item[0])
+            layout = {
+                "competencia_x": header[1],
+                "indicadores_x": header[2],
+            }
+        else:
+            layout = updated_layout
+
+        if not layout:
+            removed_lines.add(indicator_line_index)
+            unassociated.extend(codes)
+            continue
+
+        competence_columns = layout["competencia_x"]
+        indicator_columns = layout["indicadores_x"]
+        row_matches = list(COMPETENCIA_RE.finditer(str(row.get("text", ""))))
+        row_competence_words = sorted(
+            [
+                word for word in words
+                if COMPETENCIA_RE.fullmatch(str(word.get("text", "")).strip())
+                and abs(float(word.get("top", 0.0)) - row_top) <= 4.5
+            ],
+            key=lambda word: float(word["x0"]),
+        )
+        if (
+            not row_matches
+            or len(row_matches) != len(row_competence_words)
+            or len(competence_columns) != len(indicator_columns)
+        ):
+            removed_lines.add(indicator_line_index)
+            unassociated.extend(codes)
+            continue
+
+        code_positions: list[tuple[str, float]] = []
+        for code in codes:
+            code_word = next(
+                (
+                    word for word in words
+                    if abs(float(word.get("top", 0.0)) - indicator_top) <= 3.5
+                    and code.upper() in str(word.get("text", "")).upper()
+                ),
+                None,
+            )
+            if code_word is not None:
+                code_positions.append((code, float(code_word["x0"])))
+
+        codes_by_competence: dict[int, list[str]] = {}
+        for code, x_position in code_positions:
+            group_index = min(
+                range(len(indicator_columns)),
+                key=lambda index: abs(x_position - indicator_columns[index]),
+            )
+            target_index = min(
+                range(len(row_competence_words)),
+                key=lambda index: abs(
+                    float(row_competence_words[index]["x0"])
+                    - competence_columns[group_index]
+                ),
+            )
+            if target_index < len(row_matches):
+                codes_by_competence.setdefault(target_index, []).append(code)
+
+        if not codes_by_competence:
+            removed_lines.add(indicator_line_index)
+            unassociated.extend(codes)
+            continue
+
+        source = str(row.get("text", ""))
+        pieces: list[str] = []
+        cursor = 0
+        for index, match in enumerate(row_matches):
+            segment_end = (
+                row_matches[index + 1].start()
+                if index + 1 < len(row_matches)
+                else len(source)
+            )
+            segment = source[match.start():segment_end]
+            extra_codes = [
+                code for code in codes_by_competence.get(index, [])
+                if code not in _extract_indicators(segment)
+            ]
+            if extra_codes:
+                segment = segment.rstrip() + " " + ", ".join(extra_codes) + " "
+            pieces.append(source[cursor:match.start()] + segment)
+            cursor = segment_end
+        pieces.append(source[cursor:])
+        modified[row_index] = "".join(pieces)
+        removed_lines.add(indicator_line_index)
+
+    output = "\\n".join(
+        text for index, text in modified.items()
+        if index not in removed_lines and text.strip()
+    )
+    return output, list(dict.fromkeys(unassociated)), updated_layout
+
+
 def _page_text_structure_score(text: str) -> float:
     """Pontua a preservação de linhas de tabelas mensais em PDFs CNIS.
 
@@ -486,6 +671,7 @@ def _extract_pdf_text_details(
     # O pdfplumber é escolhido somente quando preserva melhor as linhas mensais.
     try:
         import pdfplumber
+        layout_columns: Optional[dict[str, list[float]]] = None
         with pdfplumber.open(path) as pdf:
             if not page_count:
                 page_count = len(pdf.pages)
@@ -494,7 +680,15 @@ def _extract_pdf_text_details(
             while len(page_image_coverages) < len(pdf.pages):
                 page_image_coverages.append(0.0)
             for index, pdf_page in enumerate(pdf.pages):
-                alternative = pdf_page.extract_text(x_tolerance=2, y_tolerance=3) or ""
+                alternative, unassociated_indicators, layout_columns = (
+                    _extract_pdfplumber_page_text(pdf_page, layout_columns)
+                )
+                if unassociated_indicators:
+                    warnings.append(
+                        f"Página {index + 1}: indicadores sem associação segura à competência: "
+                        + ", ".join(unassociated_indicators)
+                        + ". Confira visualmente o PDF antes de utilizá-los no cálculo."
+                    )
                 page_texts[index] = _prefer_structured_page_text(
                     page_texts[index], alternative
                 )
