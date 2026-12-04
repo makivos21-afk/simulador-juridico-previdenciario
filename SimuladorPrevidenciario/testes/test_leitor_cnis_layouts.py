@@ -227,7 +227,7 @@ def test_validador_sinaliza_marcadores_de_categoria_conflitantes() -> None:
 
 
 def test_extrator_reconhece_codigos_de_indicador_sem_transformar_palavras_em_codigos() -> None:
-    raw = "EMPREGADO ATIVO COMPETENCIA IREM-INDPEND PEXT IEAN PRPPS PREC-MENOR-MIN"
+    raw = "EMPREGADO ATIVO COMPETENCIA 2020-04 15-04-2020 IREM-INDPEND PEXT IEAN PRPPS PREC-MENOR-MIN EMPRESA-TESTE"
     assert leitor_cnis._extract_indicators(raw) == [
         "IREM-INDPEND", "PEXT", "IEAN", "PRPPS", "PREC-MENOR-MIN"
     ]
