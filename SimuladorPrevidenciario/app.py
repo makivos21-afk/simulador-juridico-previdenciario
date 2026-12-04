@@ -187,7 +187,7 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
 
     lines = [
         f"Vínculos identificados: {len(vinculos)}",
-        f"Competências/l lançamentos identificados: {len(remuneracoes)}",
+        f"Competências/lançamentos identificados: {len(remuneracoes)}",
         f"Com salário de contribuição reconhecido: {with_salary}",
         f"Com valor de contribuição pago reconhecido: {with_contribution}",
         f"Com data de pagamento reconhecida: {with_payment_date}",
