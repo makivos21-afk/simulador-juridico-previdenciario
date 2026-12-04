@@ -199,7 +199,7 @@ def simular_projecao(
     if modality["base_minima_obrigatoria"]:
         if int(salario_contribuicao_centavos) != minimum_current:
             raise ValueError(
-                f"A modalidade {modalidade_titulo if False else modalidade} utiliza exclusivamente "
+                f"A modalidade {modality['titulo']} utiliza exclusivamente "
                 f"o salário mínimo da data-base ({minimum_current} centavos)."
             )
         initial_salary = minimum_current
