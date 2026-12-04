@@ -20,11 +20,13 @@ $BuildReleaseTag = [string]$env:APP_RELEASE_TAG
 if (-not $BuildReleaseTag) { $BuildReleaseTag = "v$env:APP_VERSION-$BuildShort" }
 
 $BuildInfoPath = Join-Path $OutputDirectory "build-info.json"
+$BuildCommitValue = $BuildCommit.ToLowerInvariant()
+if ($BuildCommit -eq "local") { $BuildCommitValue = "" }
 $BuildInfo = [ordered]@{
     schema_version = 1
     application = "Simulador Jurídico Previdenciário"
     version = [string]$env:APP_VERSION
-    commit = if ($BuildCommit -eq "local") { "" } else { $BuildCommit.ToLowerInvariant() }
+    commit = $BuildCommitValue
     commit_short = $BuildShort.ToLowerInvariant()
     release_tag = $BuildReleaseTag
     built_at_utc = (Get-Date).ToUniversalTime().ToString("o")
