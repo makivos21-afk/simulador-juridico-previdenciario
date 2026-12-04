@@ -164,6 +164,7 @@ def test_mei_5_usa_minimo_restringe_regras_por_idade_e_calcula_custo_previdencia
         salario_contribuicao_centavos=162100,
         horizonte_anos=10,
         modalidade="MEI_5",
+        crescimento_real_anual_percentual=10,
         declaracao_enquadramento=True,
     )
 
@@ -234,9 +235,9 @@ def test_20_por_cento_preserva_regras_urbanas_gerais_sem_declaracao_adicional():
     result = simular_projecao(
         nascimento="1965-01-01",
         sexo="M",
-        primeira_filiacao_confirmada="2000-01-01",
+        primeira_filiacao_confirmada="1985-01-01",
         periodos_historicos=[{
-            "inicio": "2000-01-01", "fim": None, "categoria": "COMUM",
+            "inicio": "1985-01-01", "fim": None, "categoria": "COMUM",
             "especial_grau": None, "contar": True,
         }],
         salarios_historicos=salaries,
@@ -251,5 +252,5 @@ def test_20_por_cento_preserva_regras_urbanas_gerais_sem_declaracao_adicional():
 
     assert result["declaracao_enquadramento_confirmada"] is False
     assert result["regras_limitadas_a_aposentadoria_por_idade"] is False
-    assert any("Transição — pontos" in item["regra"] for item in result["alternativas"]) is False
+    assert any("Transição — pontos" in item["regra"] for item in result["alternativas"])
     assert result["modalidade"] == "FACULTATIVO_20"
