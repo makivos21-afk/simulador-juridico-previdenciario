@@ -173,34 +173,52 @@ def money(cents: Optional[int]) -> str:
 
 
 def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
-    """Resume campos efetivamente extraídos do CNIS sem converter ausências em zero."""
+    """Resume campos reconhecidos por vínculo e competência, sem transformar ausência em zero."""
     remuneracoes = list(getattr(result, "remuneracoes", []) or [])
     vinculos = list(getattr(result, "vinculos", []) or [])
     with_salary = sum(item.salario_contribuicao_centavos is not None for item in remuneracoes)
     with_contribution = sum(item.valor_contribuicao_centavos is not None for item in remuneracoes)
     with_payment_date = sum(bool(item.data_pagamento) for item in remuneracoes)
-    with_indicators = sum(bool(item.indicadores) for item in remuneracoes)
-    indicator_counts: dict[str, int] = {}
+    links_with_indicators = sum(bool(item.indicadores) for item in vinculos)
+    remunerations_with_indicators = sum(bool(item.indicadores) for item in remuneracoes)
+    links_with_identifier = sum(bool(getattr(item, "codigo_empregador", None)) for item in vinculos)
+
+    link_indicator_counts: dict[str, int] = {}
+    remuneration_indicator_counts: dict[str, int] = {}
+    for item in vinculos:
+        for code in item.indicadores or []:
+            link_indicator_counts[str(code)] = link_indicator_counts.get(str(code), 0) + 1
     for item in remuneracoes:
         for code in item.indicadores or []:
-            indicator_counts[str(code)] = indicator_counts.get(str(code), 0) + 1
+            remuneration_indicator_counts[str(code)] = remuneration_indicator_counts.get(str(code), 0) + 1
 
     lines = [
         f"Vínculos identificados: {len(vinculos)}",
+        f"Vínculos com CNPJ/CEI/CPF reconhecido: {links_with_identifier}",
         f"Competências/lançamentos identificados: {len(remuneracoes)}",
         f"Com salário de contribuição reconhecido: {with_salary}",
         f"Com valor de contribuição pago reconhecido: {with_contribution}",
         f"Com data de pagamento reconhecida: {with_payment_date}",
-        f"Com pelo menos um indicador: {with_indicators}",
+        f"Vínculos com indicador: {links_with_indicators}",
+        f"Competências com indicador: {remunerations_with_indicators}",
     ]
-    if indicator_counts:
-        indicator_summary = ", ".join(
-            f"{code} ({count})" for code, count in sorted(indicator_counts.items())
+
+    if link_indicator_counts:
+        summary = ", ".join(
+            f"{code} ({count})" for code, count in sorted(link_indicator_counts.items())
         )
-        lines.append("Códigos de indicadores extraídos: " + indicator_summary)
+        lines.append("Indicadores nos vínculos: " + summary)
+    else:
+        lines.append("Indicadores nos vínculos: nenhum reconhecido automaticamente.")
+
+    if remuneration_indicator_counts:
+        summary = ", ".join(
+            f"{code} ({count})" for code, count in sorted(remuneration_indicator_counts.items())
+        )
+        lines.append("Indicadores nas competências: " + summary)
     else:
         lines.append(
-            "Códigos de indicadores extraídos: nenhum reconhecido automaticamente; "
+            "Indicadores nas competências: nenhum reconhecido automaticamente; "
             "confira a coluna Indicadores no PDF original."
         )
 
@@ -1057,7 +1075,7 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Excluir vínculo", command=self._delete_vinculo).pack(side="right")
         self.vinculo_tree = self._tree(page, [
             ("id", "ID", 45), ("categoria", "Categoria", 110), ("especie", "Espécie", 80),
-            ("empregador", "Empregador / origem", 220), ("inicio", "Data início", 100),
+            ("empregador", "Empregador / origem", 180), ("cnpj", "CNPJ / CEI / CPF", 135), ("inicio", "Data início", 100),
             ("fim", "Data fim", 100), ("tipo", "Tipo filiado", 130),
             ("indicadores", "Indicadores", 145), ("calculo", "C/E", 50), ("status", "Revisão", 140),
         ], height=16)
@@ -1080,7 +1098,7 @@ class PrevidenciarioApp:
             tree.insert("", "end", iid=str(row["id"]), values=(
                 row["id"], row["categoria"], row["especie_beneficio"] or "—",
                 row["empregador"] or row["origem_vinculo"] if "origem_vinculo" in row.keys() else row["empregador"] or "—",
-                row["data_inicio"], row["data_fim"] or "—", row["tipo_filiado"] or "—", row["indicador_cnis"] or "—",
+                row["cnpj"] or "—", row["data_inicio"], row["data_fim"] or "—", row["tipo_filiado"] or "—", row["indicador_cnis"] or "—",
                 "C" if included else "E", status,
             ), tags=("included" if included else "pending",))
 
