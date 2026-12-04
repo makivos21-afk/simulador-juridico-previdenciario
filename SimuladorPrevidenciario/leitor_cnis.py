@@ -808,8 +808,8 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         start = comp_match.start()
         end = competencies[index + 1].start() if index + 1 < len(competencies) else min(len(text), comp_match.end() + 240)
         chunk = text[comp_match.end():end]
-        line_start = text.rfind("\\n", 0, start) + 1
-        line_end = text.find("\\n", start)
+        line_start = text.rfind(chr(10), 0, start) + 1;
+        line_end = text.find(chr(10), start);
         if line_end < 0:
             line_end = len(text)
         row_line = text[line_start:line_end]
