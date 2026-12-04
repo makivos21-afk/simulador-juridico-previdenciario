@@ -369,6 +369,45 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
                     "revisar no Anexo V antes de concluir o planejamento."
                 )
 
+    if vinculos:
+        lines.append("")
+        lines.append(f"Amostra dos primeiros {min(len(vinculos), max(1, limit))} vínculos e identificadores:")
+        for item in vinculos[:max(1, limit)]:
+            sequence = getattr(item, "sequencia", None)
+            employer = (
+                getattr(item, "empregador", None)
+                or getattr(item, "origem_vinculo", None)
+                or "Empregador/origem não identificado"
+            )
+            raw_identifier = str(getattr(item, "codigo_empregador", None) or "").strip()
+            identifier_digits = digits(raw_identifier)
+            identifier_type = {
+                14: "CNPJ",
+                12: "CEI",
+                11: "CPF",
+            }.get(len(identifier_digits), "Identificador") if raw_identifier else None
+            identifier = (
+                f"{identifier_type}: {raw_identifier}"
+                if raw_identifier and identifier_type
+                else "Identificador: não reconhecido"
+            )
+            start_date = getattr(item, "data_inicio", None) or "não identificada"
+            end_date = getattr(item, "data_fim", None) or "em aberto/não identificada"
+            category = getattr(item, "tipo_filiado", None) or "categoria não identificada"
+            link_codes = ", ".join(getattr(item, "indicadores", None) or []) or "—"
+            nature = getattr(item, "natureza_registro", None) or "VINCULO"
+            confidence = getattr(item, "confianca", None) or "não classificada"
+            lines.append(
+                f"Seq. {sequence or '—'} | {employer} | {identifier}"
+                f" | Período: {start_date} a {end_date}"
+                f" | Categoria: {category} | Natureza: {nature}"
+                f" | Indicadores: {link_codes} | Confiança: {confidence}"
+            )
+        if len(vinculos) > max(1, limit):
+            lines.append(
+                f"... e mais {len(vinculos) - max(1, limit)} vínculos na tabela completa."
+            )
+
     if remuneracoes:
         lines.append("")
         lines.append(f"Amostra dos primeiros {min(len(remuneracoes), max(1, limit))} lançamentos:")
