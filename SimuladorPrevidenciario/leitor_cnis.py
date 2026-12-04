@@ -41,9 +41,9 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 APP_VERSION = "2.0.0-etapa2"
-DATE_RE = re.compile(r"\b\d{2}/\d{2}/\d{4}\b")
-DATE_CANDIDATE_RE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{4}\b")
-COMPETENCIA_RE = re.compile(r"(?<![\d/])(0[1-9]|1[0-2])/(19\d{2}|20\d{2})\b")
+DATE_RE = re.compile(r"(?<!\d)\d{1,2}/\d{1,2}/\d{4}(?!\d)")
+DATE_CANDIDATE_RE = DATE_RE
+COMPETENCIA_RE = re.compile(r"(?<![\d/])(0?[1-9]|1[0-2])/(19\d{2}|20\d{2})\b")
 MONEY_RE = re.compile(r"(?<![\w/])(?:R\$\s*)?\(?-?\d{1,3}(?:\.\d{3})*,\d{2}\)?|(?<![\w/])(?:R\$\s*)?\(?-?\d+,\d{2}\)?")
 NIT_RE = re.compile(r"\b\d{3}\.?\d{5}\.?\d{2}-?\d\b")
 CPF_RE = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
@@ -75,6 +75,7 @@ class Segurado:
     nome: Optional[str] = None
     data_nascimento: Optional[str] = None  # ISO AAAA-MM-DD
     nome_mae: Optional[str] = None
+    sexo: Optional[str] = None  # M, F ou None quando o CNIS não informa explicitamente
 
 
 @dataclass
@@ -95,6 +96,8 @@ class Vinculo:
     texto_original: str = ""
     confianca: str = "BAIXA"
     avisos_validacao: list[str] = field(default_factory=list)
+    cargo_funcao: Optional[str] = None
+    cbo: Optional[str] = None
 
 
 @dataclass
@@ -130,6 +133,7 @@ class CNISResult:
 
     def to_dict(self, incluir_texto_bruto: bool = True) -> dict[str, Any]:
         data = asdict(self)
+        data["dados_pre_cadastro"] = montar_dados_pre_cadastro(self)
         if not incluir_texto_bruto:
             data.pop("texto_extraido", None)
             for item in data.get("vinculos", []):
@@ -154,22 +158,43 @@ def _fold(value: str) -> str:
 
 
 def _parse_date_br(value: Optional[str]) -> Optional[str]:
-    if not value:
+    """Interpreta exclusivamente DD/MM/AAAA e devolve AAAA-MM-DD.
+
+    Não utiliza locale, heurística day/month ou parser dependente do sistema.
+    """
+    raw = str(value or "").strip()
+    match = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", raw)
+    if not match:
         return None
+    day, month, year = (int(part) for part in match.groups())
     try:
-        return datetime.strptime(value.strip(), "%d/%m/%Y").date().isoformat()
+        return datetime(year, month, day).date().isoformat()
     except ValueError:
         return None
 
 
 def _parse_competencia(value: Optional[str]) -> Optional[str]:
-    if not value:
+    """Normaliza competência para AAAA-MM sem confundi-la com data completa."""
+    raw = str(value or "").strip()
+    if not raw:
         return None
-    match = COMPETENCIA_RE.search(value)
-    if not match:
-        return None
-    month, year = match.group(1), match.group(2)
-    return f"{year}-{month}"
+    match = COMPETENCIA_RE.search(raw)
+    if match:
+        month, year = int(match.group(1)), int(match.group(2))
+        return f"{year:04d}-{month:02d}"
+    folded = _fold(raw)
+    month_names = {
+        "JAN": 1, "JANEIRO": 1, "FEV": 2, "FEVEREIRO": 2,
+        "MAR": 3, "MARCO": 3, "ABR": 4, "ABRIL": 4,
+        "MAI": 5, "MAIO": 5, "JUN": 6, "JUNHO": 6,
+        "JUL": 7, "JULHO": 7, "AGO": 8, "AGOSTO": 8,
+        "SET": 9, "SETEMBRO": 9, "OUT": 10, "OUTUBRO": 10,
+        "NOV": 11, "NOVEMBRO": 11, "DEZ": 12, "DEZEMBRO": 12,
+    }
+    textual = re.search(r"\b([A-ZÇ]{3,12})\s*(?:/|-|DE\s+)\s*((?:19|20)\d{2})\b", folded)
+    if textual and textual.group(1) in month_names:
+        return f"{int(textual.group(2)):04d}-{month_names[textual.group(1)]:02d}"
+    return None
 
 
 def parse_money_to_cents(value: str) -> Optional[int]:
@@ -245,8 +270,11 @@ def _extract_insured(text: str) -> Segurado:
 
     nit = simple(r"\bNIT\s*:?\s*([0-9.\-]{8,})")
     cpf = simple(r"\bCPF\s*:?\s*([0-9.\-]{11,14})")
-    birth_raw = simple(r"\bData\s+de\s+nascimento\s*:?\s*(\d{2}/\d{2}/\d{4})")
+    birth_raw = simple(r"\bData\s+de\s+nascimento\s*:?\s*(\d{1,2}/\d{1,2}/\d{4})")
     birth = _parse_date_br(birth_raw)
+    sex_raw = simple(r"\bSexo\s*:?\s*(MASCULINO|FEMININO|M|F)\b")
+    sex_folded = _fold(sex_raw or "")
+    sex = "M" if sex_folded in {"M", "MASCULINO"} else "F" if sex_folded in {"F", "FEMININO"} else None
 
     nome = _label_value(
         flat,
@@ -270,6 +298,7 @@ def _extract_insured(text: str) -> Segurado:
         nome=nome,
         data_nascimento=birth,
         nome_mae=nome_mae,
+        sexo=sex,
     )
 
 
@@ -1050,6 +1079,16 @@ def _parse_relation_block(sequence: int, block: str) -> Optional[Vinculo]:
     species_match = re.search(r"(?i)(\d{1,3})\s*[-–]\s*([A-ZÀ-Ú][A-ZÀ-Ú /-]{3,})", block)
     species = f"{species_match.group(1)} - {species_match.group(2).strip()}" if species_match else None
     situation_match = re.search(r"(?i)\b(CESSADO|ATIVO|SUSPENSO|ENCERRADO)\b", block)
+    cargo = _label_value(
+        block, r"(?:CARGO|FUN[CÇ][AÃ]O|OCUPA[CÇ][AÃ]O)\s*:?",
+        [r"CBO", r"DATA\s+IN[IÍ]CIO", r"DATA\s+FIM", r"INDICADORES", r"TIPO\s+FILIADO"],
+    )
+    cbo_raw = _label_value(
+        block, r"CBO\s*:?",
+        [r"CARGO", r"FUN[CÇ][AÃ]O", r"OCUPA[CÇ][AÃ]O", r"DATA\s+IN[IÍ]CIO", r"DATA\s+FIM"],
+    )
+    cbo_match = re.search(r"(?<!\d)(\d{4,6})(?!\d)", cbo_raw or "")
+    cbo = cbo_match.group(1) if cbo_match else None
 
     confidence = "ALTA" if len(dates) >= 2 and (nit_match or code_match or tipo) else "MEDIA"
     if len(dates) == 1:
@@ -1071,6 +1110,8 @@ def _parse_relation_block(sequence: int, block: str) -> Optional[Vinculo]:
         situacao_beneficio=situation_match.group(1).upper() if situation_match else None,
         texto_original=block,
         confianca=confidence,
+        cargo_funcao=cargo,
+        cbo=cbo,
     )
 
 
@@ -1214,7 +1255,7 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
                 seq = None
             tipo = "CONTRIBUICAO" if is_contribution_table else "REMUNERACAO"
             indicators = _extract_indicators(chunk)
-            competencia = f"{comp_match.group(2)}-{comp_match.group(1)}"
+            competencia = f"{int(comp_match.group(2)):04d}-{int(comp_match.group(1)):02d}"
             key = (seq, competencia, None, None, None, tuple(indicators), tipo)
             if key in seen:
                 continue
@@ -1272,7 +1313,7 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
             else "MEDIA"
         )
 
-        competencia = f"{comp_match.group(2)}-{comp_match.group(1)}"
+        competencia = f"{int(comp_match.group(2)):04d}-{int(comp_match.group(1)):02d}"
         key = (seq, competencia, payment, paid_value, salary_value, tuple(indicators), tipo)
         if key in seen:
             continue
@@ -1470,6 +1511,91 @@ def _validate_relation_date_tokens(
 # ---------------------------------------------------------------------------
 # Serviço público do leitor
 # ---------------------------------------------------------------------------
+def montar_dados_pre_cadastro(result: CNISResult) -> dict[str, Any]:
+    """Monta dados prontos para o cadastro a partir do que o CNIS realmente informa.
+
+    Não confunde salário de contribuição com salário-base ou salário líquido.
+    Campos ausentes permanecem None; os vínculos e competências seguem pendentes.
+    """
+    insured = result.segurado
+    cpf_digits = re.sub(r"\D", "", insured.cpf or "")
+    nit_digits = re.sub(r"\D", "", insured.nit or "")
+    personal = {
+        "nome_completo": insured.nome,
+        "cpf": cpf_digits if len(cpf_digits) == 11 else None,
+        "pis_pasep": nit_digits if len(nit_digits) in {10, 11} else None,
+        "data_nascimento": insured.data_nascimento,
+        "sexo": insured.sexo or "NAO_INFORMADO",
+        "cargo_funcao": None,
+        "cbo": None,
+    }
+    links = []
+    for link in result.vinculos:
+        identifier = re.sub(r"\D", "", link.codigo_empregador or "")
+        identifier_type = (
+            "CNPJ" if len(identifier) == 14
+            else "CPF" if len(identifier) == 11
+            else "CEI" if len(identifier) == 12
+            else None
+        )
+        links.append({
+            "sequencia_cnis": link.sequencia,
+            "razao_social": link.empregador,
+            "identificador_empregador": identifier or None,
+            "tipo_identificador_empregador": identifier_type,
+            "cnpj": identifier if identifier_type == "CNPJ" else None,
+            "categoria": link.tipo_filiado,
+            "natureza_registro": link.natureza_registro,
+            "data_inicio_vinculo": link.data_inicio,
+            "data_admissao": (
+                link.data_inicio
+                if link.tipo_filiado in {"EMPREGADO", "EMPREGADO_DOMESTICO"}
+                else None
+            ),
+            "data_fim_vinculo": link.data_fim,
+            "cargo_funcao": link.cargo_funcao,
+            "cbo": link.cbo,
+            "indicadores": list(link.indicadores),
+            "confianca": link.confianca,
+        })
+    competences = [{
+        "sequencia_cnis": item.sequencia_vinculo,
+        "competencia": item.competencia,
+        "data_pagamento": item.data_pagamento,
+        "salario_contribuicao_centavos": item.salario_contribuicao_centavos,
+        "valor_contribuicao_centavos": item.valor_contribuicao_centavos,
+        "tipo_lancamento": item.tipo_lancamento,
+        "indicadores": list(item.indicadores),
+        "confianca": item.confianca,
+        "salario_base_centavos": None,
+        "total_proventos_centavos": None,
+        "total_descontos_centavos": None,
+        "valor_liquido_centavos": None,
+    } for item in result.remuneracoes]
+    missing = [
+        key for key, value in personal.items()
+        if value is None or (key == "sexo" and value == "NAO_INFORMADO")
+    ]
+    return {
+        "origem": "CNIS",
+        "dados_pessoais": personal,
+        "empresas_vinculos": links,
+        "competencias_remuneracoes": competences,
+        "campos_nao_informados_no_cnis": [
+            "salario_base_centavos",
+            "total_proventos_centavos",
+            "total_descontos_centavos",
+            "valor_liquido_centavos",
+        ],
+        "campos_pessoais_a_conferir": missing,
+        "observacao": (
+            "Pré-cadastro preliminar. Salário de contribuição do CNIS não é "
+            "salário contratual, proventos ou valor líquido de holerite. "
+            "Vínculos e competências permanecem pendentes de conferência."
+        ),
+    }
+
+
 def read_cnis(pdf_path: str | Path) -> CNISResult:
     path = Path(pdf_path).expanduser().resolve()
     text, pages, extraction_warnings, ocr_pages, ocr_requested_pages, ocr_rejected = _extract_pdf_text_details(path)
@@ -1698,6 +1824,8 @@ def save_to_database(
                     "natureza_registro": link.natureza_registro,
                     "especie_beneficio": link.especie_beneficio,
                     "situacao_beneficio": link.situacao_beneficio,
+                    "cargo_funcao": link.cargo_funcao,
+                    "cbo": link.cbo,
                     "indicadores": link.indicadores,
                     "texto_original": link.texto_original,
                     "confianca_extracao": link.confianca,
@@ -1709,11 +1837,11 @@ def save_to_database(
             cursor = conn.execute(
                 """INSERT INTO vinculos
                    (cliente_id, categoria, empregador, cnpj, nit_pis_pasep,
-                    data_inicio, data_fim, tipo_filiado, especie_beneficio,
-                    situacao_beneficio, sequencia_cnis, confianca_extracao,
-                    indicador_cnis, incluir_calculo, status_revisao,
-                    observacoes, criado_em, atualizado_em)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0,
+                    cargo_funcao, cbo, data_inicio, data_fim, tipo_filiado,
+                    especie_beneficio, situacao_beneficio, sequencia_cnis,
+                    confianca_extracao, indicador_cnis, incluir_calculo,
+                    status_revisao, observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0,
                            'PENDENTE_CONFERENCIA', ?, ?, ?)""",
                 (
                     int(cliente_id),
@@ -1721,6 +1849,8 @@ def save_to_database(
                     link.empregador,
                     link.codigo_empregador,
                     link.nit,
+                    link.cargo_funcao,
+                    link.cbo,
                     link.data_inicio,
                     link.data_fim,
                     link.tipo_filiado,
