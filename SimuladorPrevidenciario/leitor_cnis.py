@@ -600,7 +600,7 @@ def _extract_pdfplumber_page_text(
 
         if not layout:
             removed_lines.add(indicator_line_index)
-            unassociated.extend(codes)
+            unassociated.extend([f"DIAG_SEM_LAYOUT:{codes}:pagewide={pagewide_layout}:updated={updated_layout}"])
             continue
 
         competence_columns = layout["competencia_x"]
@@ -614,7 +614,7 @@ def _extract_pdfplumber_page_text(
             or len(competence_columns) != len(indicator_columns)
         ):
             removed_lines.add(indicator_line_index)
-            unassociated.extend(codes)
+            unassociated.extend([f"DIAG_COL_COUNT:{codes}:rows={len(row_matches)}:comp={len(competence_columns)}:ind={len(indicator_columns)}"])
             continue
 
         # Não deduplicar aqui: o mesmo código pode aparecer nas duas
@@ -643,7 +643,7 @@ def _extract_pdfplumber_page_text(
 
         if not codes_by_competence:
             removed_lines.add(indicator_line_index)
-            unassociated.extend(codes)
+            unassociated.extend([f"DIAG_SEM_POS:{codes}:words={len(words)}:rows={len(row_matches)}:ind={indicator_columns}"])
             continue
 
         source = str(row.get("text", ""))
