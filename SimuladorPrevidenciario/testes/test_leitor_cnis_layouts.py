@@ -1,3 +1,4 @@
+import leitor_cnis
 from __future__ import annotations
 
 import leitor_cnis
@@ -223,3 +224,297 @@ def test_validador_sinaliza_marcadores_de_categoria_conflitantes() -> None:
     assert link.confianca == "BAIXA"
     assert findings[0]["codigo"] == "CATEGORIAS_FILIADO_CONFLITANTES"
     assert findings[0]["categorias_detectadas"] == ["FACULTATIVO", "EMPREGADO"]
+
+
+
+def test_extrator_reconhece_codigos_de_indicador_sem_transformar_palavras_em_codigos() -> None:
+    raw = "EMPREGADO ATIVO COMPETENCIA 2020-04 15-04-2020 IREM-INDPEND PEXT IEAN PRPPS PREC-MENOR-MIN PDESFAZ-AJ-EC103 ASE-DEF AEXT-VT PREC-FBR FBR-AUT-PENDPROCES EMPRESA-TESTE"
+    assert leitor_cnis._extract_indicators(raw) == [
+        "IREM-INDPEND", "PEXT", "IEAN", "PRPPS", "PREC-MENOR-MIN",
+        "PDESFAZ-AJ-EC103", "ASE-DEF", "AEXT-VT",
+        "PREC-FBR", "FBR-AUT-PENDPROCES"
+    ]
+
+
+def test_leitor_preserva_indicadores_e_valores_de_contribuicao_por_competencia() -> None:
+    raw_text = chr(10).join([
+        "EXTRATO PREVIDENCIARIO CNIS",
+        "RELACOES PREVIDENCIARIAS",
+        "1 EMPRESA TESTE 01/01/2019 31/12/2020 EMPREGADO PEXT",
+        "DETALHAMENTO DE REMUNERACOES - SEQ. 1",
+        "Competência Salário de Contribuição Indicadores",
+        "01/2020 1.500,00 IREM-INDPEND",
+        "02/2020 1.600,00 IEAN",
+        "CONTRIBUICOES - SEQ. 1",
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição Indicadores",
+        "03/2020 15/04/2020 180,00 1.800,00 IREC-LC123",
+    ])
+
+    links = leitor_cnis._parse_vinculos(raw_text)
+    rows = leitor_cnis._parse_remunerations(raw_text, {1})
+    by_month = {item.competencia: item for item in rows}
+
+    assert len(links) == 1
+    assert links[0].indicadores == ["IEAN", "PEXT"]
+    assert by_month["2020-01"].salario_contribuicao_centavos == 150000
+    assert by_month["2020-01"].indicadores == ["IREM-INDPEND"]
+    assert by_month["2020-02"].salario_contribuicao_centavos == 160000
+    assert by_month["2020-02"].indicadores == ["IEAN"]
+    contribution = by_month["2020-03"]
+    assert contribution.tipo_lancamento == "CONTRIBUICAO"
+    assert contribution.data_pagamento == "2020-04-15"
+    assert contribution.valor_contribuicao_centavos == 18000
+    assert contribution.salario_contribuicao_centavos == 180000
+    assert contribution.indicadores == ["IREC-LC123"]
+
+
+
+def test_extracao_pdf_prefere_linhas_mensais_a_colunas_agrupadas() -> None:
+    columnar = (
+        "01/2020 02/2020 03/2020 04/2020 05/2020 06/2020 "
+        "1.500,00 1.600,00 1.700,00 1.800,00 1.900,00 2.000,00"
+    )
+    rowwise = "\n".join([
+        "01/2020 15/02/2020 56,10 510,00 IREC-LC123 02/2020 15/03/2020 56,10 510,00 IREC-LC123",
+        "03/2020 15/04/2020 59,95 545,00 IREC-LC123 04/2020 15/05/2020 59,95 545,00 IREC-LC123",
+    ])
+    assert leitor_cnis._page_text_structure_score(rowwise) > leitor_cnis._page_text_structure_score(columnar)
+    assert leitor_cnis._prefer_structured_page_text(columnar, rowwise) == rowwise
+
+
+def test_indicadores_nao_vazam_entre_competencias_na_mesma_linha() -> None:
+    raw_text = "\n".join([
+        "EXTRATO PREVIDENCIARIO CNIS",
+        "CONTRIBUICOES - SEQ. 1",
+        "Competência Data Pgto. Contribuição Salário Contribuição Indicadores",
+        "01/2020 15/02/2020 56,10 510,00 PREC-MENOR-MIN, IREC-LC123 "
+        "02/2020 15/03/2020 59,95 540,00 IREC-LC123",
+    ])
+    rows = leitor_cnis._parse_remunerations(raw_text, {1})
+    by_month = {row.competencia: row for row in rows}
+    assert by_month["2020-01"].valor_contribuicao_centavos == 5610
+    assert by_month["2020-01"].salario_contribuicao_centavos == 51000
+    assert by_month["2020-01"].indicadores == ["PREC-MENOR-MIN", "IREC-LC123"]
+    assert by_month["2020-02"].valor_contribuicao_centavos == 5995
+    assert by_month["2020-02"].salario_contribuicao_centavos == 54000
+    assert by_month["2020-02"].indicadores == ["IREC-LC123"]
+
+
+def test_vinculo_reconhece_identificador_cnpj_sem_confundir_com_nome_da_empresa() -> None:
+    raw_text = "\n".join([
+        "RELACOES PREVIDENCIARIAS",
+        "1 123.45678.90-1 12.345.678/0001-95 EMPRESA EXEMPLO LTDA "
+        "01/01/2020 31/12/2020 EMPREGADO IEAN PEXT",
+    ])
+    links = leitor_cnis._parse_vinculos(raw_text)
+    assert len(links) == 1
+    assert links[0].codigo_empregador == "12.345.678/0001-95"
+    assert links[0].empregador == "EMPRESA EXEMPLO LTDA"
+    assert links[0].tipo_filiado == "EMPREGADO"
+    assert links[0].indicadores == ["PEXT"]
+
+
+
+def test_indicador_isolado_e_associado_ao_bloco_mensal_pela_coluna() -> None:
+    class FakePage:
+        def extract_text_lines(self, **_kwargs):
+            return [
+                {
+                    "text": "01/2020 15/02/2020 56,10 510,00 "
+                            "02/2020 15/03/2020 59,95 540,00 IREC-LC123",
+                    "top": 103.0,
+                },
+                {"text": "IREC-LC123", "top": 109.0},
+            ]
+
+        def extract_words(self, **_kwargs):
+            return [
+                {"text": "Competência", "x0": 10.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 100.0, "top": 50.0},
+                {"text": "Competência", "x0": 300.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 400.0, "top": 50.0},
+                {"text": "01/2020", "x0": 10.0, "top": 103.0},
+                {"text": "02/2020", "x0": 300.0, "top": 103.0},
+                {"text": "IREC-LC123", "x0": 105.0, "top": 109.0},
+                {"text": "IREC-LC123", "x0": 405.0, "top": 103.0},
+            ]
+
+    text, warnings, layout = leitor_cnis._extract_pdfplumber_page_text(FakePage())
+    assert warnings == []
+    assert layout == {
+        "competencia_x": [10.0, 300.0],
+        "indicadores_x": [100.0, 400.0],
+    }
+    row = next(line for line in text.splitlines() if "01/2020" in line)
+    first, second = row.split("02/2020", 1)
+    assert "IREC-LC123" in first
+    assert "IREC-LC123" in second
+
+
+def test_indicador_isolado_sem_cabecalho_nao_e_atribuido_por_acao() -> None:
+    class FakePage:
+        def extract_text_lines(self, **_kwargs):
+            return [
+                {"text": "01/2020 15/02/2020 56,10 510,00", "top": 100.0},
+                {"text": "PREC-MENOR-MIN", "top": 106.0},
+            ]
+
+        def extract_words(self, **_kwargs):
+            return [
+                {"text": "01/2020", "x0": 10.0, "top": 100.0},
+                {"text": "PREC-MENOR-MIN", "x0": 105.0, "top": 106.0},
+            ]
+
+    text, warnings, _layout = leitor_cnis._extract_pdfplumber_page_text(FakePage())
+    assert warnings == ["PREC-MENOR-MIN"]
+    assert "PREC-MENOR-MIN" not in text
+
+
+
+def test_extracao_reconhece_tres_grupos_de_competencias_no_mesmo_linha() -> None:
+    class FakePage:
+        def extract_text_lines(self, **_kwargs):
+            return [
+                {
+                    "text": "Competência Remuneração Indicadores "
+                            "Competência Remuneração Indicadores "
+                            "Competência Remuneração Indicadores",
+                    "top": 50.0,
+                },
+                {
+                    "text": "01/2020 1.500,00 02/2020 1.600,00 03/2020 1.700,00",
+                    "top": 103.0,
+                },
+                {"text": "PREM-EXT", "top": 109.0},
+            ]
+
+        def extract_words(self, **_kwargs):
+            return [
+                {"text": "Competência", "x0": 10.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 100.0, "top": 50.0},
+                {"text": "Competência", "x0": 300.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 400.0, "top": 50.0},
+                {"text": "Competência", "x0": 590.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 700.0, "top": 50.0},
+                {"text": "01/2020", "x0": 10.0, "top": 103.0},
+                {"text": "02/2020", "x0": 300.0, "top": 103.0},
+                {"text": "03/2020", "x0": 590.0, "top": 103.0},
+                {"text": "PREM-EXT", "x0": 705.0, "top": 109.0},
+            ]
+
+    text, warnings, layout = leitor_cnis._extract_pdfplumber_page_text(FakePage())
+    assert warnings == []
+    assert len(layout["competencia_x"]) == 3
+    row = next(line for line in text.splitlines() if "01/2020" in line)
+    first, rest = row.split("02/2020", 1)
+    second, third = rest.split("03/2020", 1)
+    assert "PREM-EXT" not in first
+    assert "PREM-EXT" not in second
+    assert "PREM-EXT" in third
+
+
+
+def test_indicador_repetido_em_duas_colunas_e_preservado_duas_vezes() -> None:
+    class FakePage:
+        def extract_text_lines(self, **_kwargs):
+            return [
+                {
+                    "text": "Competência Data Pgto Contribuição Salário Indicadores "
+                            "Competência Data Pgto Contribuição Salário Indicadores",
+                    "top": 50.0,
+                },
+                {
+                    "text": "01/2020 15/02/2020 56,10 510,00 "
+                            "02/2020 15/03/2020 59,95 540,00",
+                    "top": 103.0,
+                },
+                {"text": "IREC-LC123 IREC-LC123", "top": 109.0},
+            ]
+
+        def extract_words(self, **_kwargs):
+            return [
+                {"text": "Competência", "x0": 10.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 100.0, "top": 50.0},
+                {"text": "Competência", "x0": 300.0, "top": 50.0},
+                {"text": "Indicadores", "x0": 400.0, "top": 50.0},
+                {"text": "01/2020", "x0": 10.0, "top": 103.0},
+                {"text": "02/2020", "x0": 300.0, "top": 103.0},
+                {"text": "IREC-LC123", "x0": 105.0, "top": 109.0},
+                {"text": "IREC-LC123", "x0": 405.0, "top": 109.0},
+            ]
+
+    text, warnings, _layout = leitor_cnis._extract_pdfplumber_page_text(FakePage())
+    assert warnings == []
+    row = next(line for line in text.splitlines() if "01/2020" in line)
+    first, second = row.split("02/2020", 1)
+    assert "IREC-LC123" in first
+    assert "IREC-LC123" in second
+
+
+def test_codigo_quebrado_na_virada_de_linha_e_reconstruido() -> None:
+    assert leitor_cnis._extract_indicators(
+        "03/2019 10/04/2019 99,80 998,00 IREC-LC123, IREC-\nMEI, IREC-LIM-SM"
+    ) == ["IREC-LC123", "IREC-MEI", "IREC-LIM-SM"]
+
+
+def test_vinculo_reconhece_cei_de_doze_digitos() -> None:
+    raw_text = "\n".join([
+        "RELACOES PREVIDENCIARIAS",
+        "1 123.45678.90-1 123456789012 EMPRESA EXEMPLO "
+        "01/01/2020 31/12/2020 EMPREGADO",
+    ])
+    links = leitor_cnis._parse_vinculos(raw_text)
+    assert len(links) == 1
+    assert links[0].codigo_empregador == "123456789012"
+    assert links[0].empregador == "EMPRESA EXEMPLO"
+
+
+
+def test_indicador_geral_do_vinculo_seguinte_nao_vaza_para_ultima_competencia() -> None:
+    text = "\n".join([
+        "CONTRIBUICOES - SEQ. 1",
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição Indicadores",
+        "01/2020 15/02/2020 56,10 510,00 IREC-LC123",
+        "Seq. NIT Origem do Vínculo Tipo Filiado Data Início Data Fim Indicadores",
+        "2 123.45678.90-1 RECOLHIMENTO Facultativo 01/02/2020 29/02/2020 IREC-INDPEND",
+        "CONTRIBUICOES - SEQ. 2",
+        "Competência Data Pgto. Valor da Contribuição Salário de Contribuição Indicadores",
+        "02/2020 15/03/2020 56,10 510,00 IREC-LC123",
+    ])
+    rows = leitor_cnis._parse_remunerations(text, {1, 2})
+    by_month = {row.competencia: row for row in rows}
+    assert by_month["2020-01"].indicadores == ["IREC-LC123"]
+    assert by_month["2020-02"].indicadores == ["IREC-LC123"]
+    assert by_month["2020-01"].sequencia_vinculo == 1
+    assert by_month["2020-02"].sequencia_vinculo == 2
+
+
+
+def test_layout_real_duas_colunas_reassocia_irec_mei_quebrado_e_lim_sm() -> None:
+    raw_text = "\n".join([
+        "EXTRATO PREVIDENCIARIO CNIS",
+        "CONTRIBUICOES - SEQ. 1",
+        "Competência Data Pgto. Contribuição Salário Contribuição Indicadores "
+        "Competência Data Pgto. Contribuição Salário Contribuição Indicadores",
+        "02/2019 20/03/2019 49,90 998,00 IREC-LC123, IREC-MEI "
+        "03/2019 10/04/2019 99,80 998,00 IREC-LC123, IREC-",
+        "MEI, IREC-LIM-SM",
+        "04/2019 14/05/2019 49,90 998,00 IREC-LC123, IREC-MEI",
+    ])
+
+    rows = leitor_cnis._parse_remunerations(raw_text, {1})
+    by_month = {row.competencia: row for row in rows}
+
+    assert by_month["2019-02"].valor_contribuicao_centavos == 4990
+    assert by_month["2019-02"].salario_contribuicao_centavos == 99800
+    assert by_month["2019-02"].indicadores == ["IREC-LC123", "IREC-MEI"]
+
+    assert by_month["2019-03"].valor_contribuicao_centavos == 9980
+    assert by_month["2019-03"].salario_contribuicao_centavos == 99800
+    assert by_month["2019-03"].indicadores == [
+        "IREC-LC123", "IREC-MEI", "IREC-LIM-SM"
+    ]
+
+    assert by_month["2019-04"].valor_contribuicao_centavos == 4990
+    assert by_month["2019-04"].salario_contribuicao_centavos == 99800
+    assert by_month["2019-04"].indicadores == ["IREC-LC123", "IREC-MEI"]

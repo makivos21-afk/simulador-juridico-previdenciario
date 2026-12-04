@@ -48,7 +48,8 @@ MONEY_RE = re.compile(r"(?<![\w/])(?:R\$\s*)?\(?-?\d{1,3}(?:\.\d{3})*,\d{2}\)?|(
 NIT_RE = re.compile(r"\b\d{3}\.?\d{5}\.?\d{2}-?\d\b")
 CPF_RE = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 CNPJ_RE = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
-INDICATOR_RE = re.compile(r"\b[A-Z][A-Z0-9]{1,}(?:-[A-Z0-9]+)*\b")
+CEI_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
+INDICATOR_RE = re.compile(r"\b(?:[IPA][A-Z0-9]{2,}(?:-[A-Z0-9]{2,})+|FBR-AUT-[A-Z0-9]+|PEXT|PRPPS|IEAN)\b")
 
 STOP_INDICATORS = {
     "INSS", "CNIS", "CADASTRO", "NACIONAL", "INFORMACOES", "SOCIAIS",
@@ -197,7 +198,15 @@ def _money_matches(text: str) -> list[tuple[str, int, int]]:
 
 def _extract_indicators(text: str) -> list[str]:
     found: list[str] = []
-    for match in INDICATOR_RE.finditer(text.upper()):
+    # PDFs podem quebrar um código exatamente após o hífen, por exemplo
+    # "IREC-" no fim da linha e "MEI" na linha seguinte. Remonta apenas
+    # famílias conhecidas, sem concatenar palavras comuns.
+    normalized = re.sub(
+        r"\b((?:IREC|PREC|IREM|FBR-AUT)(?:-[A-Z0-9]+)*)-\s+([A-Z0-9]{2,})\b",
+        r"\1-\2",
+        str(text or "").upper(),
+    )
+    for match in INDICATOR_RE.finditer(normalized):
         token = match.group(0).strip("-_")
         if token in STOP_INDICATORS or token.isdigit():
             continue
@@ -407,6 +416,236 @@ def _page_image_coverage(page: Any) -> float:
         return 0.0
 
 
+
+def _extract_pdfplumber_page_text(
+    pdf_page: Any,
+    known_layout: Optional[dict[str, list[float]]] = None,
+    y_tolerance: float = 4.0,
+) -> tuple[str, list[str], Optional[dict[str, list[float]]]]:
+    """Reconstrói linhas CNIS e reassocia indicadores isolados pela posição da coluna.
+
+    Há extratos em que um indicador fica poucos pontos acima/abaixo da linha mensal.
+    Somente a proximidade vertical não basta: o código também precisa coincidir com
+    a coluna "Indicadores" do mesmo bloco mensal (o CNIS pode ter 2 ou 3 blocos lado a lado).
+    """
+    try:
+        lines = pdf_page.extract_text_lines(x_tolerance=2, y_tolerance=y_tolerance)
+        words = pdf_page.extract_words(x_tolerance=2, y_tolerance=y_tolerance)
+    except (AttributeError, TypeError):
+        fallback = pdf_page.extract_text(x_tolerance=2, y_tolerance=y_tolerance) or ""
+        return fallback, [], known_layout
+
+    header_layouts: list[tuple[float, list[float], list[float]]] = []
+    for line in lines:
+        folded = _fold(str(line.get("text", "")))
+        if "competencia" not in folded or "indicadores" not in folded or not (
+            "data" in folded
+            or "pgto" in folded
+            or "remuneracao" in folded
+            or "salario" in folded
+            or "contribuicao" in folded
+        ):
+            continue
+        top = float(line.get("top", 0.0))
+        header_words = [
+            word for word in words
+            if abs(float(word.get("top", 0.0)) - top) <= 3.5
+        ]
+        competence_x = sorted(
+            float(word["x0"]) for word in header_words
+            if _fold(str(word.get("text", ""))).startswith("competencia")
+        )
+        indicator_x = sorted(
+            float(word["x0"]) for word in header_words
+            if _fold(str(word.get("text", ""))) == "indicadores"
+        )
+        if competence_x and len(competence_x) == len(indicator_x):
+            header_layouts.append((top, competence_x, indicator_x))
+
+    updated_layout = known_layout
+    if header_layouts:
+        latest = max(header_layouts, key=lambda item: item[0])
+        updated_layout = {
+            "competencia_x": latest[1],
+            "indicadores_x": latest[2],
+        }
+
+    modified = {index: str(line.get("text", "")) for index, line in enumerate(lines)}
+    removed_lines: set[int] = set()
+    unassociated: list[str] = []
+    competence_rows = [
+        (index, line) for index, line in enumerate(lines)
+        if COMPETENCIA_RE.search(str(line.get("text", "")))
+    ]
+
+    for indicator_line_index, indicator_line in enumerate(lines):
+        line_text = str(indicator_line.get("text", ""))
+        codes = _extract_indicators(line_text)
+        if not codes or COMPETENCIA_RE.search(line_text):
+            continue
+
+        # Só trata linhas compostas apenas por códigos. Textos de relação/vínculo
+        # que também contenham datas ou descrições continuam no texto original.
+        remainder = line_text
+        for code in codes:
+            remainder = re.sub(re.escape(code), "", remainder, flags=re.IGNORECASE)
+        remainder = re.sub(r"[\s,;.:]+", "", remainder)
+        if remainder:
+            continue
+
+        indicator_top = float(indicator_line.get("top", 0.0))
+        nearest = min(
+            competence_rows,
+            key=lambda pair: abs(float(pair[1].get("top", 0.0)) - indicator_top),
+            default=None,
+        )
+        if nearest is None:
+            continue
+        row_index, row = nearest
+        row_top = float(row.get("top", 0.0))
+        if abs(row_top - indicator_top) > 12.0:
+            continue
+
+        eligible_headers = [
+            item for item in header_layouts if item[0] <= row_top + 1.0
+        ]
+        if eligible_headers:
+            header = max(eligible_headers, key=lambda item: item[0])
+            layout = {
+                "competencia_x": header[1],
+                "indicadores_x": header[2],
+            }
+        else:
+            layout = updated_layout
+
+        if not layout:
+            removed_lines.add(indicator_line_index)
+            unassociated.extend(codes)
+            continue
+
+        competence_columns = layout["competencia_x"]
+        indicator_columns = layout["indicadores_x"]
+        row_matches = list(COMPETENCIA_RE.finditer(str(row.get("text", ""))))
+        row_competence_words = sorted(
+            [
+                word for word in words
+                if COMPETENCIA_RE.fullmatch(str(word.get("text", "")).strip())
+                and abs(float(word.get("top", 0.0)) - row_top) <= 4.5
+            ],
+            key=lambda word: float(word["x0"]),
+        )
+        if (
+            not row_matches
+            or len(row_matches) != len(row_competence_words)
+            or len(competence_columns) != len(indicator_columns)
+        ):
+            removed_lines.add(indicator_line_index)
+            unassociated.extend(codes)
+            continue
+
+        # Não deduplicar aqui: o mesmo código pode aparecer nas duas
+        # colunas mensais da página e cada ocorrência pertence a uma competência.
+        code_positions: list[tuple[str, float]] = []
+        for word in words:
+            if abs(float(word.get("top", 0.0)) - indicator_top) > 3.5:
+                continue
+            word_text = str(word.get("text", "")).upper()
+            for match in INDICATOR_RE.finditer(word_text):
+                token = match.group(0).strip("-_")
+                if token not in STOP_INDICATORS and token in codes:
+                    code_positions.append((token, float(word["x0"])))
+
+        codes_by_competence: dict[int, list[str]] = {}
+        for code, x_position in code_positions:
+            group_index = min(
+                range(len(indicator_columns)),
+                key=lambda index: abs(x_position - indicator_columns[index]),
+            )
+            target_index = min(
+                range(len(row_competence_words)),
+                key=lambda index: abs(
+                    float(row_competence_words[index]["x0"])
+                    - competence_columns[group_index]
+                ),
+            )
+            if target_index < len(row_matches):
+                codes_by_competence.setdefault(target_index, []).append(code)
+
+        if not codes_by_competence:
+            removed_lines.add(indicator_line_index)
+            unassociated.extend(codes)
+            continue
+
+        source = str(row.get("text", ""))
+        pieces: list[str] = []
+        cursor = 0
+        for index, match in enumerate(row_matches):
+            segment_end = (
+                row_matches[index + 1].start()
+                if index + 1 < len(row_matches)
+                else len(source)
+            )
+            segment = source[match.start():segment_end]
+            extra_codes = [
+                code for code in codes_by_competence.get(index, [])
+                if code not in _extract_indicators(segment)
+            ]
+            if extra_codes:
+                segment = segment.rstrip() + " " + ", ".join(extra_codes) + " "
+            pieces.append(source[cursor:match.start()] + segment)
+            cursor = segment_end
+        pieces.append(source[cursor:])
+        modified[row_index] = "".join(pieces)
+        removed_lines.add(indicator_line_index)
+
+    output = "\n".join(
+        text for index, text in modified.items()
+        if index not in removed_lines and text.strip()
+    )
+    return output, list(dict.fromkeys(unassociated)), updated_layout
+
+
+def _page_text_structure_score(text: str) -> float:
+    """Pontua a preservação de linhas de tabelas mensais em PDFs CNIS.
+
+    Alguns PDFs posicionam cada coluna em blocos verticais. Nesses casos, a
+    extração textual ordenada por bloco pode colocar salários, contribuições
+    e indicadores fora da competência correta. Um texto com competências
+    agrupadas em linhas curtas é preferível para a leitura tabular.
+    """
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if not lines:
+        return -1_000_000.0
+
+    competence_counts = [
+        len(COMPETENCIA_RE.findall(line))
+        for line in lines
+        if COMPETENCIA_RE.search(line)
+    ]
+    longest_line = max(len(line) for line in lines)
+    if competence_counts:
+        row_like = sum(1 for count in competence_counts if count <= 4)
+        oversized = sum(max(0, count - 4) for count in competence_counts)
+        return (
+            row_like * 6
+            + len(competence_counts) * 2
+            - oversized * 4
+            - max(0, longest_line - 260) / 300
+        )
+    return min(len(lines), 120) * 2 - longest_line / 500
+
+
+def _prefer_structured_page_text(primary: str, alternative: str) -> str:
+    """Escolhe a extração que melhor preserva a estrutura mensal do CNIS."""
+    if not str(alternative or "").strip():
+        return primary or ""
+    if not str(primary or "").strip():
+        return alternative
+    if _page_text_structure_score(alternative) > _page_text_structure_score(primary):
+        return alternative
+    return primary
+
+
 def _extract_pdf_text_details(
     pdf_path: str | Path,
 ) -> tuple[str, int, list[str], list[int], list[int], list[dict[str, Any]]]:
@@ -438,26 +677,35 @@ def _extract_pdf_text_details(
     except Exception as exc:
         warnings.append(f"PyMuPDF não conseguiu ler o arquivo: {exc}")
 
-    # Aplica a extração alternativa por página para PDFs mistos (texto + imagem).
-    if not page_texts or any(len(re.sub(r"\s", "", value)) < 80 for value in page_texts):
-        try:
-            import pdfplumber
-            with pdfplumber.open(path) as pdf:
-                if not page_count:
-                    page_count = len(pdf.pages)
-                if not page_texts:
-                    page_texts = [""] * len(pdf.pages)
-                while len(page_image_coverages) < len(pdf.pages):
-                    page_image_coverages.append(0.0)
-                for index, pdf_page in enumerate(pdf.pages):
-                    if index >= len(page_texts):
-                        page_texts.append("")
-                    if len(re.sub(r"\s", "", page_texts[index])) < 80:
-                        fallback = pdf_page.extract_text(x_tolerance=2, y_tolerance=3) or ""
-                        if len(fallback) > len(page_texts[index]):
-                            page_texts[index] = fallback
-        except Exception as exc:
-            warnings.append(f"pdfplumber não conseguiu extrair texto: {exc}")
+    # Compara a extração do PyMuPDF com a leitura de linhas do pdfplumber.
+    # Em tabelas CNIS com colunas lado a lado, o PyMuPDF pode agrupar cada
+    # coluna verticalmente e trocar a ordem visual de contribuição/salário.
+    # O pdfplumber é escolhido somente quando preserva melhor as linhas mensais.
+    try:
+        import pdfplumber
+        layout_columns: Optional[dict[str, list[float]]] = None
+        with pdfplumber.open(path) as pdf:
+            if not page_count:
+                page_count = len(pdf.pages)
+            while len(page_texts) < len(pdf.pages):
+                page_texts.append("")
+            while len(page_image_coverages) < len(pdf.pages):
+                page_image_coverages.append(0.0)
+            for index, pdf_page in enumerate(pdf.pages):
+                alternative, unassociated_indicators, layout_columns = (
+                    _extract_pdfplumber_page_text(pdf_page, layout_columns)
+                )
+                if unassociated_indicators:
+                    warnings.append(
+                        f"Página {index + 1}: indicadores sem associação segura à competência: "
+                        + ", ".join(unassociated_indicators)
+                        + ". Confira visualmente o PDF antes de utilizá-los no cálculo."
+                    )
+                page_texts[index] = _prefer_structured_page_text(
+                    page_texts[index], alternative
+                )
+    except Exception as exc:
+        warnings.append(f"pdfplumber não conseguiu comparar a estrutura das páginas: {exc}")
 
     ocr_pages: list[int] = []
     rejected_lines: list[dict[str, Any]] = []
@@ -683,7 +931,9 @@ def _parse_relation_block(sequence: int, block: str) -> Optional[Vinculo]:
     nit_match = NIT_RE.search(block)
     cnpj_match = CNPJ_RE.search(block)
     cpf_match = CPF_RE.search(block)
-    code_match = cnpj_match or cpf_match
+    cei_match = CEI_RE.search(block)
+    # O campo armazena o identificador do empregador, que pode ser CNPJ, CPF ou CEI.
+    code_match = cnpj_match or cpf_match or cei_match
 
     # O texto da origem/empregador costuma ficar entre os identificadores e as datas.
     first_date_pos = dates[0].start()
@@ -711,7 +961,10 @@ def _parse_relation_block(sequence: int, block: str) -> Optional[Vinculo]:
     tail_and_block = f"{block} {after_dates}"
     last_comp_matches = list(COMPETENCIA_RE.finditer(after_dates))
     last_rem = _parse_competencia(last_comp_matches[-1].group(0)) if last_comp_matches else None
-    indicators = _extract_indicators(after_dates)
+    # Indicadores podem ficar depois das datas, no fim do bloco ou em linha própria.
+    # O extrator reconhece somente códigos com formato oficial (ou códigos simples
+    # conhecidos), evitando transformar palavras como EMPREGADO/ATIVO em indicadores.
+    indicators = _extract_indicators(block)
     nature = "BENEFICIO" if tipo == "BENEFICIO" or re.search(r"(?i)\bBENEFICIO\b", block) else "VINCULO"
     if re.search(r"(?i)RECOLHIMENTO|CONTRIBUINTE INDIVIDUAL|FACULTATIVO", block) and not empregador:
         nature = "RECOLHIMENTO"
@@ -804,7 +1057,21 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
     for index, comp_match in enumerate(competencies):
         start = comp_match.start()
         end = competencies[index + 1].start() if index + 1 < len(competencies) else min(len(text), comp_match.end() + 240)
+        # Uma linha de competência não pode herdar indicadores do próximo
+        # vínculo. Entre a última competência de uma tabela e a próxima,
+        # o PDF pode inserir outro cabeçalho "Seq. NIT" com IREC-INDPEND.
+        section_boundary = re.search(
+            r"(?i)\b(?:SEQ\.?\s*NIT\b|RELA[CÇ][OÕ]ES\s+PREVIDENCI[AÁ]RIAS\b)",
+            text[comp_match.end():end],
+        )
+        if section_boundary:
+            end = comp_match.end() + section_boundary.start()
         chunk = text[comp_match.end():end]
+        line_start = text.rfind(chr(10), 0, start) + 1
+        line_end = text.find(chr(10), start)
+        if line_end < 0:
+            line_end = len(text)
+        row_line = text[line_start:line_end]
 
         # A competência deve ser preservada quando a linha pertence claramente
         # a uma tabela de remunerações/contribuições, mesmo sem valor legível.
@@ -868,7 +1135,7 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
             if seq not in known_sequences:
                 seq = None
             tipo = "CONTRIBUICAO" if is_contribution_table else "REMUNERACAO"
-            indicators = _extract_indicators(row_line)
+            indicators = _extract_indicators(chunk)
             competencia = f"{comp_match.group(2)}-{comp_match.group(1)}"
             key = (seq, competencia, None, None, None, tuple(indicators), tipo)
             if key in seen:
@@ -914,6 +1181,9 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
             tipo = "REMUNERACAO"
             paid_value, salary_value = None, values[0]
 
+        # O chunk termina na competência seguinte. Não usar a linha física inteira:
+        # layouts com duas ou três competências lado a lado poderiam copiar o
+        # indicador de uma competência vizinha para esta.
         indicators = _extract_indicators(chunk)
         seq = _current_sequence_before(text, start)
         if seq not in known_sequences:

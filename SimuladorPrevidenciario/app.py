@@ -26,7 +26,7 @@ from typing import Any, Optional
 
 from database import Database
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database
-from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx
+from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx, interpretar_indicador_cnis
 from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
@@ -170,6 +170,220 @@ def money(cents: Optional[int]) -> str:
         return "—"
     value = int(cents) / 100
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+CNIS_INDICATOR_GUIDANCE: dict[str, tuple[str, str]] = {
+    "IREC-INDPEND": (
+        "Indicador geral",
+        "Sinaliza que há indicadores ou pendências no período de recolhimento. "
+        "É necessário conferir o detalhamento de cada competência; esta sigla, sozinha, "
+        "não identifica qual é o problema específico.",
+    ),
+    "IREC-LC123": (
+        "Indicador de recolhimento",
+        "Recolhimento pelo Plano Simplificado da LC 123/2006, com alíquotas reduzidas. "
+        "Para uso em aposentadoria por tempo de contribuição ou CTC, pode ser necessária "
+        "complementação para 20%, conforme a regra e a finalidade do período.",
+    ),
+    "IREC-LIM-SM": (
+        "Indicador de recolhimento",
+        "O Anexo V descreve recolhimento apropriado superior ao limite mínimo estabelecido "
+        "na LC 123/2006: o CNIS exibe o salário de contribuição limitado ao piso. O segurado "
+        "pode solicitar à Receita Federal a restituição do excedente, desde que não alcançado "
+        "pela prescrição. Não confundir com PREC-MENOR-MIN, que indica recolhimento abaixo do mínimo.",
+    ),
+    "IREC-LC123-SUP": (
+        "Indicador de recolhimento",
+        "Recolhimento no Plano Simplificado da LC 123/2006 superior ao salário mínimo. "
+        "O salário de contribuição é limitado ao mínimo; o Anexo V prevê possibilidade de "
+        "solicitar à Receita Federal a restituição do excedente, desde que não alcançado pela prescrição.",
+    ),
+    "IREC-MEI": (
+        "Indicador de recolhimento",
+        "Recolhimento realizado com código de Microempreendedor Individual. "
+        "Verificar a necessidade de complementação quando se pretende utilizar o período "
+        "para finalidade que exija contribuição de 20%.",
+    ),
+    "PREC-FACULTCONC": (
+        "Pendência",
+        "Recolhimento ou período de segurado facultativo concomitante com outro vínculo. "
+        "Não significa automaticamente perda do período: o Anexo V prevê que, se os vínculos "
+        "estiverem corretos e a filiação obrigatória concomitante for confirmada, pode não haver "
+        "impacto no reconhecimento. Conferir datas, categoria e código de pagamento.",
+    ),
+    "PREC-FBR": (
+        "Pendência",
+        "Recolhimento de facultativo de baixa renda ainda não validado. "
+        "Conferir o subindicador FBR-AUT e os requisitos cadastrais/documentais aplicáveis.",
+    ),
+    "PREC-MENOR-MIN": (
+        "Pendência",
+        "Competência com salário de contribuição abaixo do mínimo. Verificar a possibilidade "
+        "de complementação e as regras aplicáveis à época. Para competências alcançadas "
+        "pelo art. 29 da EC 103/2019, conferir também PSC-MEN-SM-EC103 e PREM-BLOQ-EC103.",
+    ),
+    "PSC-MEN-SM-EC103": (
+        "Pendência",
+        "Competência posterior à Reforma com valor consolidado inferior ao mínimo, sujeita "
+        "à análise dos ajustes de complementação, utilização ou agrupamento do art. 29 da EC 103/2019.",
+    ),
+    "PREM-BLOQ-EC103": (
+        "Pendência",
+        "Remuneração ou contribuição bloqueada para ajustes entre competências por existir "
+        "outra pendência que impede sua participação no ajuste. Investigar a causa do bloqueio.",
+    ),
+}
+
+
+def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
+    """Resume campos do CNIS e interpreta indicadores com contexto de competência/categoria."""
+    remuneracoes = list(getattr(result, "remuneracoes", []) or [])
+    vinculos = list(getattr(result, "vinculos", []) or [])
+    with_salary = sum(item.salario_contribuicao_centavos is not None for item in remuneracoes)
+    with_contribution = sum(item.valor_contribuicao_centavos is not None for item in remuneracoes)
+    with_payment_date = sum(bool(item.data_pagamento) for item in remuneracoes)
+    links_with_indicators = sum(bool(item.indicadores) for item in vinculos)
+    remunerations_with_indicators = sum(bool(item.indicadores) for item in remuneracoes)
+    links_with_identifier = sum(bool(getattr(item, "codigo_empregador", None)) for item in vinculos)
+
+    link_indicator_counts: dict[str, int] = {}
+    remuneration_indicator_counts: dict[str, int] = {}
+    sequence_categories: dict[int, list[Optional[str]]] = {}
+    category_by_sequence: dict[int, str] = {}
+    contexts: list[tuple[str, Optional[str], Optional[str]]] = []
+
+    for item in vinculos:
+        sequence = getattr(item, "sequencia", None)
+        category = getattr(item, "tipo_filiado", None)
+        if sequence is not None:
+            sequence_categories.setdefault(int(sequence), []).append(
+                str(category) if category else None
+            )
+        codes = list(item.indicadores or [])
+        for code in codes:
+            link_indicator_counts[str(code)] = link_indicator_counts.get(str(code), 0) + 1
+        subindicator = next((code for code in codes if str(code).startswith("FBR-AUT-")), None)
+        for code in codes:
+            normalized = str(code)
+            if normalized.startswith("FBR-AUT-") and "PREC-FBR" in codes:
+                continue
+            if normalized == "PREC-FBR" and subindicator:
+                normalized = f"PREC-FBR ({subindicator})"
+            contexts.append((normalized, None, str(category) if category else None))
+
+    # Só usa categoria quando a sequência aparece em exatamente um vínculo.
+    # Sequências repetidas são ambíguas e nunca devem emprestar categoria de outro vínculo.
+    category_by_sequence = {
+        sequence: values[0]
+        for sequence, values in sequence_categories.items()
+        if len(values) == 1 and values[0]
+    }
+
+    for item in remuneracoes:
+        codes = list(item.indicadores or [])
+        sequence = getattr(item, "sequencia_vinculo", None)
+        category = category_by_sequence.get(int(sequence)) if sequence is not None else None
+        for code in codes:
+            remuneration_indicator_counts[str(code)] = (
+                remuneration_indicator_counts.get(str(code), 0) + 1
+            )
+        subindicator = next((code for code in codes if str(code).startswith("FBR-AUT-")), None)
+        for code in codes:
+            normalized = str(code)
+            if normalized.startswith("FBR-AUT-") and "PREC-FBR" in codes:
+                continue
+            if normalized == "PREC-FBR" and subindicator:
+                normalized = f"PREC-FBR ({subindicator})"
+            contexts.append((
+                normalized,
+                str(item.competencia) if getattr(item, "competencia", None) else None,
+                category,
+            ))
+
+    lines = [
+        f"Vínculos identificados: {len(vinculos)}",
+        f"Vínculos com CNPJ/CEI/CPF reconhecido: {links_with_identifier}",
+        f"Competências/lançamentos identificados: {len(remuneracoes)}",
+        f"Com salário de contribuição reconhecido: {with_salary}",
+        f"Com valor de contribuição pago reconhecido: {with_contribution}",
+        f"Com data de pagamento reconhecida: {with_payment_date}",
+        f"Vínculos com indicador: {links_with_indicators}",
+        f"Competências com indicador: {remunerations_with_indicators}",
+    ]
+
+    if link_indicator_counts:
+        summary = ", ".join(
+            f"{code} ({count})" for code, count in sorted(link_indicator_counts.items())
+        )
+        lines.append("Indicadores nos vínculos: " + summary)
+    else:
+        lines.append("Indicadores nos vínculos: nenhum reconhecido automaticamente.")
+
+    if remuneration_indicator_counts:
+        summary = ", ".join(
+            f"{code} ({count})" for code, count in sorted(remuneration_indicator_counts.items())
+        )
+        lines.append("Indicadores nas competências: " + summary)
+    else:
+        lines.append(
+            "Indicadores nas competências: nenhum reconhecido automaticamente; "
+            "confira a coluna Indicadores no PDF original."
+        )
+
+    # Agrupa interpretações equivalentes e separa situações em que a competência
+    # muda a regra aplicável (por exemplo, PREC-MENOR-MIN antes/depois da EC 103).
+    interpretations: dict[tuple[str, str, str, str, str], int] = {}
+    unknown_codes: dict[str, int] = {}
+    for code, competence, category in contexts:
+        parsed = interpretar_indicador_cnis(code, competence, category)
+        if parsed:
+            key = (
+                code,
+                str(parsed.get("classe") or "INDICADOR"),
+                str(parsed.get("vigencia_regra") or ""),
+                str(parsed.get("titulo") or ""),
+                str(parsed.get("explicacao") or ""),
+            )
+            interpretations[key] = interpretations.get(key, 0) + 1
+        else:
+            unknown_codes[code] = unknown_codes.get(code, 0) + 1
+
+    if contexts:
+        lines.append("")
+        lines.append("Interpretação inicial dos indicadores (Anexo V do INSS):")
+        for (code, classification, rule_period, title_text, description), count in sorted(interpretations.items()):
+            lines.append(
+                f"{code} [{classification}; {count} ocorrência(s)] {title_text}: {description}"
+            )
+            if rule_period:
+                lines.append(f"  Contexto: {rule_period}")
+        for code, count in sorted(unknown_codes.items()):
+            base_code = code.split(" (", 1)[0]
+            guidance = CNIS_INDICATOR_GUIDANCE.get(base_code)
+            if guidance:
+                kind, description = guidance
+                lines.append(f"{code} [{kind}; {count} ocorrência(s)]: {description}")
+            else:
+                lines.append(
+                    f"{code}: código reconhecido, mas sem descrição no catálogo local; "
+                    "revisar no Anexo V antes de concluir o planejamento."
+                )
+
+    if remuneracoes:
+        lines.append("")
+        lines.append(f"Amostra dos primeiros {min(len(remuneracoes), max(1, limit))} lançamentos:")
+        for item in remuneracoes[:max(1, limit)]:
+            codes = ", ".join(item.indicadores or []) or "—"
+            lines.append(
+                f"{item.competencia} | Contribuição: {money(item.valor_contribuicao_centavos)}"
+                f" | Salário: {money(item.salario_contribuicao_centavos)}"
+                f" | Pagamento: {item.data_pagamento or '—'}"
+                f" | Indicador(es): {codes}"
+                f" | Seq. CNIS: {item.sequencia_vinculo or '—'}"
+            )
+        if len(remuneracoes) > max(1, limit):
+            lines.append(f"... e mais {len(remuneracoes) - max(1, limit)} lançamentos na tabela completa.")
+    return "\n".join(lines)
 
 
 def remuneration_validation_label(status: str, salary_missing: bool) -> str:
@@ -999,6 +1213,7 @@ class PrevidenciarioApp:
         toolbar = tk.Frame(page, bg=BG)
         toolbar.pack(fill="x", pady=(0, 10))
         ttk.Button(toolbar, text="Importar PDF CNIS", command=self._import_cnis).pack(side="left")
+        ttk.Button(toolbar, text="Competências e salários", command=self.show_remuneracoes).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Editar vínculo", command=self._edit_selected_vinculo).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Auditar CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=7)
         ttk.Button(toolbar, text="PPP / LTCAT", command=self._manage_special_documents).pack(side="left", padx=7)
@@ -1007,7 +1222,7 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Excluir vínculo", command=self._delete_vinculo).pack(side="right")
         self.vinculo_tree = self._tree(page, [
             ("id", "ID", 45), ("categoria", "Categoria", 110), ("especie", "Espécie", 80),
-            ("empregador", "Empregador / origem", 220), ("inicio", "Data início", 100),
+            ("empregador", "Empregador / origem", 180), ("cnpj", "CNPJ / CEI / CPF", 135), ("inicio", "Data início", 100),
             ("fim", "Data fim", 100), ("tipo", "Tipo filiado", 130),
             ("indicadores", "Indicadores", 145), ("calculo", "C/E", 50), ("status", "Revisão", 140),
         ], height=16)
@@ -1030,7 +1245,7 @@ class PrevidenciarioApp:
             tree.insert("", "end", iid=str(row["id"]), values=(
                 row["id"], row["categoria"], row["especie_beneficio"] or "—",
                 row["empregador"] or row["origem_vinculo"] if "origem_vinculo" in row.keys() else row["empregador"] or "—",
-                row["data_inicio"], row["data_fim"] or "—", row["tipo_filiado"] or "—", row["indicador_cnis"] or "—",
+                row["cnpj"] or "—", row["data_inicio"], row["data_fim"] or "—", row["tipo_filiado"] or "—", row["indicador_cnis"] or "—",
                 "C" if included else "E", status,
             ), tags=("included" if included else "pending",))
 
@@ -1069,7 +1284,8 @@ class PrevidenciarioApp:
                 f"Documento registrado como pendente de revisão.\n\n"
                 f"Vínculos incluídos: {saved['vinculos_inseridos']}\n"
                 f"Remunerações incluídas: {saved['remuneracoes_inseridas']}\n"
-                f"Alertas adicionais de consistência: {saved.get('inconsistencias_quantidade', 0)}\n"
+                f"Alertas adicionais de consistência: {saved.get('inconsistencias_quantidade', 0)}\n\n"
+                f"RESUMO DOS DADOS RECONHECIDOS:\n{cnis_import_preview_text(result)}\n\n"
                 f"PDF original copiado para a pasta de dados do aplicativo:\n{saved['arquivo_armazenado']}\n"
                 f"Registros ignorados por falta de dados essenciais: {saved['vinculos_ignorados'] + saved['remuneracoes_ignoradas']}\n"
                 f"Páginas lidas: {result.paginas}\n"
@@ -1084,7 +1300,11 @@ class PrevidenciarioApp:
                     + cnis_validation_findings_text(result.inconsistencias, limit=8)
                 )
             messagebox.showinfo("Importação concluída", detail, parent=self.root)
-            self.show_calculos()
+            # Levar o usuário diretamente à grade que contém contribuição, salário e indicadores.
+            if result.remuneracoes:
+                self.show_remuneracoes()
+            else:
+                self.show_vinculos()
             self._audit_selected_client_cnis()
         except (CNISReaderError, OSError, ValueError, sqlite3.Error) as exc:
             messagebox.showerror("Falha na importação do CNIS", str(exc), parent=self.root)
@@ -1568,7 +1788,8 @@ class PrevidenciarioApp:
         tk.Label(page, text="Confira competência, pagamento, contribuição, salário de contribuição e indicadores. E = descartar na simulação; C = manter.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
         toolbar = tk.Frame(page, bg=BG)
         toolbar.pack(fill="x", pady=(0, 10))
-        ttk.Button(toolbar, text="Adicionar competência", command=self._add_remuneracao).pack(side="left")
+        ttk.Button(toolbar, text="Voltar aos vínculos", command=self.show_vinculos).pack(side="left")
+        ttk.Button(toolbar, text="Adicionar competência", command=self._add_remuneracao).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Editar", command=self._edit_remuneracao).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_remuneracao).pack(side="left")
         ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
@@ -1644,7 +1865,10 @@ class PrevidenciarioApp:
                                          THEN 1 ELSE 0 END), 0) AS pendentes,
                        COALESCE(SUM(CASE WHEN COALESCE(salario_contribuicao_ausente, 0)=1
                                          THEN 1 ELSE 0 END), 0) AS sem_salario,
-                       COALESCE(SUM(CASE WHEN vinculo_id IS NULL THEN 1 ELSE 0 END), 0) AS sem_vinculo
+                       COALESCE(SUM(CASE WHEN vinculo_id IS NULL THEN 1 ELSE 0 END), 0) AS sem_vinculo,
+                       COALESCE(SUM(CASE WHEN valor_contribuicao_centavos IS NOT NULL THEN 1 ELSE 0 END), 0) AS com_contribuicao,
+                       COALESCE(SUM(CASE WHEN data_pagamento IS NOT NULL AND TRIM(data_pagamento)<>'' THEN 1 ELSE 0 END), 0) AS com_data_pagamento,
+                       COALESCE(SUM(CASE WHEN indicador_cnis IS NOT NULL AND TRIM(indicador_cnis)<>'' THEN 1 ELSE 0 END), 0) AS com_indicador
                    FROM remuneracoes WHERE cliente_id=?""",
                 (self.selected_client_id,),
             ).fetchone()
@@ -1653,7 +1877,9 @@ class PrevidenciarioApp:
                 text=(
                     f"{len(rows)} exibida(s) de {totals['total']} | "
                     f"{totals['revisadas']} revisadas | {totals['pendentes']} pendentes | "
-                    f"{totals['sem_salario']} sem salário | {totals['sem_vinculo']} sem vínculo"
+                    f"{totals['sem_salario']} sem salário | {totals['sem_vinculo']} sem vínculo | "
+                    f"{totals['com_contribuicao']} com valor pago | {totals['com_data_pagamento']} com data Pgto. | "
+                    f"{totals['com_indicador']} com indicador"
                 )
             )
         for row in rows:
