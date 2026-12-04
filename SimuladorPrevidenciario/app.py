@@ -172,6 +172,55 @@ def money(cents: Optional[int]) -> str:
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
+    """Resume campos efetivamente extraídos do CNIS sem converter ausências em zero."""
+    remuneracoes = list(getattr(result, "remuneracoes", []) or [])
+    vinculos = list(getattr(result, "vinculos", []) or [])
+    with_salary = sum(item.salario_contribuicao_centavos is not None for item in remuneracoes)
+    with_contribution = sum(item.valor_contribuicao_centavos is not None for item in remuneracoes)
+    with_payment_date = sum(bool(item.data_pagamento) for item in remuneracoes)
+    with_indicators = sum(bool(item.indicadores) for item in remuneracoes)
+    indicator_counts: dict[str, int] = {}
+    for item in remuneracoes:
+        for code in item.indicadores or []:
+            indicator_counts[str(code)] = indicator_counts.get(str(code), 0) + 1
+
+    lines = [
+        f"Vínculos identificados: {len(vinculos)}",
+        f"Competências/l lançamentos identificados: {len(remuneracoes)}",
+        f"Com salário de contribuição reconhecido: {with_salary}",
+        f"Com valor de contribuição pago reconhecido: {with_contribution}",
+        f"Com data de pagamento reconhecida: {with_payment_date}",
+        f"Com pelo menos um indicador: {with_indicators}",
+    ]
+    if indicator_counts:
+        indicator_summary = ", ".join(
+            f"{code} ({count})" for code, count in sorted(indicator_counts.items())
+        )
+        lines.append("Códigos de indicadores extraídos: " + indicator_summary)
+    else:
+        lines.append(
+            "Códigos de indicadores extraídos: nenhum reconhecido automaticamente; "
+            "confira a coluna Indicadores no PDF original."
+        )
+
+    if remuneracoes:
+        lines.append("")
+        lines.append(f"Amostra dos primeiros {min(len(remuneracoes), max(1, limit))} lançamentos:")
+        for item in remuneracoes[:max(1, limit)]:
+            codes = ", ".join(item.indicadores or []) or "—"
+            lines.append(
+                f"{item.competencia} | Contribuição: {money(item.valor_contribuicao_centavos)}"
+                f" | Salário: {money(item.salario_contribuicao_centavos)}"
+                f" | Pagamento: {item.data_pagamento or '—'}"
+                f" | Indicador(es): {codes}"
+                f" | Seq. CNIS: {item.sequencia_vinculo or '—'}"
+            )
+        if len(remuneracoes) > max(1, limit):
+            lines.append(f"... e mais {len(remuneracoes) - max(1, limit)} lançamentos na tabela completa.")
+    return "\n".join(lines)
+
+
 def remuneration_validation_label(status: str, salary_missing: bool) -> str:
     """Torna explícito quando a competência foi preservada sem salário legível."""
     label = str(status or "PENDENTE")
@@ -999,6 +1048,7 @@ class PrevidenciarioApp:
         toolbar = tk.Frame(page, bg=BG)
         toolbar.pack(fill="x", pady=(0, 10))
         ttk.Button(toolbar, text="Importar PDF CNIS", command=self._import_cnis).pack(side="left")
+        ttk.Button(toolbar, text="Competências e salários", command=self.show_remuneracoes).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Editar vínculo", command=self._edit_selected_vinculo).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Auditar CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=7)
         ttk.Button(toolbar, text="PPP / LTCAT", command=self._manage_special_documents).pack(side="left", padx=7)
@@ -1069,7 +1119,8 @@ class PrevidenciarioApp:
                 f"Documento registrado como pendente de revisão.\n\n"
                 f"Vínculos incluídos: {saved['vinculos_inseridos']}\n"
                 f"Remunerações incluídas: {saved['remuneracoes_inseridas']}\n"
-                f"Alertas adicionais de consistência: {saved.get('inconsistencias_quantidade', 0)}\n"
+                f"Alertas adicionais de consistência: {saved.get('inconsistencias_quantidade', 0)}\n\n"
+                f"RESUMO DOS DADOS RECONHECIDOS:\n{cnis_import_preview_text(result)}\n\n"
                 f"PDF original copiado para a pasta de dados do aplicativo:\n{saved['arquivo_armazenado']}\n"
                 f"Registros ignorados por falta de dados essenciais: {saved['vinculos_ignorados'] + saved['remuneracoes_ignoradas']}\n"
                 f"Páginas lidas: {result.paginas}\n"
@@ -1084,7 +1135,11 @@ class PrevidenciarioApp:
                     + cnis_validation_findings_text(result.inconsistencias, limit=8)
                 )
             messagebox.showinfo("Importação concluída", detail, parent=self.root)
-            self.show_calculos()
+            # Levar o usuário diretamente à grade que contém contribuição, salário e indicadores.
+            if result.remuneracoes:
+                self.show_remuneracoes()
+            else:
+                self.show_vinculos()
             self._audit_selected_client_cnis()
         except (CNISReaderError, OSError, ValueError, sqlite3.Error) as exc:
             messagebox.showerror("Falha na importação do CNIS", str(exc), parent=self.root)
@@ -1568,7 +1623,8 @@ class PrevidenciarioApp:
         tk.Label(page, text="Confira competência, pagamento, contribuição, salário de contribuição e indicadores. E = descartar na simulação; C = manter.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
         toolbar = tk.Frame(page, bg=BG)
         toolbar.pack(fill="x", pady=(0, 10))
-        ttk.Button(toolbar, text="Adicionar competência", command=self._add_remuneracao).pack(side="left")
+        ttk.Button(toolbar, text="Voltar aos vínculos", command=self.show_vinculos).pack(side="left")
+        ttk.Button(toolbar, text="Adicionar competência", command=self._add_remuneracao).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Editar", command=self._edit_remuneracao).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Alternar C / E", command=self._toggle_remuneracao).pack(side="left")
         ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
@@ -1644,7 +1700,10 @@ class PrevidenciarioApp:
                                          THEN 1 ELSE 0 END), 0) AS pendentes,
                        COALESCE(SUM(CASE WHEN COALESCE(salario_contribuicao_ausente, 0)=1
                                          THEN 1 ELSE 0 END), 0) AS sem_salario,
-                       COALESCE(SUM(CASE WHEN vinculo_id IS NULL THEN 1 ELSE 0 END), 0) AS sem_vinculo
+                       COALESCE(SUM(CASE WHEN vinculo_id IS NULL THEN 1 ELSE 0 END), 0) AS sem_vinculo,
+                       COALESCE(SUM(CASE WHEN valor_contribuicao_centavos IS NOT NULL THEN 1 ELSE 0 END), 0) AS com_contribuicao,
+                       COALESCE(SUM(CASE WHEN data_pagamento IS NOT NULL AND TRIM(data_pagamento)<>'' THEN 1 ELSE 0 END), 0) AS com_data_pagamento,
+                       COALESCE(SUM(CASE WHEN indicador_cnis IS NOT NULL AND TRIM(indicador_cnis)<>'' THEN 1 ELSE 0 END), 0) AS com_indicador
                    FROM remuneracoes WHERE cliente_id=?""",
                 (self.selected_client_id,),
             ).fetchone()
@@ -1653,7 +1712,9 @@ class PrevidenciarioApp:
                 text=(
                     f"{len(rows)} exibida(s) de {totals['total']} | "
                     f"{totals['revisadas']} revisadas | {totals['pendentes']} pendentes | "
-                    f"{totals['sem_salario']} sem salário | {totals['sem_vinculo']} sem vínculo"
+                    f"{totals['sem_salario']} sem salário | {totals['sem_vinculo']} sem vínculo | "
+                    f"{totals['com_contribuicao']} com valor pago | {totals['com_data_pagamento']} com data Pgto. | "
+                    f"{totals['com_indicador']} com indicador"
                 )
             )
         for row in rows:
