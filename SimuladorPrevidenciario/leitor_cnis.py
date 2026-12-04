@@ -601,7 +601,7 @@ def _extract_pdfplumber_page_text(
         if not layout:
             removed_lines.add(indicator_line_index)
             sample_words = [str(word.get("text", "")) for word in words[:20]]
-            unassociated.extend([f"DIAG_SEM_LAYOUT:{codes}:word_count={len(words)}:sample={sample_words}:pagewide={pagewide_layout}:updated={updated_layout}"])
+            unassociated.extend([f"DIAG_SEM_LAYOUT:{codes}:word_count={len(words)}:sample={sample_words}:folded={[ _fold(str(word.get('text', ''))) for word in words[:20] ]}:comp={len(competence_words)}:{competence_x}:ind={len(indicator_words)}:{indicator_x}:pagewide={pagewide_layout}:updated={updated_layout}"])
             continue
 
         competence_columns = layout["competencia_x"]
