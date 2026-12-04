@@ -48,7 +48,7 @@ MONEY_RE = re.compile(r"(?<![\w/])(?:R\$\s*)?\(?-?\d{1,3}(?:\.\d{3})*,\d{2}\)?|(
 NIT_RE = re.compile(r"\b\d{3}\.?\d{5}\.?\d{2}-?\d\b")
 CPF_RE = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 CNPJ_RE = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
-INDICATOR_RE = re.compile(r"\b(?:[A-Z0-9]{2,}(?:-[A-Z0-9]{2,})+|PEXT|PRPPS|IEAN)\b")
+INDICATOR_RE = re.compile(r"\b(?:[A-Z]{2,}[A-Z0-9]*(?:-[A-Z0-9]{2,})+|PEXT|PRPPS|IEAN)\b")
 
 STOP_INDICATORS = {
     "INSS", "CNIS", "CADASTRO", "NACIONAL", "INFORMACOES", "SOCIAIS",
@@ -808,8 +808,8 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
         start = comp_match.start()
         end = competencies[index + 1].start() if index + 1 < len(competencies) else min(len(text), comp_match.end() + 240)
         chunk = text[comp_match.end():end]
-        line_start = text.rfind(chr(10), 0, start) + 1;
-        line_end = text.find(chr(10), start);
+        line_start = text.rfind(chr(10), 0, start) + 1
+        line_end = text.find(chr(10), start)
         if line_end < 0:
             line_end = len(text)
         row_line = text[line_start:line_end]
