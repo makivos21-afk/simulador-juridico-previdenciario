@@ -248,14 +248,17 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
 
     link_indicator_counts: dict[str, int] = {}
     remuneration_indicator_counts: dict[str, int] = {}
+    sequence_categories: dict[int, list[Optional[str]]] = {}
     category_by_sequence: dict[int, str] = {}
     contexts: list[tuple[str, Optional[str], Optional[str]]] = []
 
     for item in vinculos:
         sequence = getattr(item, "sequencia", None)
         category = getattr(item, "tipo_filiado", None)
-        if sequence is not None and category:
-            category_by_sequence[int(sequence)] = str(category)
+        if sequence is not None:
+            sequence_categories.setdefault(int(sequence), []).append(
+                str(category) if category else None
+            )
         codes = list(item.indicadores or [])
         for code in codes:
             link_indicator_counts[str(code)] = link_indicator_counts.get(str(code), 0) + 1
@@ -267,6 +270,14 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
             if normalized == "PREC-FBR" and subindicator:
                 normalized = f"PREC-FBR ({subindicator})"
             contexts.append((normalized, None, str(category) if category else None))
+
+    # Só usa categoria quando a sequência aparece em exatamente um vínculo.
+    # Sequências repetidas são ambíguas e nunca devem emprestar categoria de outro vínculo.
+    category_by_sequence = {
+        sequence: values[0]
+        for sequence, values in sequence_categories.items()
+        if len(values) == 1 and values[0]
+    }
 
     for item in remuneracoes:
         codes = list(item.indicadores or [])
