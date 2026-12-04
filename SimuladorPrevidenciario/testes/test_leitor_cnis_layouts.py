@@ -234,7 +234,7 @@ def test_extrator_reconhece_codigos_de_indicador_sem_transformar_palavras_em_cod
 
 
 def test_leitor_preserva_indicadores_e_valores_de_contribuicao_por_competencia() -> None:
-    raw_text = "\\n".join([
+    raw_text = chr(10).join([
         "EXTRATO PREVIDENCIARIO CNIS",
         "RELACOES PREVIDENCIARIAS",
         "1 EMPRESA TESTE 01/01/2019 31/12/2020 EMPREGADO PEXT",
