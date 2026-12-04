@@ -18,10 +18,44 @@ MODALIDADES_SUPORTADAS = {
     "CONTRIBUINTE_INDIVIDUAL_20": {
         "titulo": "Contribuinte individual — plano normal (20%)",
         "aliquota": Decimal("20"),
+        "base_minima_obrigatoria": False,
+        "somente_aposentadoria_por_idade": False,
+        "exige_declaracao": False,
     },
     "FACULTATIVO_20": {
         "titulo": "Facultativo — plano normal (20%)",
         "aliquota": Decimal("20"),
+        "base_minima_obrigatoria": False,
+        "somente_aposentadoria_por_idade": False,
+        "exige_declaracao": False,
+    },
+    "CONTRIBUINTE_INDIVIDUAL_11": {
+        "titulo": "Contribuinte individual por conta própria — plano simplificado (11%)",
+        "aliquota": Decimal("11"),
+        "base_minima_obrigatoria": True,
+        "somente_aposentadoria_por_idade": True,
+        "exige_declaracao": True,
+    },
+    "FACULTATIVO_11": {
+        "titulo": "Facultativo — plano simplificado (11%)",
+        "aliquota": Decimal("11"),
+        "base_minima_obrigatoria": True,
+        "somente_aposentadoria_por_idade": True,
+        "exige_declaracao": True,
+    },
+    "FACULTATIVO_BAIXA_RENDA_5": {
+        "titulo": "Facultativo de baixa renda — 5%",
+        "aliquota": Decimal("5"),
+        "base_minima_obrigatoria": True,
+        "somente_aposentadoria_por_idade": True,
+        "exige_declaracao": True,
+    },
+    "MEI_5": {
+        "titulo": "Microempreendedor individual (MEI) — componente previdenciário de 5%",
+        "aliquota": Decimal("5"),
+        "base_minima_obrigatoria": True,
+        "somente_aposentadoria_por_idade": True,
+        "exige_declaracao": True,
     },
 }
 HORIZONTE_MAXIMO_ANOS = 50
@@ -111,6 +145,7 @@ def simular_projecao(
     horizonte_anos: int = 40,
     modalidade: str = "FACULTATIVO_20",
     regras_anuais: dict[int, dict[str, Any]] | None = None,
+    declaracao_enquadramento: bool = False,
 ) -> dict[str, Any]:
     """Projeta regras urbanas comuns mês a mês, sem persistir contribuições futuras.
 
@@ -143,6 +178,11 @@ def simular_projecao(
 
     modality = MODALIDADES_SUPORTADAS[modalidade]
     aliquota = modality["aliquota"]
+    if modality["exige_declaracao"] and declaracao_enquadramento is not True:
+        raise ValueError(
+            "Para simular a alíquota reduzida, confirme expressamente o enquadramento "
+            "legal na modalidade selecionada. A declaração não substitui a validação do INSS."
+        )
     reference_competence = _competencia(reference)
     minimum_current = salario_minimo_historico.get(reference_competence)
     ceiling_current = teto_historico.get(reference_competence)
@@ -156,7 +196,15 @@ def simular_projecao(
     if minimum_current <= 0 or ceiling_current < minimum_current:
         raise ValueError("Salário mínimo ou teto atual estão inconsistentes.")
 
-    initial_salary = max(minimum_current, min(int(salario_contribuicao_centavos), ceiling_current))
+    if modality["base_minima_obrigatoria"]:
+        if int(salario_contribuicao_centavos) != minimum_current:
+            raise ValueError(
+                f"A modalidade {modalidade_titulo if False else modalidade} utiliza exclusivamente "
+                f"o salário mínimo da data-base ({minimum_current} centavos)."
+            )
+        initial_salary = minimum_current
+    else:
+        initial_salary = max(minimum_current, min(int(salario_contribuicao_centavos), ceiling_current))
     salary_capped = initial_salary != int(salario_contribuicao_centavos)
     periods = [
         Periodo(
@@ -197,6 +245,14 @@ def simular_projecao(
         # A memória continua útil para elegibilidade, mas não apresenta RMI estimada.
         pass
 
+    def regra_permitida_na_modalidade(rule: Any) -> bool:
+        if not modality["somente_aposentadoria_por_idade"]:
+            return True
+        # Planos de 5%/11% não geram direito às aposentadorias por tempo,
+        # às transições de pontos/pedágios nem à CTC sem complementação.
+        # Somente regras cujo fundamento é aposentadoria por idade entram.
+        return "aposentadoria por idade" in str(rule.regra).casefold()
+
     candidates_by_rule: dict[str, list[dict[str, Any]]] = {}
     current_rules = avaliar_regras(
         insured,
@@ -211,7 +267,7 @@ def simular_projecao(
         teto_beneficio_centavos=ceiling_current,
     )
     for rule in current_rules:
-        if rule.elegivel:
+        if rule.elegivel and regra_permitida_na_modalidade(rule):
             candidates_by_rule.setdefault(rule.regra, []).append(
                 _candidate(
                     rule,
@@ -287,7 +343,7 @@ def simular_projecao(
             teto_beneficio_centavos=ceiling_current,
         )
         for rule in rules:
-            if not rule.elegivel:
+            if not rule.elegivel or not regra_permitida_na_modalidade(rule):
                 continue
             candidates_by_rule.setdefault(rule.regra, []).append(
                 _candidate(
@@ -354,6 +410,23 @@ def simular_projecao(
         warnings.append(
             "O salário projetado foi limitado ao teto RGPS da data-base; a base usada está expressa em valores reais atuais."
         )
+    if modality["somente_aposentadoria_por_idade"]:
+        warnings.append(
+            "Modalidade reduzida: a projeção foi limitada às regras de aposentadoria por idade. "
+            "Não foram consideradas aposentadorias por tempo de contribuição, transições por pontos/pedágio "
+            "ou emissão de CTC sem a complementação legal dos recolhimentos."
+        )
+    if modalidade == "MEI_5":
+        warnings.append(
+            "O custo estimado inclui somente a parcela previdenciária de 5% do salário mínimo. "
+            "Não inclui ICMS/ISS fixos nem outras obrigações do DAS-MEI."
+        )
+    if modalidade == "FACULTATIVO_BAIXA_RENDA_5":
+        warnings.append(
+            "A validade do facultativo baixa renda depende da ausência de renda própria e atividade remunerada, "
+            "dedicação exclusiva ao trabalho doméstico na própria residência, CadÚnico atualizado e renda familiar "
+            "nos limites legais. O sistema não consulta nem valida o CadÚnico."
+        )
     if factor_missing:
         warnings.append(
             "RMI estimada bloqueada por falta de fator oficial MPS, na referência "
@@ -391,6 +464,8 @@ def simular_projecao(
         "modalidade": modalidade,
         "modalidade_titulo": modality["titulo"],
         "aliquota_percentual": str(aliquota),
+        "declaracao_enquadramento_confirmada": bool(declaracao_enquadramento),
+        "regras_limitadas_a_aposentadoria_por_idade": bool(modality["somente_aposentadoria_por_idade"]),
         "salario_contribuicao_inicial_centavos": initial_salary,
         "crescimento_real_anual_percentual": str(growth),
         "horizonte_anos": horizonte_anos,
@@ -404,7 +479,21 @@ def simular_projecao(
         "premissas": [
             "Somente vínculos e remunerações que a prévia automática atual já aceitou foram usados como histórico. Registros pendentes, bloqueados ou sem valor legível não foram promovidos.",
             "As contribuições futuras são hipóteses não pagas, simuladas apenas em memória. Não são gravadas no CNIS, no histórico de contribuições ou no banco do cliente.",
-            "Esta primeira versão simula apenas o plano normal de 20% do contribuinte individual ou facultativo. Não simula empregado, MEI, plano simplificado de 11%, facultativo baixa renda de 5% nem complementações.",
+            (
+                "A projeção usa a modalidade selecionada. As modalidades de 5% e 11% ficam restritas às regras de aposentadoria por idade; "
+                "o uso para aposentadoria por tempo de contribuição ou CTC depende de complementação legal não simulada como direito adquirido."
+                if modality["somente_aposentadoria_por_idade"]
+                else "A projeção considera o plano normal de 20% do contribuinte individual ou facultativo."
+            ),
+            (
+                "A contribuição de 5% do facultativo baixa renda exige ausência de renda própria e atividade remunerada, dedicação exclusiva ao trabalho doméstico na própria residência, renda familiar de até 2 salários mínimos e CadÚnico atualizado nos últimos 2 anos."
+                if modalidade == "FACULTATIVO_BAIXA_RENDA_5"
+                else "O plano simplificado de 11% exige contribuinte individual que trabalhe por conta própria sem relação de trabalho com empresa/equiparada, ou segurado facultativo sem atividade remunerada."
+                if modalidade in {"CONTRIBUINTE_INDIVIDUAL_11", "FACULTATIVO_11"}
+                else "A modalidade MEI de 5% pressupõe enquadramento e inscrição ativos como microempreendedor individual."
+                if modalidade == "MEI_5"
+                else ""
+            ),
             "O salário de contribuição projetado é mantido em reais de hoje e pode receber crescimento real anual informado. A inflação nominal futura não é prevista.",
             "Salário mínimo e teto futuros são mantidos constantes em poder de compra, usando os valores oficiais da data-base.",
             "A DIB estimada é o primeiro dia do mês seguinte à última competência projetada; não é um requerimento protocolado.",
@@ -428,6 +517,7 @@ def projetar_aposentadoria_cliente(
     horizonte_anos: int = 40,
     modalidade: str = "FACULTATIVO_20",
     data_referencia: str | None = None,
+    declaracao_enquadramento: bool = False,
 ) -> dict[str, Any]:
     """Obtém a base documental atual do cliente e executa uma projeção em memória."""
     from integracao_calculos import analisar_cliente
@@ -486,6 +576,7 @@ def projetar_aposentadoria_cliente(
         horizonte_anos=horizonte_anos,
         modalidade=modalidade,
         regras_anuais=annual_rules,
+        declaracao_enquadramento=declaracao_enquadramento,
     )
     result["cliente_id"] = int(client_id)
     result["modo_historico"] = analysis.get("modo_analise")
