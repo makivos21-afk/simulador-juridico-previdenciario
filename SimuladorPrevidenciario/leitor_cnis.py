@@ -430,7 +430,11 @@ def _extract_pdfplumber_page_text(
     for line in lines:
         folded = _fold(str(line.get("text", "")))
         if "competencia" not in folded or "indicadores" not in folded or not (
-            "data" in folded or "pgto" in folded
+            "data" in folded
+            or "pgto" in folded
+            or "remuneracao" in folded
+            or "salario" in folded
+            or "contribuicao" in folded
         ):
             continue
         top = float(line.get("top", 0.0))
