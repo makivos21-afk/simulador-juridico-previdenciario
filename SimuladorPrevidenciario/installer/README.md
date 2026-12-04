@@ -18,6 +18,19 @@ O instalador:
 
 O nome do executável de distribuição é `SimuladorJuridicoPrevidenciarioSetup.exe`, publicado como ativo da página de [Releases do GitHub](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases).
 
+## Atualizador automático no aplicativo
+
+Em builds Windows empacotados, o aplicativo consulta a página pública de Releases em segundo plano ao iniciar. O cabeçalho também oferece o botão **Verificar atualizações** para consulta manual. Se houver uma versão mais recente, o usuário escolhe se deseja baixar e instalar; a checagem não bloqueia a abertura do sistema.
+
+O atualizador:
+
+- Consulta somente metadados públicos de versão do repositório GitHub. Não lê nem envia nome, CPF, NIT, CNIS, banco SQLite, documentos ou backups dos clientes.
+- Usa a data de publicação e o identificador do commit para distinguir builds de desenvolvimento que compartilham o mesmo número de versão.
+- Baixa o instalador oficial Windows da Release, confere tamanho, formato executável e SHA-256 antes de abri-lo.
+- Inicia o instalador Inno Setup existente. O banco e os documentos ficam em `%LOCALAPPDATA%\\SimuladorPrevidenciario`, fora da pasta substituída pelo instalador.
+
+A checagem depende de conexão HTTPS com GitHub. Se a rede estiver indisponível, o aplicativo continua funcionando normalmente e a consulta manual pode ser repetida depois. O SHA-256 detecta alterações ou corrupção do arquivo em trânsito; ele não substitui uma assinatura digital Authenticode do editor, que ainda não está configurada.
+
 ## Teste automatizado em Windows
 
 O workflow usa um runner descartável para instalar o pacote, conferir o executável, o registro de desinstalação e os atalhos, criar dados fictícios, simular uma reinstalação e comparar o SHA-256 do banco antes/depois. Em seguida, desinstala e confere que o programa foi removido e que os dados fictícios foram preservados.
