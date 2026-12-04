@@ -487,3 +487,34 @@ def test_indicador_geral_do_vinculo_seguinte_nao_vaza_para_ultima_competencia() 
     assert by_month["2020-02"].indicadores == ["IREC-LC123"]
     assert by_month["2020-01"].sequencia_vinculo == 1
     assert by_month["2020-02"].sequencia_vinculo == 2
+
+
+
+def test_layout_real_duas_colunas_reassocia_irec_mei_quebrado_e_lim_sm() -> None:
+    raw_text = "\n".join([
+        "EXTRATO PREVIDENCIARIO CNIS",
+        "CONTRIBUICOES - SEQ. 1",
+        "Competência Data Pgto. Contribuição Salário Contribuição Indicadores "
+        "Competência Data Pgto. Contribuição Salário Contribuição Indicadores",
+        "02/2019 20/03/2019 49,90 998,00 IREC-LC123, IREC-MEI "
+        "03/2019 10/04/2019 99,80 998,00 IREC-LC123, IREC-",
+        "MEI, IREC-LIM-SM",
+        "04/2019 14/05/2019 49,90 998,00 IREC-LC123, IREC-MEI",
+    ])
+
+    rows = leitor_cnis._parse_remunerations(raw_text, {1})
+    by_month = {row.competencia: row for row in rows}
+
+    assert by_month["2019-02"].valor_contribuicao_centavos == 4990
+    assert by_month["2019-02"].salario_contribuicao_centavos == 99800
+    assert by_month["2019-02"].indicadores == ["IREC-LC123", "IREC-MEI"]
+
+    assert by_month["2019-03"].valor_contribuicao_centavos == 9980
+    assert by_month["2019-03"].salario_contribuicao_centavos == 99800
+    assert by_month["2019-03"].indicadores == [
+        "IREC-LC123", "IREC-MEI", "IREC-LIM-SM"
+    ]
+
+    assert by_month["2019-04"].valor_contribuicao_centavos == 4990
+    assert by_month["2019-04"].salario_contribuicao_centavos == 99800
+    assert by_month["2019-04"].indicadores == ["IREC-LC123", "IREC-MEI"]
