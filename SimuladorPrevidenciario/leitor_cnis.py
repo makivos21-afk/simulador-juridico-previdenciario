@@ -493,6 +493,31 @@ def _extract_pdfplumber_page_text(
         if any(value.startswith("COMPETENCIA") for value in folded_words) and "INDICADORES" in folded_words:
             add_header_layout(top, row_words)
 
+    # Último fallback: algumas versões do pdfplumber devolvem palavras sem
+    # agrupá-las em uma mesma linha. Recupera as posições dos cabeçalhos em
+    # toda a página, deduplicando coordenadas repetidas de cabeçalho.
+    if not header_layouts:
+        competence_words = [
+            word for word in words
+            if _fold(str(word.get("text", ""))).startswith("competencia")
+        ]
+        indicator_words = [
+            word for word in words
+            if _fold(str(word.get("text", ""))) == "indicadores"
+        ]
+        competence_x = sorted({
+            round(float(word["x0"]), 2) for word in competence_words
+        })
+        indicator_x = sorted({
+            round(float(word["x0"]), 2) for word in indicator_words
+        })
+        if competence_x and len(competence_x) == len(indicator_x):
+            header_top = min(
+                [float(word.get("top", 0.0)) for word in competence_words + indicator_words],
+                default=0.0,
+            )
+            header_layouts.append((header_top, competence_x, indicator_x))
+
     updated_layout = known_layout
     if header_layouts:
         latest = max(header_layouts, key=lambda item: item[0])
@@ -551,7 +576,7 @@ def _extract_pdfplumber_page_text(
 
         if not layout:
             removed_lines.add(indicator_line_index)
-            unassociated.extend(f"{code}::SEM_LAYOUT" for code in codes)
+            unassociated.extend(codes)
             continue
 
         competence_columns = layout["competencia_x"]
@@ -566,7 +591,7 @@ def _extract_pdfplumber_page_text(
             or len(competence_columns) != len(indicator_columns)
         ):
             removed_lines.add(indicator_line_index)
-            unassociated.extend(f"{code}::LINHA_INCOMPATIVEL({len(row_matches)}/{len(competence_columns)}/{len(indicator_columns)})" for code in codes)
+            unassociated.extend(codes)
             continue
 
         # Não deduplicar aqui: o mesmo código pode aparecer nas duas
@@ -595,7 +620,7 @@ def _extract_pdfplumber_page_text(
 
         if not codes_by_competence:
             removed_lines.add(indicator_line_index)
-            unassociated.extend(f"{code}::SEM_POSICAO_DE_PALAVRA" for code in codes)
+            unassociated.extend(codes)
             continue
 
         source = str(row.get("text", ""))
