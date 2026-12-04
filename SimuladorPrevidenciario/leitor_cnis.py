@@ -575,10 +575,11 @@ def _extract_pdfplumber_page_text(
         for word in words:
             if abs(float(word.get("top", 0.0)) - indicator_top) > 3.5:
                 continue
-            word_text = str(word.get("text", "")).upper()
-            for match in INDICATOR_RE.finditer(word_text):
-                token = match.group(0).strip("-_")
-                if token not in STOP_INDICATORS and token in codes:
+            # Reaproveita o mesmo reconhecedor aplicado à linha completa:
+            # isso mantém a normalização de códigos em ambos os caminhos.
+            word_codes = _extract_indicators(str(word.get("text", "")))
+            for token in word_codes:
+                if token in codes:
                     code_positions.append((token, float(word["x0"])))
 
         codes_by_competence: dict[int, list[str]] = {}
