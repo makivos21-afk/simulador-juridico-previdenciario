@@ -176,7 +176,7 @@ def test_mei_5_usa_minimo_restringe_regras_por_idade_e_calcula_custo_previdencia
     assert result["custo_total_contribuicoes_futuras_centavos_no_horizonte"] == 120 * 8105
     assert result["alternativas"]
     assert all("aposentadoria por idade" in item["regra"].casefold() for item in result["alternativas"])
-    assert any("não inclui ICMS/ISS" in warning for warning in result["avisos"])
+    assert any("não inclui icms/iss" in warning.casefold() for warning in result["avisos"])
     assert result["contribuicoes_futuras_persistidas"] is False
     assert result["rmi_homologada"] is False
 
