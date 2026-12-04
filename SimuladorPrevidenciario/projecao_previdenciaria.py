@@ -464,6 +464,23 @@ def simular_projecao(
             "Nenhuma regra urbana geral foi identificada no horizonte informado. A projeção não inclui aposentadoria especial, rural, professor ou PcD."
         )
 
+    fundamentos_modalidade: list[str] = []
+    if modalidade in {"CONTRIBUINTE_INDIVIDUAL_11", "FACULTATIVO_11"}:
+        fundamentos_modalidade = [
+            "Lei 8.212/1991, art. 21, § 2º, I — alíquota de 11% no plano simplificado.",
+            "INSS — Plano Simplificado: https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/plano-simplificado",
+            "INSS — Contribuição dos segurados facultativo e contribuinte individual: https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/contribuicao-dos-segurados-facultativo-e-contribuinte-individual",
+        ]
+    elif modalidade in {"FACULTATIVO_BAIXA_RENDA_5", "MEI_5"}:
+        fundamentos_modalidade = [
+            "Lei 8.212/1991, art. 21, § 2º, II — alíquota de 5% para MEI e facultativo de baixa renda.",
+            "INSS — Tabela de contribuição mensal: https://www.gov.br/inss/pt-br/direitos-e-deveres/inscricao-e-contribuicao/tabela-de-contribuicao-mensal/",
+        ]
+        if modalidade == "FACULTATIVO_BAIXA_RENDA_5":
+            fundamentos_modalidade.append(
+                "INSS — Facultativo de baixa renda: https://www.gov.br/inss/pt-br/saiba-mais/seus-direitos-e-deveres/categorias-de-segurados/facultativo-de-baixa-renda-dono-de-casa"
+            )
+
     return {
         "data_referencia": reference.isoformat(),
         "data_inicio_contribuicao_projetada": contribution_start.isoformat(),
@@ -477,6 +494,7 @@ def simular_projecao(
         "aliquota_percentual": str(aliquota),
         "declaracao_enquadramento_confirmada": bool(declaracao_enquadramento),
         "regras_limitadas_a_aposentadoria_por_idade": bool(modality["somente_aposentadoria_por_idade"]),
+        "fundamentos_modalidade": fundamentos_modalidade,
         "salario_contribuicao_inicial_centavos": initial_salary,
         "crescimento_real_anual_percentual": str(growth),
         "horizonte_anos": horizonte_anos,
