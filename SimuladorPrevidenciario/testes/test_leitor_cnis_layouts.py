@@ -1,4 +1,3 @@
-import leitor_cnis
 from __future__ import annotations
 
 import leitor_cnis
