@@ -1757,6 +1757,7 @@ def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadore
     assert "CNPJ: 12.345.678/0001-95" in preview
     assert "Período: 1990-01-01 a 1995-12-31" in preview
     assert "Categoria: EMPREGADO" in preview
+    assert "dígitos verificadores não são validados" in preview
 
 
 def test_previa_classifica_e_mostra_identificadores_cei_e_cpf() -> None:
