@@ -1057,6 +1057,15 @@ def _parse_remunerations(text: str, known_sequences: set[int]) -> list[Remunerac
     for index, comp_match in enumerate(competencies):
         start = comp_match.start()
         end = competencies[index + 1].start() if index + 1 < len(competencies) else min(len(text), comp_match.end() + 240)
+        # Uma linha de competência não pode herdar indicadores do próximo
+        # vínculo. Entre a última competência de uma tabela e a próxima,
+        # o PDF pode inserir outro cabeçalho "Seq. NIT" com IREC-INDPEND.
+        section_boundary = re.search(
+            r"(?i)\b(?:SEQ\.?\s*NIT\b|RELA[CÇ][OÕ]ES\s+PREVIDENCI[AÁ]RIAS\b)",
+            text[comp_match.end():end],
+        )
+        if section_boundary:
+            end = comp_match.end() + section_boundary.start()
         chunk = text[comp_match.end():end]
         line_start = text.rfind(chr(10), 0, start) + 1
         line_end = text.find(chr(10), start)
