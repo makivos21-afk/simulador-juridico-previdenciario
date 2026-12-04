@@ -573,13 +573,14 @@ def _extract_pdfplumber_page_text(
         # colunas mensais da página e cada ocorrência pertence a uma competência.
         code_positions: list[tuple[str, float]] = []
         for word in words:
-            if abs(float(word.get("top", 0.0)) - indicator_top) > 3.5:
+            # O pdfplumber pode posicionar o código na borda da linha mensal
+            # (e não no centro da linha isolada). A tolerância acompanha a mesma
+            # janela vertical usada para localizar a competência mais próxima.
+            if abs(float(word.get("top", 0.0)) - indicator_top) > 12.0:
                 continue
-            # Reaproveita o mesmo reconhecedor aplicado à linha completa:
-            # isso mantém a normalização de códigos em ambos os caminhos.
-            word_codes = _extract_indicators(str(word.get("text", "")))
-            for token in word_codes:
-                if token in codes:
+            word_text = re.sub(r"\s+", "", str(word.get("text", "")).upper())
+            for token in codes:
+                if token in word_text:
                     code_positions.append((token, float(word["x0"])))
 
         codes_by_competence: dict[int, list[str]] = {}
