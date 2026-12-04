@@ -48,6 +48,7 @@ MONEY_RE = re.compile(r"(?<![\w/])(?:R\$\s*)?\(?-?\d{1,3}(?:\.\d{3})*,\d{2}\)?|(
 NIT_RE = re.compile(r"\b\d{3}\.?\d{5}\.?\d{2}-?\d\b")
 CPF_RE = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
 CNPJ_RE = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
+CEI_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
 INDICATOR_RE = re.compile(r"\b(?:[IPA][A-Z0-9]{2,}(?:-[A-Z0-9]{2,})+|FBR-AUT-[A-Z0-9]+|PEXT|PRPPS|IEAN)\b")
 
 STOP_INDICATORS = {
@@ -197,7 +198,15 @@ def _money_matches(text: str) -> list[tuple[str, int, int]]:
 
 def _extract_indicators(text: str) -> list[str]:
     found: list[str] = []
-    for match in INDICATOR_RE.finditer(text.upper()):
+    # PDFs podem quebrar um código exatamente após o hífen, por exemplo
+    # "IREC-" no fim da linha e "MEI" na linha seguinte. Remonta apenas
+    # famílias conhecidas, sem concatenar palavras comuns.
+    normalized = re.sub(
+        r"\b((?:IREC|PREC|IREM|FBR-AUT)(?:-[A-Z0-9]+)*)-\s+([A-Z0-9]{2,})\b",
+        r"\1-\2",
+        str(text or "").upper(),
+    )
+    for match in INDICATOR_RE.finditer(normalized):
         token = match.group(0).strip("-_")
         if token in STOP_INDICATORS or token.isdigit():
             continue
@@ -534,18 +543,17 @@ def _extract_pdfplumber_page_text(
             unassociated.extend(codes)
             continue
 
+        # Não deduplicar aqui: o mesmo código pode aparecer nas duas
+        # colunas mensais da página e cada ocorrência pertence a uma competência.
         code_positions: list[tuple[str, float]] = []
-        for code in codes:
-            code_word = next(
-                (
-                    word for word in words
-                    if abs(float(word.get("top", 0.0)) - indicator_top) <= 3.5
-                    and code.upper() in str(word.get("text", "")).upper()
-                ),
-                None,
-            )
-            if code_word is not None:
-                code_positions.append((code, float(code_word["x0"])))
+        for word in words:
+            if abs(float(word.get("top", 0.0)) - indicator_top) > 3.5:
+                continue
+            word_text = str(word.get("text", "")).upper()
+            for match in INDICATOR_RE.finditer(word_text):
+                token = match.group(0).strip("-_")
+                if token not in STOP_INDICATORS and token in codes:
+                    code_positions.append((token, float(word["x0"])))
 
         codes_by_competence: dict[int, list[str]] = {}
         for code, x_position in code_positions:
@@ -923,7 +931,9 @@ def _parse_relation_block(sequence: int, block: str) -> Optional[Vinculo]:
     nit_match = NIT_RE.search(block)
     cnpj_match = CNPJ_RE.search(block)
     cpf_match = CPF_RE.search(block)
-    code_match = cnpj_match or cpf_match
+    cei_match = CEI_RE.search(block)
+    # O campo armazena o identificador do empregador, que pode ser CNPJ, CPF ou CEI.
+    code_match = cnpj_match or cpf_match or cei_match
 
     # O texto da origem/empregador costuma ficar entre os identificadores e as datas.
     first_date_pos = dates[0].start()
