@@ -440,11 +440,11 @@ def _extract_pdfplumber_page_text(
     def add_header_layout(top: float, header_words: list[dict[str, Any]]) -> None:
         competence_x = sorted(
             float(word["x0"]) for word in header_words
-            if _fold(str(word.get("text", ""))).startswith("competencia")
+            if _fold(str(word.get("text", ""))).startswith("COMPETENCIA")
         )
         indicator_x = sorted(
             float(word["x0"]) for word in header_words
-            if _fold(str(word.get("text", ""))) == "indicadores"
+            if _fold(str(word.get("text", ""))) == "INDICADORES"
         )
         if competence_x and len(competence_x) == len(indicator_x):
             candidate = (top, competence_x, indicator_x)
@@ -459,7 +459,7 @@ def _extract_pdfplumber_page_text(
     # Primeiro, utiliza as linhas de cabeçalho reconhecidas pelo pdfplumber.
     for line in lines:
         folded = _fold(str(line.get("text", "")))
-        if "competencia" not in folded or "indicadores" not in folded or not (
+        if "COMPETENCIA" not in folded or "INDICADORES" not in folded or not (
             "data" in folded
             or "pgto" in folded
             or "remuneracao" in folded
@@ -499,11 +499,11 @@ def _extract_pdfplumber_page_text(
     pagewide_layout: Optional[tuple[float, list[float], list[float]]] = None
     competence_words = [
         word for word in words
-        if _fold(str(word.get("text", ""))).startswith("competencia")
+        if _fold(str(word.get("text", ""))).startswith("COMPETENCIA")
     ]
     indicator_words = [
         word for word in words
-        if _fold(str(word.get("text", ""))) == "indicadores"
+        if _fold(str(word.get("text", ""))) == "INDICADORES"
     ]
     competence_x = sorted({
         round(float(word["x0"]), 2) for word in competence_words
@@ -600,8 +600,7 @@ def _extract_pdfplumber_page_text(
 
         if not layout:
             removed_lines.add(indicator_line_index)
-            sample_words = [str(word.get("text", "")) for word in words[:20]]
-            unassociated.extend([f"DIAG_SEM_LAYOUT:{codes}:word_count={len(words)}:sample={sample_words}:folded={[ _fold(str(word.get('text', ''))) for word in words[:20] ]}:comp={len(competence_words)}:{competence_x}:ind={len(indicator_words)}:{indicator_x}:pagewide={pagewide_layout}:updated={updated_layout}"])
+            unassociated.extend(codes)
             continue
 
         competence_columns = layout["competencia_x"]
@@ -615,7 +614,7 @@ def _extract_pdfplumber_page_text(
             or len(competence_columns) != len(indicator_columns)
         ):
             removed_lines.add(indicator_line_index)
-            unassociated.extend([f"DIAG_COL_COUNT:{codes}:rows={len(row_matches)}:comp={len(competence_columns)}:ind={len(indicator_columns)}"])
+            unassociated.extend(codes)
             continue
 
         # Não deduplicar aqui: o mesmo código pode aparecer nas duas
@@ -644,7 +643,7 @@ def _extract_pdfplumber_page_text(
 
         if not codes_by_competence:
             removed_lines.add(indicator_line_index)
-            unassociated.extend([f"DIAG_SEM_POS:{codes}:words={len(words)}:rows={len(row_matches)}:ind={indicator_columns}"])
+            unassociated.extend(codes)
             continue
 
         source = str(row.get("text", ""))
