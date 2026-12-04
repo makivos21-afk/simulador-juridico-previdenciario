@@ -172,6 +172,54 @@ def money(cents: Optional[int]) -> str:
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+CNIS_INDICATOR_GUIDANCE: dict[str, tuple[str, str]] = {
+    "IREC-INDPEND": (
+        "Indicador geral",
+        "Sinaliza que há indicadores ou pendências no período de recolhimento. "
+        "É necessário conferir o detalhamento de cada competência; esta sigla, sozinha, "
+        "não identifica qual é o problema específico.",
+    ),
+    "IREC-LC123": (
+        "Indicador de recolhimento",
+        "Recolhimento pelo Plano Simplificado da LC 123/2006. Para uso em aposentadoria "
+        "por tempo de contribuição ou CTC, pode ser necessária complementação da alíquota, "
+        "conforme a regra e a finalidade do período.",
+    ),
+    "IREC-MEI": (
+        "Indicador de recolhimento",
+        "Recolhimento realizado com código de Microempreendedor Individual. "
+        "Verificar a necessidade de complementação quando se pretende utilizar o período "
+        "para finalidade que exija contribuição de 20%.",
+    ),
+    "PREC-FACULTCONC": (
+        "Pendência",
+        "Recolhimento ou período de segurado facultativo concomitante com outro vínculo. "
+        "Conferir as datas, a categoria obrigatória concomitante e a validade do recolhimento.",
+    ),
+    "PREC-FBR": (
+        "Pendência",
+        "Recolhimento de facultativo de baixa renda ainda não validado. "
+        "Conferir o subindicador FBR-AUT e os requisitos cadastrais/documentais aplicáveis.",
+    ),
+    "PREC-MENOR-MIN": (
+        "Pendência",
+        "Competência com salário de contribuição abaixo do mínimo. Verificar a possibilidade "
+        "de complementação e as regras aplicáveis à época. Para competências alcançadas "
+        "pelo art. 29 da EC 103/2019, conferir também PSC-MEN-SM-EC103 e PREM-BLOQ-EC103.",
+    ),
+    "PSC-MEN-SM-EC103": (
+        "Pendência",
+        "Competência posterior à Reforma com valor consolidado inferior ao mínimo, sujeita "
+        "à análise dos ajustes de complementação, utilização ou agrupamento do art. 29 da EC 103/2019.",
+    ),
+    "PREM-BLOQ-EC103": (
+        "Pendência",
+        "Remuneração ou contribuição bloqueada para ajustes entre competências por existir "
+        "outra pendência que impede sua participação no ajuste. Investigar a causa do bloqueio.",
+    ),
+}
+
+
 def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
     """Resume campos reconhecidos por vínculo e competência, sem transformar ausência em zero."""
     remuneracoes = list(getattr(result, "remuneracoes", []) or [])
@@ -221,6 +269,26 @@ def cnis_import_preview_text(result: Any, limit: int = 8) -> str:
             "Indicadores nas competências: nenhum reconhecido automaticamente; "
             "confira a coluna Indicadores no PDF original."
         )
+
+    all_codes = sorted(set(link_indicator_counts) | set(remuneration_indicator_counts))
+    if all_codes:
+        lines.append("")
+        lines.append("Interpretação inicial dos indicadores (Anexo V do INSS):")
+        for code in all_codes:
+            guidance = CNIS_INDICATOR_GUIDANCE.get(code)
+            if guidance:
+                kind, description = guidance
+                lines.append(f"{code} [{kind}]: {description}")
+            elif code.startswith("FBR-AUT-"):
+                lines.append(
+                    f"{code} [Subindicador]: motivo específico da pendência de facultativo "
+                    "de baixa renda; conferir a descrição correspondente no Anexo V."
+                )
+            else:
+                lines.append(
+                    f"{code}: código reconhecido, mas sem descrição no catálogo local; "
+                    "revisar no Anexo V antes de concluir o planejamento."
+                )
 
     if remuneracoes:
         lines.append("")
