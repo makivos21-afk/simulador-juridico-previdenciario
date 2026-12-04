@@ -4730,9 +4730,9 @@ class PrevidenciarioApp:
         answer = messagebox.askyesno(
             "Atualização disponível",
             (
-                f"Foi encontrada uma nova versão do Simulador.\\n\\n"
-                f"Versão disponível: {release.version}\\n"
-                f"Publicada em: {release.published_at or 'data não informada'}\\n\\n"
+                f"Foi encontrada uma nova versão do Simulador.\n\n"
+                f"Versão disponível: {release.version}\n"
+                f"Publicada em: {release.published_at or 'data não informada'}\n\n"
                 "Deseja baixar e instalar agora? O programa será fechado durante a instalação. "
                 "O banco de clientes, os CNIS, documentos e backups locais ficam preservados."
             ),
@@ -4790,7 +4790,7 @@ class PrevidenciarioApp:
         except (OSError, subprocess.SubprocessError) as exc:
             messagebox.showerror(
                 "Não foi possível iniciar a instalação",
-                f"O instalador foi baixado e verificado, mas não abriu.\\n\\n{exc}\\n\\n"
+                f"O instalador foi baixado e verificado, mas não abriu.\n\n{exc}\n\n"
                 f"Arquivo: {installer_path}",
                 parent=self.root,
             )
