@@ -1753,3 +1753,30 @@ def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadore
     assert "Contribuição: R$ 300,00" in preview
     assert "Salário: R$ 1.500,00" in preview
     assert "Pagamento: 1990-02-15" in preview
+
+
+def test_previa_exibe_interpretacao_dos_indicadores_conhecidos_e_aviso_para_desconhecidos() -> None:
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(
+        vinculos=[
+            SimpleNamespace(
+                indicadores=["IREC-INDPEND"],
+                codigo_empregador=None,
+            )
+        ],
+        remuneracoes=[
+            SimpleNamespace(
+                competencia="2011-01",
+                data_pagamento="2011-02-15",
+                valor_contribuicao_centavos=5610,
+                salario_contribuicao_centavos=51000,
+                indicadores=["IREC-LC123", "CODIGO-NAO-CATALOGADO"],
+                sequencia_vinculo=1,
+            )
+        ],
+    )
+    preview = cnis_import_preview_text(result)
+    assert "IREC-INDPEND [Indicador geral]" in preview
+    assert "IREC-LC123 [Indicador de recolhimento]" in preview
+    assert "CODIGO-NAO-CATALOGADO: código reconhecido, mas sem descrição no catálogo local" in preview
