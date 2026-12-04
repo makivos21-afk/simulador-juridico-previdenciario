@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text
+from app import month_or_raise, money, cnis_import_preview_text, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1726,3 +1726,23 @@ def test_pdf_inclui_triagem_documental_especial_rural_professor_e_pcd(tmp_path: 
     assert "avaliação médica e funcional" in text
     assert "Documentação não homologada" in text
     assert "Tempo reconhecido automaticamente nesta triagem: nenhum" in text
+
+
+
+def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadores() -> None:
+    result = _cnis()
+    row = result.remuneracoes[0]
+    row.data_pagamento = "1990-02-15"
+    row.indicadores = ["IREM-INDPEND", "PEXT"]
+
+    preview = cnis_import_preview_text(result)
+
+    assert "Vínculos identificados: 1" in preview
+    assert "Com salário de contribuição reconhecido: 1" in preview
+    assert "Com valor de contribuição pago reconhecido: 1" in preview
+    assert "Com data de pagamento reconhecida: 1" in preview
+    assert "Com pelo menos um indicador: 1" in preview
+    assert "IREM-INDPEND (1), PEXT (1)" in preview
+    assert "Contribuição: R$ 300,00" in preview
+    assert "Salário: R$ 1.500,00" in preview
+    assert "Pagamento: 1990-02-15" in preview
