@@ -8,6 +8,29 @@ if (-not $env:APP_VERSION) {
 }
 
 Write-Host "Preparando Simulador Jurídico Previdenciário $env:APP_VERSION"
+
+$OutputDirectory = Join-Path $ProjectRoot "release-assets"
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+
+$BuildCommit = [string]$env:GITHUB_SHA
+if (-not $BuildCommit) { $BuildCommit = [string]$env:APP_BUILD_ID }
+if (-not $BuildCommit) { $BuildCommit = "local" }
+$BuildShort = if ($BuildCommit.Length -ge 7) { $BuildCommit.Substring(0, 7) } else { $BuildCommit }
+$BuildReleaseTag = [string]$env:APP_RELEASE_TAG
+if (-not $BuildReleaseTag) { $BuildReleaseTag = "v$env:APP_VERSION-$BuildShort" }
+
+$BuildInfoPath = Join-Path $OutputDirectory "build-info.json"
+$BuildInfo = [ordered]@{
+    schema_version = 1
+    application = "Simulador Jurídico Previdenciário"
+    version = [string]$env:APP_VERSION
+    commit = if ($BuildCommit -eq "local") { "" } else { $BuildCommit.ToLowerInvariant() }
+    commit_short = $BuildShort.ToLowerInvariant()
+    release_tag = $BuildReleaseTag
+    built_at_utc = (Get-Date).ToUniversalTime().ToString("o")
+}
+$BuildInfo | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $BuildInfoPath -Encoding UTF8
+
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
@@ -33,6 +56,8 @@ $PyInstallerArgs = @(
     "--collect-all", "rapidocr",
     "--collect-all", "onnxruntime",
     "--hidden-import", "atualizador_fatores_mps",
+    "--hidden-import", "atualizador_app",
+    "--add-data", "$BuildInfoPath;.",
     "--hidden-import", "base_juridica",
     "--hidden-import", "bases_oficiais",
     "--hidden-import", "pacote_bases",
