@@ -144,7 +144,7 @@ def test_nit_pis_pasep_fica_no_cadastro_local(tmp_path) -> None:
 def test_banco_recusa_data_localizada_e_exige_iso(tmp_path) -> None:
     db = Database(tmp_path / "data-iso.sqlite3")
     db.initialize(seed=False)
-    with pytest.raises(ValueError, match="ISO AAAA-MM-DD"):
+    with pytest.raises(ValueError, match="formato AAAA-MM-DD"):
         db.add_client(
             nome="Teste",
             cpf="12345678909",

@@ -719,7 +719,7 @@ class Database:
     def _date_iso(value: str, field_name: str) -> str:
         raw = str(value or "").strip()
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
-            raise ValueError(f"{field_name} deve estar no formato ISO AAAA-MM-DD.")
+            raise ValueError(f"{field_name} deve estar no formato AAAA-MM-DD (ISO estrito).")
         try:
             return date.fromisoformat(raw).isoformat()
         except (TypeError, ValueError) as exc:
