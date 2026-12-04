@@ -5,7 +5,7 @@
 ## Versão disponível
 
 - Versão: `0.9.13-dev`.
-- Branch principal: `main`, commit `1431333d17bcf696c636e9f4fd7d97028acab0f2`.
+- Commit da versão publicada 0.9.13-dev: `1431333d17bcf696c636e9f4fd7d97028acab0f2`. O commit `3e696858a08460ff8535dc4208968f6cfd75a480` contém apenas a consolidação documental e a limpeza dos fluxos/artefatos.
 - Release Windows: [v0.9.13-dev-1431333](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-1431333).
 - O instalador Windows dessa versão foi compilado e passou pelo teste automatizado de instalação e desinstalação. Isso valida o pacote e o fluxo de instalação testado, não a homologação jurídica de todos os cálculos.
 
@@ -49,7 +49,7 @@
 
 O workflow das séries oficiais gerou e validou o ZIP, mas o passo `actions/upload-artifact` foi recusado com a mensagem **“Artifact storage quota has been hit”**. Portanto, não foi falha na leitura ou geração das tabelas. Esta revisão reduz a retenção do pacote de bases para 7 dias e remove cópias de instaladores mantidas como artefatos do Actions, pois o EXE de distribuição já é publicado diretamente como ativo da Release.
 
-A cota de armazenamento pertence à conta/repositório do GitHub. A exclusão automática depende da execução do fluxo após a integração desta revisão; a atualização das métricas de uso do GitHub pode levar algumas horas.
+A cota de armazenamento pertence à conta/repositório do GitHub. Após a integração da limpeza, os workflows do commit `3e696858a08460ff8535dc4208968f6cfd75a480` também terminaram sem alocação de runner (`runner_id=0`, sem etapas), então a exclusão automática ainda não executou. O artefato redundante `instalador-windows` (168.237.861 bytes) continua listado. A atualização das métricas de uso do GitHub pode levar algumas horas após a exclusão.
 
 ## Trabalho em andamento — CNIS
 
