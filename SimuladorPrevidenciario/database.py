@@ -57,7 +57,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 DATA_ACESSO = "2026-12-01"
 
 
@@ -428,6 +428,7 @@ CREATE TABLE IF NOT EXISTS clientes (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     nome                TEXT NOT NULL,
     cpf                 TEXT NOT NULL UNIQUE,
+    nit_pis_pasep       TEXT,
     data_nascimento     TEXT NOT NULL,
     sexo                TEXT NOT NULL CHECK (sexo IN ('M', 'F', 'NAO_INFORMADO')),
     der                 TEXT,
@@ -448,6 +449,8 @@ CREATE TABLE IF NOT EXISTS vinculos (
     empregador          TEXT,
     cnpj                TEXT,
     nit_pis_pasep       TEXT,
+    cargo_funcao        TEXT,
+    cbo                 TEXT,
     data_inicio         TEXT NOT NULL,
     data_fim            TEXT,
     tipo_filiado        TEXT,
@@ -655,12 +658,15 @@ class Database:
                 "plano_contribuicao": "TEXT",
             },
             "clientes": {
+                "nit_pis_pasep": "TEXT",
                 "pbc_marco": "TEXT NOT NULL DEFAULT 'DER'",
                 "pbc_data": "TEXT",
                 "tipo_beneficio": "TEXT NOT NULL DEFAULT 'NAO_INFORMADO'",
                 "data_fato_gerador": "TEXT",
             },
             "vinculos": {
+                "cargo_funcao": "TEXT",
+                "cbo": "TEXT",
                 "especie_beneficio": "TEXT",
                 "situacao_beneficio": "TEXT",
                 "sequencia_cnis": "INTEGER",
@@ -711,10 +717,13 @@ class Database:
 
     @staticmethod
     def _date_iso(value: str, field_name: str) -> str:
+        raw = str(value or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            raise ValueError(f"{field_name} deve estar no formato ISO AAAA-MM-DD.")
         try:
-            return date.fromisoformat(value).isoformat()
+            return date.fromisoformat(raw).isoformat()
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"{field_name} deve estar no formato AAAA-MM-DD.") from exc
+            raise ValueError(f"{field_name} contém uma data inválida no formato AAAA-MM-DD.") from exc
 
     @staticmethod
     def _cpf_digits(cpf: str) -> str:
@@ -983,6 +992,7 @@ class Database:
         cpf: str,
         data_nascimento: str,
         sexo: str,
+        nit_pis_pasep: Optional[str] = None,
         der: Optional[str] = None,
         dib: Optional[str] = None,
         pbc_marco: str = "DER",
@@ -995,6 +1005,9 @@ class Database:
         if not nome:
             raise ValueError("Nome do cliente é obrigatório.")
         cpf_digits = self._cpf_digits(cpf)
+        nit_digits = re.sub(r"\D", "", str(nit_pis_pasep or "")) or None
+        if nit_digits is not None and len(nit_digits) not in {10, 11}:
+            raise ValueError("PIS/PASEP/NIT deve conter 10 ou 11 dígitos, quando informado.")
         nascimento = self._date_iso(data_nascimento, "Data de nascimento")
         if sexo not in {"M", "F", "NAO_INFORMADO"}:
             raise ValueError("Sexo deve ser M, F ou NAO_INFORMADO.")
@@ -1022,10 +1035,10 @@ class Database:
         with self.connection() as conn:
             cursor = conn.execute(
                 """INSERT INTO clientes
-                   (nome, cpf, data_nascimento, sexo, der, dib, pbc_marco, pbc_data,
+                   (nome, cpf, nit_pis_pasep, data_nascimento, sexo, der, dib, pbc_marco, pbc_data,
                     tipo_beneficio, data_fato_gerador, observacoes, criado_em, atualizado_em)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (nome, cpf_digits, nascimento, sexo, der_iso, dib_iso,
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (nome, cpf_digits, nit_digits, nascimento, sexo, der_iso, dib_iso,
                  pbc_marco_clean, pbc_data_iso, tipo_beneficio_clean,
                  data_fato_gerador_iso, observacoes, now, now),
             )
@@ -1033,7 +1046,7 @@ class Database:
 
     def update_client(self, client_id: int, **fields: Any) -> None:
         allowed = {
-            "nome", "cpf", "data_nascimento", "sexo", "der", "dib",
+            "nome", "cpf", "nit_pis_pasep", "data_nascimento", "sexo", "der", "dib",
             "pbc_marco", "pbc_data", "tipo_beneficio", "data_fato_gerador",
             "observacoes",
         }
@@ -1049,6 +1062,11 @@ class Database:
                 raise ValueError("Nome do cliente não pode ficar vazio.")
         if "cpf" in cleaned:
             cleaned["cpf"] = self._cpf_digits(cleaned["cpf"])
+        if "nit_pis_pasep" in cleaned:
+            nit_digits = re.sub(r"\D", "", str(cleaned["nit_pis_pasep"] or ""))
+            if nit_digits and len(nit_digits) not in {10, 11}:
+                raise ValueError("PIS/PASEP/NIT deve conter 10 ou 11 dígitos, quando informado.")
+            cleaned["nit_pis_pasep"] = nit_digits or None
         if "data_nascimento" in cleaned:
             cleaned["data_nascimento"] = self._date_iso(cleaned["data_nascimento"], "Data de nascimento")
         if "sexo" in cleaned and cleaned["sexo"] not in {"M", "F", "NAO_INFORMADO"}:
@@ -1099,9 +1117,9 @@ class Database:
                 digits = re.sub(r"\D", "", search)
                 rows = conn.execute(
                     """SELECT * FROM clientes
-                       WHERE nome LIKE ? OR cpf LIKE ?
+                       WHERE nome LIKE ? OR cpf LIKE ? OR nit_pis_pasep LIKE ?
                        ORDER BY nome COLLATE NOCASE""",
-                    (f"%{search}%", f"%{digits}%"),
+                    (f"%{search}%", f"%{digits}%", f"%{digits}%"),
                 ).fetchall()
             else:
                 rows = conn.execute("SELECT * FROM clientes ORDER BY nome COLLATE NOCASE").fetchall()

@@ -25,7 +25,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Optional
 
 from database import Database
-from leitor_cnis import CNISReaderError, read_cnis, save_to_database
+from leitor_cnis import CNISReaderError, read_cnis, save_to_database, montar_dados_pre_cadastro
 from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx, interpretar_indicador_cnis
 from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
 from integracao_calculos import analisar_cliente
@@ -509,15 +509,17 @@ def cnis_validation_findings_text(findings: list[dict[str, Any]], limit: int = 8
 
 
 def iso_date_or_none(value: str, label: str, required: bool = False) -> Optional[str]:
-    raw = value.strip()
+    raw = str(value or "").strip()
     if not raw:
         if required:
-            raise ValueError(f"Informe {label} no formato AAAA-MM-DD.")
+            raise ValueError(f"Informe {label} no formato ISO AAAA-MM-DD.")
         return None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        raise ValueError(f"{label} deve estar no formato ISO AAAA-MM-DD.")
     try:
         return date.fromisoformat(raw).isoformat()
     except ValueError as exc:
-        raise ValueError(f"{label} deve estar no formato AAAA-MM-DD.") from exc
+        raise ValueError(f"{label} contém uma data inválida no formato AAAA-MM-DD.") from exc
 
 
 def month_or_raise(value: str) -> str:
@@ -1100,25 +1102,31 @@ class PrevidenciarioApp:
         search.pack(side="left", padx=(0, 8))
         search.insert(0, "")
         ttk.Button(toolbar, text="Buscar", command=lambda: self._refresh_clients(tree, search_var.get())).pack(side="left")
+        ttk.Button(toolbar, text="Cadastrar por CNIS", command=self._register_client_from_cnis).pack(side="right", padx=(8, 0))
         ttk.Button(toolbar, text="Novo cliente", command=self._new_client).pack(side="right", padx=(8, 0))
         ttk.Button(toolbar, text="Editar", command=lambda: self._edit_selected_client(tree)).pack(side="right")
         ttk.Button(toolbar, text="Excluir", command=lambda: self._delete_selected_client(tree)).pack(side="right", padx=(8, 8))
         ttk.Button(toolbar, text="Usar este cliente", command=lambda: self._open_selected_client(tree)).pack(side="right", padx=(8, 8))
-        tree = self._tree(page, [("id", "ID", 55), ("nome", "Nome", 270), ("cpf", "CPF", 150), ("nascimento", "Nascimento", 120), ("sexo", "Sexo", 90), ("der", "DER", 120)], height=17)
+        tree = self._tree(page, [("id", "ID", 45), ("nome", "Nome", 235), ("cpf", "CPF", 125), ("nit", "PIS/PASEP", 125), ("nascimento", "Nascimento", 110), ("sexo", "Sexo", 90), ("der", "DER", 110)], height=17)
         tree.bind("<Double-1>", lambda _e: self._open_selected_client(tree))
         self._refresh_clients(tree)
 
     def _refresh_clients(self, tree: ttk.Treeview, search: str = "") -> None:
         tree.delete(*tree.get_children())
         for c in self.db.list_clients(search):
-            tree.insert("", "end", iid=str(c["id"]), values=(c["id"], c["nome"], self._mask_cpf(c["cpf"]), c["data_nascimento"], c["sexo"], c.get("der") or "—"))
+            tree.insert("", "end", iid=str(c["id"]), values=(c["id"], c["nome"], self._mask_cpf(c["cpf"]), c.get("nit_pis_pasep") or "—", c["data_nascimento"], c["sexo"], c.get("der") or "—"))
         if self.selected_client_id and tree.exists(str(self.selected_client_id)):
             tree.selection_set(str(self.selected_client_id))
 
-    def _client_dialog(self, client: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
+    def _client_dialog(
+        self,
+        client: Optional[dict[str, Any]] = None,
+        initial_values: Optional[dict[str, Any]] = None,
+    ) -> Optional[dict[str, Any]]:
         fields = [
             {"key": "nome", "label": "Nome completo"},
             {"key": "cpf", "label": "CPF", "hint": "Digite os 11 dígitos do CPF."},
+            {"key": "nit_pis_pasep", "label": "PIS/PASEP/NIT (opcional)", "hint": "Preenchido quando identificado no CNIS."},
             {"key": "data_nascimento", "label": "Data de nascimento", "hint": "Formato AAAA-MM-DD. Ex.: 1965-04-23."},
             {"key": "sexo", "label": "Sexo para regras previdenciárias", "type": "combo", "values": ["M", "F", "NAO_INFORMADO"], "default": "NAO_INFORMADO"},
             {"key": "der", "label": "DER (opcional)", "hint": "Data de entrada do requerimento: AAAA-MM-DD."},
@@ -1161,11 +1169,16 @@ class PrevidenciarioApp:
             {"key": "observacoes", "label": "Observações", "type": "text"},
         ]
         initial = dict(client or {})
+        if initial_values:
+            initial.update(initial_values)
         if client:
             initial["cpf"] = self._mask_cpf(client.get("cpf", ""))
             initial["pbc_marco"] = PBC_MARCO_ROTULOS.get(
                 client.get("pbc_marco") or "DER", PBC_MARCO_ROTULOS["DER"]
             )
+        elif initial.get("cpf"):
+            initial["cpf"] = self._mask_cpf(str(initial["cpf"]))
+        initial.setdefault("sexo", "NAO_INFORMADO")
         initial.setdefault("tipo_beneficio", "NAO_INFORMADO")
         dialog = FormDialog(self.root, "Editar cliente" if client else "Novo cliente", fields, initial)
         self.root.wait_window(dialog)
@@ -1179,6 +1192,7 @@ class PrevidenciarioApp:
             client_id = self.db.add_client(
                 nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
+                nit_pis_pasep=str(data.get("nit_pis_pasep", "")) or None,
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
                 pbc_marco=codigo_marco_pbc(data.get("pbc_marco", "DER")),
@@ -1192,6 +1206,127 @@ class PrevidenciarioApp:
             self.navigate(self.current_view)
         except (ValueError, sqlite3.IntegrityError) as exc:
             messagebox.showerror("Não foi possível salvar", str(exc), parent=self.root)
+
+    def _register_client_from_cnis(self) -> None:
+        """Lê CNIS, pré-preenche o cadastro e importa os registros pendentes."""
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Selecionar CNIS para cadastrar trabalhador",
+            filetypes=[("PDF", "*.pdf"), ("Todos os arquivos", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            result = read_cnis(path)
+            suggestion = montar_dados_pre_cadastro(result)
+            personal = suggestion["dados_pessoais"]
+            extracted_cpf = str(personal.get("cpf") or "")
+            matches = []
+            if extracted_cpf:
+                matches = [
+                    client for client in self.db.list_clients(search=extracted_cpf)
+                    if digits(client.get("cpf")) == extracted_cpf
+                ]
+
+            if matches:
+                existing_client = matches[0]
+                use_existing = messagebox.askyesno(
+                    "CPF já cadastrado",
+                    f"O CNIS identifica o CPF {self._mask_cpf(extracted_cpf)}, "
+                    f"já cadastrado para {existing_client['nome']} (ID {existing_client['id']}).\n\n"
+                    "Deseja importar o documento para esse cadastro? "
+                    "Os dados pessoais existentes não serão substituídos.",
+                    parent=self.root,
+                )
+                if not use_existing:
+                    return
+                client_id = int(existing_client["id"])
+            else:
+                initial = {
+                    "nome": personal.get("nome_completo") or "",
+                    "cpf": extracted_cpf,
+                    "nit_pis_pasep": personal.get("pis_pasep") or "",
+                    "data_nascimento": personal.get("data_nascimento") or "",
+                    "sexo": personal.get("sexo") or "NAO_INFORMADO",
+                    "tipo_beneficio": "NAO_INFORMADO",
+                    "observacoes": (
+                        "Cadastro pré-preenchido pelo CNIS. Conferir os campos "
+                        "pessoais e os documentos originais antes dos cálculos."
+                    ),
+                }
+                data = self._client_dialog(initial_values=initial)
+                if not data:
+                    return
+                cpf_manual = digits(data.get("cpf"))
+                if cpf_manual:
+                    duplicates = [
+                        client for client in self.db.list_clients(search=cpf_manual)
+                        if digits(client.get("cpf")) == cpf_manual
+                    ]
+                    if duplicates:
+                        messagebox.showwarning(
+                            "CPF já cadastrado",
+                            f"Este CPF já pertence a {duplicates[0]['nome']} "
+                            f"(ID {duplicates[0]['id']}). Abra esse cadastro e importe o CNIS nele.",
+                            parent=self.root,
+                        )
+                        return
+                client_id = self.db.add_client(
+                    nome=str(data.get("nome", "")),
+                    cpf=str(data.get("cpf", "")),
+                    nit_pis_pasep=str(data.get("nit_pis_pasep", "")) or None,
+                    data_nascimento=str(data.get("data_nascimento", "")),
+                    sexo=str(data.get("sexo", "NAO_INFORMADO")),
+                    tipo_beneficio=str(data.get("tipo_beneficio", "NAO_INFORMADO")),
+                    observacoes=str(data.get("observacoes", "")),
+                )
+
+            try:
+                saved = save_to_database(result, client_id, database=self.db)
+            except Exception as exc:
+                if not matches:
+                    messagebox.showerror(
+                        "Cadastro criado; CNIS não importado",
+                        f"O cadastro #{client_id} foi criado, mas o PDF não foi importado. "
+                        "O perfil foi preservado e você poderá tentar importar o CNIS novamente.\n\n"
+                        f"{type(exc).__name__}: {exc}",
+                        parent=self.root,
+                    )
+                    self._set_client(client_id)
+                    self.show_clients()
+                    return
+                raise
+
+            self._set_client(client_id)
+            detail = (
+                f"Cliente: {self.selected_client.get('nome') if self.selected_client else client_id}\n"
+                f"CPF: {self._mask_cpf(extracted_cpf) if extracted_cpf else 'não identificado no CNIS'}\n"
+                f"PIS/PASEP/NIT: {personal.get('pis_pasep') or 'não identificado'}\n"
+                f"Data de nascimento: {personal.get('data_nascimento') or 'não identificada'}\n"
+                f"Vínculos importados: {saved['vinculos_inseridos']}\n"
+                f"Competências importadas: {saved['remuneracoes_inseridas']}\n"
+                f"Campos pessoais a conferir: {', '.join(suggestion.get('campos_pessoais_a_conferir', [])) or 'nenhum'}\n\n"
+                "O CNIS não informa salário-base, proventos, descontos ou valor líquido. "
+                "Salário de contribuição não é salário contratual ou líquido. "
+                "Os registros importados permanecem pendentes de revisão."
+            )
+            if result.avisos:
+                detail += "\n\nAvisos da leitura:\n• " + "\n• ".join(result.avisos[:8])
+            messagebox.showinfo("Pré-cadastro CNIS concluído", detail, parent=self.root)
+            self.show_clients()
+            if result.remuneracoes:
+                self.show_remuneracoes()
+            else:
+                self.show_vinculos()
+            self._audit_selected_client_cnis()
+        except (CNISReaderError, OSError, ValueError, sqlite3.Error) as exc:
+            messagebox.showerror("Falha no cadastro pelo CNIS", str(exc), parent=self.root)
+        except Exception as exc:
+            messagebox.showerror(
+                "Erro inesperado",
+                f"O pré-cadastro pelo CNIS não foi concluído.\n\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
 
     def _tree_selected_id(self, tree: ttk.Treeview) -> Optional[int]:
         selection = tree.selection()
@@ -1217,6 +1352,7 @@ class PrevidenciarioApp:
             self.db.update_client(
                 client_id, nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
                 data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
+                nit_pis_pasep=str(data.get("nit_pis_pasep", "")) or None,
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
                 pbc_marco=codigo_marco_pbc(data.get("pbc_marco", "DER")),
@@ -1300,8 +1436,9 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Excluir vínculo", command=self._delete_vinculo).pack(side="right")
         self.vinculo_tree = self._tree(page, [
             ("id", "ID", 45), ("categoria", "Categoria", 110), ("especie", "Espécie", 80),
-            ("empregador", "Empregador / origem", 180), ("cnpj", "CNPJ / CEI / CPF", 135), ("inicio", "Data início", 100),
-            ("fim", "Data fim", 100), ("tipo", "Tipo filiado", 130),
+            ("empregador", "Empregador / origem", 170), ("cnpj", "CNPJ / CEI / CPF", 130),
+            ("cargo", "Cargo/função", 135), ("cbo", "CBO", 65), ("inicio", "Data início", 100),
+            ("fim", "Data fim", 100), ("tipo", "Tipo filiado", 120),
             ("indicadores", "Indicadores", 145), ("calculo", "C/E", 50), ("status", "Revisão", 140),
         ], height=16)
         self.vinculo_tree.tag_configure("pending", background="#FFF7E6")
@@ -1323,7 +1460,8 @@ class PrevidenciarioApp:
             tree.insert("", "end", iid=str(row["id"]), values=(
                 row["id"], row["categoria"], row["especie_beneficio"] or "—",
                 row["empregador"] or row["origem_vinculo"] if "origem_vinculo" in row.keys() else row["empregador"] or "—",
-                row["cnpj"] or "—", row["data_inicio"], row["data_fim"] or "—", row["tipo_filiado"] or "—", row["indicador_cnis"] or "—",
+                row["cnpj"] or "—", row["cargo_funcao"] or "—", row["cbo"] or "—",
+                row["data_inicio"], row["data_fim"] or "—", row["tipo_filiado"] or "—", row["indicador_cnis"] or "—",
                 "C" if included else "E", status,
             ), tags=("included" if included else "pending",))
 
@@ -1632,6 +1770,8 @@ class PrevidenciarioApp:
         fields = [
             {"key": "categoria", "label": "Categoria", "type": "combo", "values": ["COMUM", "ESPECIAL", "RURAL", "BENEFICIO", "RECOLHIMENTO", "NAO_CLASSIFICADO"]},
             {"key": "empregador", "label": "Empregador / origem"},
+            {"key": "cargo_funcao", "label": "Cargo / função (quando o CNIS informar)"},
+            {"key": "cbo", "label": "CBO (quando o CNIS informar)"},
             {"key": "data_inicio", "label": "Data início", "hint": "Formato AAAA-MM-DD."},
             {"key": "data_fim", "label": "Data fim", "hint": "Deixe vazio para período em aberto."},
             {"key": "tipo_filiado", "label": "Tipo de filiado"},
@@ -1667,6 +1807,8 @@ class PrevidenciarioApp:
             update = {
                 "categoria": str(data.get("categoria", "COMUM")),
                 "empregador": str(data.get("empregador", "")).strip() or None,
+                "cargo_funcao": str(data.get("cargo_funcao", "")).strip() or None,
+                "cbo": str(data.get("cbo", "")).strip() or None,
                 "data_inicio": start,
                 "data_fim": end,
                 "tipo_filiado": str(data.get("tipo_filiado", "")).strip() or None,
