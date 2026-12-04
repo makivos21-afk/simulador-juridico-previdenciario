@@ -1376,7 +1376,7 @@ _OCORRENCIAS_GERAIS: tuple[dict[str, Any], ...] = (
         "severidade_padrao": "REVISAO_OBRIGATORIA",
         "bloqueia_previa": True,
         "efeito_preliminar": "INTERVALOS DE TSVE/UNICIDADE EXIGEM PROVA",
-    }
+    },
     {
         "classe": "CsPendencia",
         "grupo": "CONTRIBUIÇÕES",
@@ -1424,7 +1424,7 @@ _OCORRENCIAS_GERAIS: tuple[dict[str, Any], ...] = (
         "severidade_padrao": "CONFERIR",
         "bloqueia_previa": False,
         "efeito_preliminar": "CONFERIR PROVA E VALIDAÇÃO - CÓDIGO COM CONTEXTO DUPLO",
-    }
+    },
     {
         "classe": "CsPendencia",
         "codigo": "PREM-TSVE-PER-QUARENTENA",
