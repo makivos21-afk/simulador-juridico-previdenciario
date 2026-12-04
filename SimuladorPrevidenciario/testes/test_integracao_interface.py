@@ -1777,7 +1777,46 @@ def test_previa_exibe_interpretacao_dos_indicadores_conhecidos_e_aviso_para_desc
         ],
     )
     preview = cnis_import_preview_text(result)
-    assert "IREC-INDPEND [Indicador geral]" in preview
-    assert "IREC-LC123 [Indicador de recolhimento]" in preview
+    assert "IREC-INDPEND [PENDENCIA_OFICIAL" in preview
+    assert "Contribuição com indicador agregado de pendência" in preview
+    assert "IREC-LC123 [PENDENCIA_OFICIAL" in preview
     assert "IREC-LIM-SM [Indicador de recolhimento]" in preview
     assert "CODIGO-NAO-CATALOGADO: código reconhecido, mas sem descrição no catálogo local" in preview
+
+
+
+def test_previa_distingue_prec_menor_min_antes_e_depois_da_reforma() -> None:
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(
+        vinculos=[
+            SimpleNamespace(
+                sequencia=1,
+                tipo_filiado="FACULTATIVO",
+                indicadores=[],
+                codigo_empregador=None,
+            )
+        ],
+        remuneracoes=[
+            SimpleNamespace(
+                competencia="2011-01",
+                sequencia_vinculo=1,
+                data_pagamento="2011-02-15",
+                valor_contribuicao_centavos=5610,
+                salario_contribuicao_centavos=51000,
+                indicadores=["PREC-MENOR-MIN"],
+            ),
+            SimpleNamespace(
+                competencia="2020-01",
+                sequencia_vinculo=1,
+                data_pagamento="2020-02-15",
+                valor_contribuicao_centavos=11495,
+                salario_contribuicao_centavos=103900,
+                indicadores=["PREC-MENOR-MIN"],
+            ),
+        ],
+    )
+    preview = cnis_import_preview_text(result)
+    assert "competência anterior a 11/2019" in preview
+    assert "competência a partir de 11/2019" in preview
+    assert "PREC-MENOR-MIN" in preview
