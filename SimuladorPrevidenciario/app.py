@@ -48,6 +48,7 @@ from atualizador_app import (
 from bases_oficiais import build_official_update_package
 from pacote_bases import importar_pacote_bases, validar_pacote_bases, PackageValidationError
 from base_juridica import initialize_base_juridica, listar_regras_juridicas, listar_jurisprudencia, listar_normas_juridicas
+from catalogo_modulos import MODULES, MODULES_BY_KEY, MODULE_GROUPS
 
 try:  # usa a janela CustomTkinter quando a dependência está instalada
     import customtkinter as ctk  # type: ignore
@@ -775,6 +776,7 @@ class PrevidenciarioApp:
         self.selected_client_id: Optional[int] = None
         self.selected_client: Optional[dict[str, Any]] = None
         self.current_view = "dashboard"
+        self.active_module_key = "dashboard"
         self.content: Optional[tk.Frame] = None
         self._update_check_in_progress = False
         self._update_download_in_progress = False
@@ -804,53 +806,127 @@ class PrevidenciarioApp:
         self.root.grid_rowconfigure(0, weight=1)
         self.root.grid_columnconfigure(1, weight=1)
 
-        self.sidebar = tk.Frame(self.root, bg=NAV, width=238)
+        self.sidebar = tk.Frame(self.root, bg=NAV, width=270)
         self.sidebar.grid(row=0, column=0, sticky="nsw")
         self.sidebar.grid_propagate(False)
-        tk.Label(self.sidebar, text="PREV", bg=NAV, fg="#FFFFFF", font=("Segoe UI", 22, "bold")).pack(anchor="w", padx=22, pady=(25, 0))
-        tk.Label(self.sidebar, text="SIMULADOR JURÍDICO", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=24, pady=(0, 28))
+
+        brand = tk.Frame(self.sidebar, bg=NAV)
+        brand.pack(fill="x", padx=20, pady=(22, 16))
+        tk.Label(
+            brand, text="PREV", bg=NAV, fg="#FFFFFF",
+            font=("Segoe UI", 24, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            brand, text="GESTÃO JURÍDICA PREVIDENCIÁRIA", bg=NAV, fg="#AFC2DF",
+            font=("Segoe UI", 8, "bold"),
+        ).pack(anchor="w", pady=(1, 0))
+
+        nav_region = tk.Frame(self.sidebar, bg=NAV)
+        nav_region.pack(fill="both", expand=True, padx=(8, 4), pady=(0, 8))
+        nav_canvas = tk.Canvas(
+            nav_region, bg=NAV, highlightthickness=0, bd=0,
+            yscrollincrement=24,
+        )
+        nav_scroll = ttk.Scrollbar(nav_region, orient="vertical", command=nav_canvas.yview)
+        nav_canvas.configure(yscrollcommand=nav_scroll.set)
+        nav_scroll.pack(side="right", fill="y")
+        nav_canvas.pack(side="left", fill="both", expand=True)
+
+        nav_inner = tk.Frame(nav_canvas, bg=NAV)
+        nav_window = nav_canvas.create_window((0, 0), window=nav_inner, anchor="nw")
+
+        def update_nav_region(_event: Any = None) -> None:
+            nav_canvas.configure(scrollregion=nav_canvas.bbox("all"))
+
+        def resize_nav_inner(event: Any) -> None:
+            nav_canvas.itemconfigure(nav_window, width=event.width)
+
+        nav_inner.bind("<Configure>", update_nav_region)
+        nav_canvas.bind("<Configure>", resize_nav_inner)
+        nav_canvas.bind(
+            "<MouseWheel>",
+            lambda event: nav_canvas.yview_scroll(int(-event.delta / 120), "units"),
+        )
+
         self.nav_buttons: dict[str, tk.Button] = {}
-        entries = [
-            ("dashboard", "Visão geral"),
-            ("clients", "Clientes"),
-            ("vinculos", "Vínculos e CNIS"),
-            ("remuneracoes", "Competências e salários"),
-            ("documentos", "Documentos importados"),
-            ("regras", "Bases e regras"),
-            ("calculos", "Planejamento e cálculos"),
-        ]
-        for key, label in entries:
-            btn = tk.Button(
-                self.sidebar, text=f"  {label}", anchor="w", command=lambda k=key: self.navigate(k),
-                bg=NAV, fg="#E8EFF8", activebackground=NAV_ACTIVE, activeforeground="#FFFFFF",
-                relief="flat", bd=0, padx=16, pady=12, font=("Segoe UI", 10), cursor="hand2",
-            )
-            btn.pack(fill="x", padx=10, pady=2)
-            self.nav_buttons[key] = btn
-        tk.Frame(self.sidebar, bg="#334867", height=1).pack(fill="x", padx=18, pady=(24, 12))
-        tk.Label(self.sidebar, text="DADOS LOCAIS", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=22)
-        tk.Label(self.sidebar, text="Banco local • SQLite", bg=NAV, fg="#FFFFFF", font=("Segoe UI", 9)).pack(anchor="w", padx=22, pady=(5, 0))
-        tk.Label(self.sidebar, text=f"Versão {APP_VERSION}", bg=NAV, fg="#AFC2DF", font=("Segoe UI", 8)).pack(anchor="w", padx=22, pady=(2, 18))
+        for group_name, group_modules in MODULE_GROUPS:
+            tk.Label(
+                nav_inner, text=group_name, bg=NAV, fg="#8FA7C7",
+                font=("Segoe UI", 8, "bold"),
+            ).pack(anchor="w", padx=14, pady=(12, 5))
+            for module in group_modules:
+                if module.status == "PLANEJADO":
+                    suffix = "  · futuro"
+                    foreground = "#D5DFED"
+                elif module.status == "PARCIAL":
+                    suffix = "  · parcial"
+                    foreground = "#F2E2BC"
+                else:
+                    suffix = ""
+                    foreground = "#E8EFF8"
+                button = tk.Button(
+                    nav_inner,
+                    text=f"  {module.title}{suffix}",
+                    anchor="w",
+                    command=lambda key=module.key: self.navigate(key),
+                    bg=NAV, fg=foreground,
+                    activebackground=NAV_ACTIVE, activeforeground="#FFFFFF",
+                    relief="flat", bd=0, padx=12, pady=8,
+                    font=("Segoe UI", 9), cursor="hand2",
+                    wraplength=222, justify="left",
+                )
+                button.pack(fill="x", padx=4, pady=1)
+                self.nav_buttons[module.key] = button
+
+        footer = tk.Frame(self.sidebar, bg="#101D33", padx=16, pady=12)
+        footer.pack(fill="x", side="bottom")
+        tk.Label(
+            footer, text="DADOS PROTEGIDOS NO COMPUTADOR", bg="#101D33",
+            fg="#AFC2DF", font=("Segoe UI", 7, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            footer, text="Banco local • SQLite", bg="#101D33",
+            fg="#FFFFFF", font=("Segoe UI", 9),
+        ).pack(anchor="w", pady=(3, 0))
+        tk.Label(
+            footer, text=f"Versão {APP_VERSION}", bg="#101D33",
+            fg="#AFC2DF", font=("Segoe UI", 8),
+        ).pack(anchor="w", pady=(2, 0))
 
         right = tk.Frame(self.root, bg=BG)
         right.grid(row=0, column=1, sticky="nsew")
         right.grid_rowconfigure(1, weight=1)
         right.grid_columnconfigure(0, weight=1)
-        self.header = tk.Frame(right, bg=PANEL, height=74, highlightbackground=BORDER, highlightthickness=1)
+
+        self.header = tk.Frame(
+            right, bg=PANEL, height=76,
+            highlightbackground=BORDER, highlightthickness=1,
+        )
         self.header.grid(row=0, column=0, sticky="ew")
         self.header.grid_columnconfigure(0, weight=1)
-        self.page_title = tk.Label(self.header, text="Visão geral", bg=PANEL, fg=TEXT, font=("Segoe UI", 17, "bold"))
+        self.page_title = tk.Label(
+            self.header, text="Painel do escritório", bg=PANEL,
+            fg=TEXT, font=("Segoe UI", 17, "bold"),
+        )
         self.page_title.grid(row=0, column=0, sticky="w", padx=25, pady=(13, 0))
-        self.client_context = tk.Label(self.header, text="Nenhum cliente selecionado", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
+        self.client_context = tk.Label(
+            self.header, text="Nenhum cliente selecionado", bg=PANEL,
+            fg=MUTED, font=("Segoe UI", 9),
+        )
         self.client_context.grid(row=1, column=0, sticky="w", padx=26, pady=(0, 12))
         self.header_actions = tk.Frame(self.header, bg=PANEL)
         self.header_actions.grid(row=0, column=1, rowspan=2, sticky="e", padx=20)
         if sys.platform == "win32":
             self.update_button = ttk.Button(
-                self.header_actions, text="Verificar atualizações", command=self.verificar_atualizacoes
+                self.header_actions, text="Verificar atualizações",
+                command=self.verificar_atualizacoes,
             )
             self.update_button.pack(side="right", padx=(0, 8))
-        ttk.Button(self.header_actions, text="Selecionar cliente", command=self._choose_client).pack(side="right")
+        ttk.Button(
+            self.header_actions, text="Selecionar cliente",
+            command=self._choose_client,
+        ).pack(side="right")
+
         self.content_host = tk.Frame(right, bg=BG)
         self.content_host.grid(row=1, column=0, sticky="nsew")
 
@@ -887,6 +963,18 @@ class PrevidenciarioApp:
         return value or "—"
 
     def navigate(self, key: str) -> None:
+        """Abre um módulo implementado ou sua especificação funcional."""
+        module = MODULES_BY_KEY.get(str(key))
+        if module is None:
+            self.active_module_key = "dashboard"
+            self.show_dashboard()
+            return
+
+        self.active_module_key = module.key
+        if module.route is None:
+            self.show_module_roadmap(module.key)
+            return
+
         mapping = {
             "dashboard": self.show_dashboard,
             "clients": self.show_clients,
@@ -896,13 +984,22 @@ class PrevidenciarioApp:
             "regras": self.show_regras,
             "calculos": self.show_calculos,
         }
-        mapping.get(key, self.show_dashboard)()
+        mapping[module.route]()
 
     def _begin_view(self, key: str, title: str) -> tk.Frame:
         self.current_view = key
         self.page_title.configure(text=title)
+        selected_module = MODULES_BY_KEY.get(getattr(self, "active_module_key", ""))
+        if key in {"dashboard", "clients", "vinculos", "remuneracoes", "documentos", "regras", "calculos"}:
+            if selected_module is None or selected_module.route != key:
+                match = next((item for item in MODULES if item.route == key), None)
+                if match:
+                    self.active_module_key = match.key
         for nav_key, btn in self.nav_buttons.items():
-            btn.configure(bg=NAV_ACTIVE if nav_key == key else NAV)
+            btn.configure(
+                bg=NAV_ACTIVE if nav_key == getattr(self, "active_module_key", key) else NAV,
+                activebackground=NAV_ACTIVE,
+            )
         if self.content:
             self.content.destroy()
         self.content = tk.Frame(self.content_host, bg=BG)
@@ -969,14 +1066,39 @@ class PrevidenciarioApp:
         for col in range(5):
             cards.grid_columnconfigure(col, weight=1)
         card_data = [
-            ("Clientes cadastrados", str(len(clients)), "Base local de clientes"),
-            ("PDFs CNIS importados", str(docs), "Documentos mantidos no banco"),
-            ("Vínculos extraídos", str(links), "Todos exigem revisão profissional"),
-            ("Vínculos pendentes", str(pending), "Não entram automaticamente no cálculo"),
-            ("Competências pendentes", str(pending_remunerations), "Sem revisão ou sem salário legível"),
+            ("Clientes cadastrados", str(len(clients)), "Base local de segurados"),
+            ("PDFs CNIS importados", str(docs), "Documentos preservados localmente"),
+            ("Vínculos extraídos", str(links), "Registros com origem no CNIS"),
+            ("Vínculos pendentes", str(pending), "Exigem conferência do profissional"),
+            ("Competências pendentes", str(pending_remunerations), "Sem revisão ou salário legível"),
         ]
         for idx, data in enumerate(card_data):
             self._card(cards, *data).grid(row=0, column=idx, sticky="nsew", padx=(0 if idx == 0 else 9, 0), pady=2)
+
+        workbench = tk.Frame(
+            page, bg=PANEL, highlightbackground=BORDER,
+            highlightthickness=1, padx=16, pady=12,
+        )
+        workbench.pack(fill="x", pady=(14, 0))
+        tk.Label(
+            workbench, text="INICIAR UM TRABALHO",
+            bg=PANEL, fg=MUTED, font=("Segoe UI", 8, "bold"),
+        ).pack(anchor="w", pady=(0, 8))
+        work_actions = tk.Frame(workbench, bg=PANEL)
+        work_actions.pack(fill="x")
+        ttk.Button(
+            work_actions, text="Novo segurado",
+            command=self._new_client,
+        ).pack(side="left", padx=(0, 8))
+        ttk.Button(
+            work_actions, text="Analisar CNIS sem cadastro",
+            command=self._preview_cnis_before_registration,
+        ).pack(side="left", padx=(0, 8))
+        ttk.Button(
+            work_actions, text="Concessão e planejamento",
+            command=lambda: self.navigate("concessao_rgps"),
+        ).pack(side="left")
+
         lower = tk.Frame(page, bg=BG)
         lower.pack(fill="both", expand=True, pady=(20, 0))
         left = tk.Frame(lower, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=20, pady=18)
@@ -1002,14 +1124,111 @@ class PrevidenciarioApp:
         tk.Label(right, text="Estado do desenvolvimento", bg=PANEL, fg=TEXT, font=("Segoe UI", 12, "bold")).pack(anchor="w")
         tk.Label(
             right,
-            text=("• Cadastro local de clientes integrado ao SQLite\n"
-                  "• Importação CNIS com preservação do PDF e texto extraído\n"
-                  "• Vínculos e remunerações ficam pendentes de conferência\n"
-                  "• Auditoria de alterações e seleção manual para simulação\n\n"
-                  "O motor de regras e cálculo ainda está em validação. Esta versão não emite RMI definitiva nem parecer previdenciário."),
+            text=("• Cadastro local e documentos vinculados ao segurado\n"
+                  "• Leitura de CNIS e revisão de vínculos, salários e indicadores\n"
+                  "• Pré-análise sem cadastro e cenários separados do histórico original\n"
+                  "• Catálogo jurídico e bases oficiais com cobertura registrada\n\n"
+                  "A plataforma está sendo reconstruída por módulos. Concessão e planejamento "
+                  "ainda têm cobertura parcial; módulos futuros só serão liberados após "
+                  "validação jurídica e matemática."),
             bg=PANEL, fg=MUTED, justify="left", font=("Segoe UI", 9), wraplength=470,
         ).pack(anchor="w", pady=(12, 0))
         ttk.Button(right, text="Consultar tabelas e limitações da base", command=self.show_regras).pack(anchor="w", pady=(16, 0))
+
+    def show_module_roadmap(self, module_key: str) -> None:
+        """Mostra o escopo e os critérios de prontidão de módulos ainda não liberados."""
+        module = MODULES_BY_KEY.get(str(module_key))
+        if module is None:
+            self.show_dashboard()
+            return
+
+        page = self._begin_view(module.key, module.title)
+        status_panel = tk.Frame(
+            page, bg="#FFF7E6", highlightbackground="#E8D7AE",
+            highlightthickness=1, padx=20, pady=16,
+        )
+        status_panel.pack(fill="x", pady=(0, 16))
+        tk.Label(
+            status_panel, text="MÓDULO EM DESENVOLVIMENTO",
+            bg="#FFF7E6", fg="#815B16", font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            status_panel, text=module.description,
+            bg="#FFF7E6", fg=TEXT, font=("Segoe UI", 11),
+            wraplength=920, justify="left",
+        ).pack(anchor="w", pady=(7, 0))
+        tk.Label(
+            status_panel,
+            text=f"Fase prevista: {module.phase}  •  Status: ainda não disponível para cálculo",
+            bg="#FFF7E6", fg="#815B16", font=("Segoe UI", 8, "bold"),
+        ).pack(anchor="w", pady=(9, 0))
+
+        columns = tk.Frame(page, bg=BG)
+        columns.pack(fill="both", expand=True)
+        left = tk.Frame(
+            columns, bg=PANEL, highlightbackground=BORDER,
+            highlightthickness=1, padx=20, pady=18,
+        )
+        left.pack(side="left", fill="both", expand=True, padx=(0, 8))
+        right = tk.Frame(
+            columns, bg=PANEL, highlightbackground=BORDER,
+            highlightthickness=1, padx=20, pady=18,
+        )
+        right.pack(side="left", fill="both", expand=True, padx=(8, 0))
+
+        tk.Label(
+            left, text="O que este módulo deverá entregar",
+            bg=PANEL, fg=TEXT, font=("Segoe UI", 12, "bold"),
+        ).pack(anchor="w", pady=(0, 10))
+        for index, item in enumerate(module.deliverables, 1):
+            row = tk.Frame(left, bg=PANEL)
+            row.pack(fill="x", anchor="w", pady=5)
+            tk.Label(
+                row, text=f"{index:02d}", bg="#EAF0F7", fg=ACCENT,
+                font=("Segoe UI", 8, "bold"), padx=7, pady=4,
+            ).pack(side="left", anchor="n")
+            tk.Label(
+                row, text=item, bg=PANEL, fg=TEXT,
+                font=("Segoe UI", 9), wraplength=390,
+                justify="left", anchor="w",
+            ).pack(side="left", padx=9, fill="x", expand=True)
+
+        tk.Label(
+            right, text="Condições para liberar o cálculo",
+            bg=PANEL, fg=TEXT, font=("Segoe UI", 12, "bold"),
+        ).pack(anchor="w", pady=(0, 10))
+        for criterion in module.acceptance_criteria:
+            row = tk.Frame(right, bg=PANEL)
+            row.pack(fill="x", anchor="w", pady=6)
+            tk.Label(
+                row, text="•", bg=PANEL, fg=ACCENT,
+                font=("Segoe UI", 12, "bold"),
+            ).pack(side="left", anchor="n")
+            tk.Label(
+                row, text=criterion, bg=PANEL, fg=TEXT,
+                font=("Segoe UI", 9), wraplength=390,
+                justify="left", anchor="w",
+            ).pack(side="left", padx=8, fill="x", expand=True)
+
+        warning = tk.Frame(
+            page, bg="#FDECEC", highlightbackground="#E7B6B6",
+            highlightthickness=1, padx=14, pady=11,
+        )
+        warning.pack(fill="x", pady=(14, 0))
+        tk.Label(
+            warning,
+            text=(
+                "Este módulo ainda não executa cálculos nesta versão. "
+                "A tela apresenta o escopo de desenvolvimento; não use este espaço "
+                "como resultado, parecer ou simulação de um caso real."
+            ),
+            bg="#FDECEC", fg="#8A3030", font=("Segoe UI", 9, "bold"),
+            wraplength=980, justify="left",
+        ).pack(anchor="w")
+        ttk.Button(
+            page, text="Voltar ao painel do escritório",
+            command=self.show_dashboard,
+        ).pack(anchor="w", pady=(14, 0))
 
     def _export_report_pdf(self) -> None:
         if not self.selected_client_id or not self.selected_client:
