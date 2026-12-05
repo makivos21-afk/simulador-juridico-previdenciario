@@ -892,9 +892,9 @@ class PrevidenciarioApp:
             canvas.configure(scrollregion=canvas.bbox("all"))
             bounds = canvas.bbox("all")
             overflows = bool(bounds and bounds[2] > canvas.winfo_width() + 2)
-            if overflows and not scrollbar.winfo_ismapped():
+            if overflows and scrollbar.winfo_manager() != "pack":
                 scrollbar.pack(fill="x", pady=(2, 0))
-            elif not overflows and scrollbar.winfo_ismapped():
+            elif not overflows and scrollbar.winfo_manager() == "pack":
                 scrollbar.pack_forget()
                 canvas.xview_moveto(0)
 
