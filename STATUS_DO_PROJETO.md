@@ -80,4 +80,5 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - Alterações no cadastro após a criação não reescrevem o estudo. Excluir um estudo não exclui o segurado nem seus documentos.
 - Estudos podem ser arquivados e têm histórico de metadados e exclusão.
 - A interface permite criar estudo vinculado ou avulso, listar, inspecionar e excluir somente o estudo selecionado.
-- **Limite desta etapa:** o executor do motor sobre a fotografia independente, a edição de períodos/salários dentro do estudo e a RMI homologada ainda serão entregas posteriores. Não tratar um estudo recém-criado como cálculo concluído.
+- Estudos vinculados podem executar prévia preliminar a partir do perfil, vínculos, remunerações e documentos técnicos congelados; o resultado é salvo no próprio estudo como EM_ANALISE.
+- **Limite desta etapa:** o editor de períodos/salários dentro de estudos avulsos, o versionamento integral das bases oficiais por fotografia e a RMI homologada ainda serão entregas posteriores. Não tratar um estudo recém-criado como cálculo concluído.
