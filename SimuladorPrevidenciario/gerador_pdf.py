@@ -708,7 +708,7 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
     divisor_description = (
         f"Divisor mínimo de 108 meses: {divisor_status}. "
         f"Tipo: {divisor_info.get('tipo_beneficio') or 'não informado'}. "
-        f"Fato gerador: {divisor_info.get('data_fato_gerador') or 'não informado'}."
+        f"Fato gerador: {_fmt_date(divisor_info.get('data_fato_gerador')) if divisor_info.get('data_fato_gerador') else 'não informado'}."
     )
     story.append(_p(escape(divisor_description), styles["body"]))
     if divisor_info.get("observacao"):
@@ -722,7 +722,7 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
     historical_60_text = (
         "Divisor histórico de 60% — Lei 9.876/1999: "
         f"{historical_60.get('status') or 'NÃO AVALIADO'}. "
-        f"DIB: {historical_60.get('data_dib') or 'não informada'}. "
+        f"DIB: {_fmt_date(historical_60.get('data_dib')) if historical_60.get('data_dib') else 'não informada'}. "
         f"Período julho/1994 até DIB: "
         f"{historical_60.get('periodo_decorrido_meses') or '—'} meses. "
         f"Piso teórico de 60%: "
