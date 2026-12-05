@@ -1752,7 +1752,7 @@ def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadore
     assert "IREM-INDPEND (1), PEXT (1)" in preview
     assert "Contribuição: R$ 300,00" in preview
     assert "Salário: R$ 1.500,00" in preview
-    assert "Pagamento: 1990-02-15" in preview
+    assert "Pagamento: 15/02/1990" in preview
     assert "EMPRESA TESTE" in preview
     assert "CNPJ: 12.345.678/0001-95" in preview
     assert "Período: 1990-01-01 a 1995-12-31" in preview
