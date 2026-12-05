@@ -767,8 +767,8 @@ def _extract_pdf_text_details(
     page_image_coverages: list[float] = []
     page_count = 0
     try:
-        import fitz
-        with fitz.open(path) as document:
+        import pymupdf
+        with pymupdf.open(path) as document:
             if document.is_encrypted:
                 raise CNISReaderError("O PDF está protegido por senha. Desbloqueie-o antes da importação.")
             page_count = len(document)
@@ -831,8 +831,8 @@ def _extract_pdf_text_details(
     ocr_failure: Optional[str] = None
     if needs_ocr:
         try:
-            import fitz
-            with fitz.open(path) as ocr_document:
+            import pymupdf
+            with pymupdf.open(path) as ocr_document:
                 engine = _create_ocr_engine()
                 for index in needs_ocr:
                     if index >= len(ocr_document):
