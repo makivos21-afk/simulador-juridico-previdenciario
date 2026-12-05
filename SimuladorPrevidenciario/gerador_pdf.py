@@ -1058,3 +1058,213 @@ def gerar_relatorio_comparacao_cenarios(
     ))
     doc.build(story, onFirstPage=_header_footer, onLaterPages=_header_footer)
     return target
+
+
+def gerar_relatorio_auditoria_cnis(
+    findings: list[dict[str, Any]],
+    destino: str | Path,
+    *,
+    nome_cliente: str | None = None,
+) -> Path:
+    """Gera relatório PDF rastreável dos achados da auditoria CNIS.
+
+    O relatório documenta sinais técnicos e fontes preservadas. Não corrige
+    registros, não reconhece períodos e não transforma automaticamente achados
+    em conclusão sobre direito ao benefício.
+    """
+    if not isinstance(findings, list):
+        raise TypeError("A lista de achados da auditoria é inválida.")
+    if any(not isinstance(item, dict) for item in findings):
+        raise TypeError("Cada achado da auditoria deve ser um objeto de dados.")
+
+    target = Path(destino).expanduser()
+    styles = _styles()
+
+    def safe(value: Any, fallback: str = "—") -> str:
+        if value is None or value == "":
+            return fallback
+        return escape(str(value)).replace("\n", "<br/>")
+
+    generated = datetime.now().astimezone().strftime("%d/%m/%Y às %H:%M %Z")
+    severity_labels = (
+        ("BLOQUEIA_PREVIA", "Bloqueia prévia automática"),
+        ("PENDENCIA_OFICIAL", "Pendência oficial"),
+        ("REVISAO_OBRIGATORIA", "Revisão obrigatória"),
+        ("CONFERIR", "Conferir"),
+        ("INFORMATIVO", "Informativo"),
+    )
+    counts = {
+        code: sum(
+            1 for item in findings
+            if str(item.get("severidade") or "CONFERIR") == code
+        )
+        for code, _label in severity_labels
+    }
+    known_total = sum(counts.values())
+    other_count = max(0, len(findings) - known_total)
+
+    doc = SimpleDocTemplate(
+        str(target),
+        pagesize=A4,
+        rightMargin=18 * mm,
+        leftMargin=18 * mm,
+        topMargin=17 * mm,
+        bottomMargin=22 * mm,
+        title="Relatório de auditoria do CNIS",
+        author="Simulador Jurídico Previdenciário",
+        subject="Achados técnicos, indicadores e rastreabilidade documental do CNIS",
+    )
+    story: list[Any] = [
+        Spacer(1, 5 * mm),
+        _p("Relatório de auditoria do CNIS", styles["title"]),
+        _p(
+            "Vínculos, remunerações, competências, indicadores oficiais e "
+            "rastreabilidade documental",
+            styles["subtitle"],
+        ),
+        HRFlowable(width="100%", thickness=1.2, color=BLUE, spaceAfter=8),
+    ]
+
+    identification = [
+        [_p("RELATÓRIO GERADO", styles["table_bold"]), _p(generated, styles["table"])],
+        [_p("SEGURADO(A)", styles["table_bold"]), _p(safe(nome_cliente, "Não informado"), styles["table"])],
+        [_p("TOTAL DE ACHADOS", styles["table_bold"]), _p(str(len(findings)), styles["table"])],
+    ]
+    identification_table = Table(identification, colWidths=[42 * mm, 132 * mm])
+    identification_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), PALE),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.extend([identification_table, Spacer(1, 4 * mm)])
+
+    story.append(_p("Resumo por classificação", styles["section"]))
+    summary_rows = [
+        [_p("CLASSIFICAÇÃO", styles["table_bold"]), _p("QUANTIDADE", styles["table_bold"])],
+    ]
+    for code, label in severity_labels:
+        summary_rows.append([
+            _p(escape(label), styles["table"]),
+            _p(str(counts[code]), styles["table"]),
+        ])
+    summary_rows.append([
+        _p("Outras classificações", styles["table"]),
+        _p(str(other_count), styles["table"]),
+    ])
+    summary_table = Table(summary_rows, colWidths=[132 * mm, 42 * mm], repeatRows=1)
+    summary_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), PALE),
+        ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (1, 1), (1, -1), "CENTER"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.extend([summary_table, Spacer(1, 4 * mm)])
+    story.append(_p(
+        "<b>Limite da auditoria:</b> os achados são sinais técnicos para conferência. "
+        "A auditoria não altera o CNIS, não confirma por si só a validade ou invalidade "
+        "de vínculos e contribuições e não substitui a análise dos documentos originais, "
+        "o procedimento de acerto nem a revisão profissional.",
+        styles["callout"],
+    ))
+    story.append(Spacer(1, 3 * mm))
+
+    if not findings:
+        story.append(_p(
+            "Nenhum achado foi catalogado pelas verificações implementadas nesta versão. "
+            "Esse resultado não comprova que o CNIS esteja completo ou correto. Compare "
+            "o extrato com CTPS, guias, recibos e demais documentos pertinentes.",
+            styles["body"],
+        ))
+    else:
+        story.append(_p("Detalhamento dos achados", styles["section"]))
+        for index, item in enumerate(findings, start=1):
+            severity = str(item.get("severidade") or "CONFERIR")
+            title = safe(item.get("titulo") or item.get("descricao"), "Achado sem título")
+            story.append(_p(f"{index}. {escape(severity)} — {title}", styles["section"]))
+
+            pages = item.get("paginas_origem") or []
+            if isinstance(pages, (list, tuple)):
+                pages_text = ", ".join(str(page) for page in pages) if pages else "Não identificada(s)"
+            else:
+                pages_text = str(pages)
+            metadata = [
+                ("Código técnico", item.get("codigo")),
+                ("Gravidade", severity),
+                ("Vínculo / remuneração", f"{item.get('vinculo_id') or '—'} / {item.get('remuneracao_id') or '—'}"),
+                ("Sequência CNIS", item.get("sequencia_cnis")),
+                ("Competência", item.get("competencia")),
+                ("Indicador", item.get("indicador")),
+                ("Classe / grupo no Anexo V", " / ".join(
+                    str(value) for value in (item.get("classe_anexo_v"), item.get("grupo_anexo_v")) if value
+                )),
+                ("Página do Anexo V", item.get("pagina_anexo_v")),
+                ("Bloqueia prévia automática", "Sim" if item.get("bloqueia_previa") is True else "Não / não indicado"),
+                ("Bloqueia ajustes EC 103", "Sim — operacional" if item.get("bloqueia_ajustes_ec103") is True else "Não / não indicado"),
+                ("Documento de origem", item.get("arquivo_origem")),
+                ("Página(s) do documento", pages_text),
+            ]
+            detail_rows = [
+                [_p(escape(label), styles["table_bold"]), _p(safe(value), styles["table"])]
+                for label, value in metadata
+                if value is not None and value != ""
+            ]
+            if detail_rows:
+                detail_table = Table(detail_rows, colWidths=[48 * mm, 126 * mm])
+                detail_table.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (0, -1), PALE),
+                    ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.25, BORDER),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("TOPPADDING", (0, 0), (-1, -1), 3),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ]))
+                story.append(detail_table)
+
+            description = item.get("descricao")
+            if description:
+                story.append(Spacer(1, 2 * mm))
+                story.append(_p(f"<b>Descrição técnica:</b> {safe(description)}", styles["body"]))
+            occurrences = item.get("ocorrencias_catalogo_resumo")
+            if occurrences:
+                story.append(_p(f"<b>Contextos possíveis no catálogo:</b> {safe(occurrences)}", styles["body"]))
+            effect = item.get("efeito_preliminar")
+            if effect:
+                story.append(_p(f"<b>Efeito preliminar no Anexo V:</b> {safe(effect)}", styles["body"]))
+            foundation = item.get("fundamento")
+            if foundation:
+                story.append(_p(f"<b>Fundamento informado:</b> {safe(foundation)}", styles["small"]))
+            source_url = item.get("fonte_oficial")
+            if source_url:
+                story.append(_p(f"<b>Fonte oficial cadastrada:</b> {safe(source_url)}", styles["small"]))
+            excerpt = item.get("trecho_origem")
+            if excerpt:
+                story.append(_p(f"<b>Trecho preservado da origem:</b> {safe(excerpt)}", styles["small"]))
+
+            story.append(_p(
+                "<b>Próxima conferência:</b> comparar este achado com o PDF original, "
+                "confirmar vínculo, competência e documento correspondente e registrar "
+                "a conclusão profissional antes de alterar ou reutilizar o dado.",
+                styles["small"],
+            ))
+            story.append(HRFlowable(width="100%", thickness=0.45, color=BORDER, spaceBefore=3, spaceAfter=5))
+
+    story.append(Spacer(1, 3 * mm))
+    story.append(_p(
+        "Documento gerado localmente pelo Simulador Jurídico Previdenciário. "
+        "Use-o como roteiro de conferência, e não como decisão administrativa ou parecer conclusivo.",
+        styles["small"],
+    ))
+    doc.build(story, onFirstPage=_header_footer, onLaterPages=_header_footer)
+    return target

@@ -32,7 +32,7 @@ from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
 from motor_calculo import VERSAO_MOTOR
 from projecao_previdenciaria import projetar_aposentadoria_cliente
-from gerador_pdf import gerar_relatorio_previdenciario, gerar_relatorio_comparacao_cenarios
+from gerador_pdf import gerar_relatorio_previdenciario, gerar_relatorio_comparacao_cenarios, gerar_relatorio_auditoria_cnis
 from restauracao_backup import restaurar_backup
 from importador_tabelas import importar_tabela_csv
 from importador_tabua_ibge import (
@@ -1643,6 +1643,47 @@ class PrevidenciarioApp:
             parent=parent or self.root,
         )
 
+    def _export_cnis_audit_pdf(
+        self,
+        findings: list[dict[str, Any]],
+        *,
+        parent: Optional[tk.Misc] = None,
+    ) -> None:
+        destination = filedialog.asksaveasfilename(
+            parent=parent or self.root,
+            title="Exportar relatório de auditoria do CNIS em PDF",
+            initialfile="auditoria_cnis.pdf",
+            defaultextension=".pdf",
+            filetypes=[("Documento PDF", "*.pdf"), ("Todos os arquivos", "*.*")],
+        )
+        if not destination:
+            return
+        client_name = None
+        if self.selected_client_id:
+            try:
+                client = self.db.get_client(int(self.selected_client_id))
+                client_name = (client or {}).get("nome")
+            except (ValueError, LookupError, sqlite3.Error):
+                client_name = None
+        try:
+            saved_path = gerar_relatorio_auditoria_cnis(
+                findings,
+                destination,
+                nome_cliente=client_name,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            messagebox.showerror(
+                "Falha ao exportar auditoria",
+                f"O relatório PDF não foi salvo.\\n\\n{type(exc).__name__}: {exc}",
+                parent=parent or self.root,
+            )
+            return
+        messagebox.showinfo(
+            "Auditoria exportada",
+            f"Foram exportados {len(findings)} achados para PDF.\\n\\nArquivo: {saved_path}",
+            parent=parent or self.root,
+        )
+
     def _show_cnis_audit_window(self, findings: list[dict[str, Any]]) -> None:
         window = tk.Toplevel(self.root)
         window.title("Auditoria automática do CNIS")
@@ -1788,6 +1829,10 @@ class PrevidenciarioApp:
             actions, text="Exportar Excel",
             command=lambda: self._export_cnis_audit_xlsx(findings, parent=window),
         ).pack(side="left")
+        ttk.Button(
+            actions, text="Exportar PDF",
+            command=lambda: self._export_cnis_audit_pdf(findings, parent=window),
+        ).pack(side="left", padx=(8, 0))
         ttk.Button(
             actions, text="Exportar CSV",
             command=lambda: self._export_cnis_audit_csv(findings, parent=window),
