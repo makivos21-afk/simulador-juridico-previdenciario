@@ -58,3 +58,14 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - Migrações devem ser aditivas e preservar os bancos existentes.
 - A desinstalação padrão deve preservar os dados; exclusão exige confirmação explícita.
 - A liberação para produção exige validação jurídica e matemática, bases oficiais corretas para a DIB, e homologação manual dos fluxos em Windows. Um EXE ou uma suíte aprovada isoladamente não satisfaz esses critérios.
+
+
+## Reconstrução para padrão profissional — início em 05/12/2026
+
+- Criado catálogo único de módulos com status explícito: disponível, parcial ou planejado.
+- Navegação reorganizada por áreas: clientes/documentos, concessão/planejamento, revisão/liquidação e bases/gestão.
+- Módulos ainda não implementados apresentam escopo e critérios de liberação; não simulam cálculos nem emitem resultados fictícios.
+- Painel ganhou atalhos de início de trabalho e descrição atualizada do estado real do produto.
+- Plano técnico e etapas: `PLANO_RECONSTRUCAO_PRODUTO.md`.
+- Próxima prioridade: tornar cada cálculo um objeto independente do cadastro do segurado, com snapshot dos períodos/salários, configurações legais e memória de cálculo reproduzível.
+- Esta entrega é a estrutura inicial da reconstrução. Não transforma os módulos parciais ou planejados em cálculos homologados.
