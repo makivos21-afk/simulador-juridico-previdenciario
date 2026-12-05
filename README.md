@@ -2,7 +2,7 @@
 
 Aplicativo desktop local para organizar CNIS, revisar dados contributivos e apoiar a análise previdenciária do RGPS.
 
-> **Versão de desenvolvimento publicada:** [v0.9.13-dev-ba1182c](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c), de 05/12/2026. É uma pré-versão: resultados e funcionalidades dependem de conferência documental e homologação jurídica e matemática.
+> **Versão de desenvolvimento publicada:** [v0.9.13-dev-281ed87](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c), de 05/12/2026. É uma pré-versão: resultados e funcionalidades dependem de conferência documental e homologação jurídica e matemática.
 
 ## Funcionalidades disponíveis
 
