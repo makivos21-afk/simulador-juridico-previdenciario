@@ -1607,7 +1607,7 @@ class Database:
                 (int(client_id),),
             ).fetchall()]
             special_documents = [dict(row) for row in conn.execute(
-                """SELECT d.*, v.id AS vinculo_id_origem
+                """SELECT d.*, v.id AS link_id, v.id AS vinculo_id_origem
                    FROM documentos_atividade_especial d
                    JOIN vinculos v ON v.id=d.vinculo_id
                    WHERE v.cliente_id=?
