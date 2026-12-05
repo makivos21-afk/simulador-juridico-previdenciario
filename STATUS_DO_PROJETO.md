@@ -82,3 +82,14 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - A interface permite criar estudo vinculado ou avulso, listar, inspecionar e excluir somente o estudo selecionado.
 - Estudos vinculados podem executar prévia preliminar a partir do perfil, vínculos, remunerações e documentos técnicos congelados; o resultado é salvo no próprio estudo como EM_ANALISE.
 - **Limite desta etapa:** o editor de períodos/salários dentro de estudos avulsos, o versionamento integral das bases oficiais por fotografia e a RMI homologada ainda serão entregas posteriores. Não tratar um estudo recém-criado como cálculo concluído.
+
+
+## Editor versionado dos estudos — etapa em desenvolvimento
+
+- Migração de banco planejada para schema 14, com tabela de versões imutáveis das entradas de cada estudo.
+- Editor de vínculos/períodos e editor de remunerações dentro do estudo; datas civis no formato brasileiro e competências em AAAA-MM.
+- Cada alteração salva uma nova versão, registra o motivo e recalcula SHA-256; alterações concorrentes ou fotografia adulterada bloqueiam o salvamento.
+- A alteração das entradas invalida o resultado anterior, evitando exibir cálculo baseado em premissas antigas.
+- A edição é isolada da base de clientes: as tabelas originais de CNIS, vínculos, remunerações e documentos não são atualizadas.
+- Estudos avulsos podem ser estruturados sem cadastro definitivo, mas a execução do motor sem cliente permanente permanece pendente.
+- **Esta etapa ainda depende de revisão e CI antes da integração à main e da publicação de novo instalador.**

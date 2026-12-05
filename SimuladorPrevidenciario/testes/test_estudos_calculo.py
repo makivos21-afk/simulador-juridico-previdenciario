@@ -25,7 +25,7 @@ def make_client(db: Database) -> int:
     )
 
 
-def test_schema_13_creates_studies_table_and_is_idempotent(tmp_path):
+def test_schema_14_creates_studies_and_version_tables_idempotently(tmp_path):
     db = make_database(tmp_path)
     db.initialize(seed=False)
 
@@ -40,15 +40,22 @@ def test_schema_13_creates_studies_table_and_is_idempotent(tmp_path):
         columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(estudos_calculo)")
         }
+        version_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(estudos_calculo_versoes)")
+        }
 
-    assert "estudos_calculo" in tables
+    assert {"estudos_calculo", "estudos_calculo_versoes"} <= tables
     assert {
         "cliente_id", "titulo", "tipo_calculo", "status", "data_referencia",
         "der", "versao_motor", "parametros_json", "snapshot_json",
         "resultado_json", "snapshot_sha256",
     } <= columns
+    assert {
+        "estudo_id", "numero_versao", "motivo", "parametros_json",
+        "snapshot_json", "snapshot_sha256", "criado_em",
+    } <= version_columns
     assert version == str(SCHEMA_VERSION)
-    assert SCHEMA_VERSION == 13
+    assert SCHEMA_VERSION == 14
 
 
 def test_create_and_read_standalone_study_without_client(tmp_path):
@@ -358,3 +365,169 @@ def test_preview_rejects_unapproved_fields_in_frozen_insured_profile(tmp_path):
             data_referencia="2026-12-05",
             snapshot_segurado={"data_nascimento": "1965-04-23", "cpf": "12345678901"},
         )
+
+
+
+def test_new_study_starts_with_immutable_version_one(tmp_path):
+    db = make_database(tmp_path)
+    snapshot = {
+        "formato_snapshot": 1, "origem": "ESTUDO_AVULSO", "cliente_id": None,
+        "segurado": {"data_nascimento": "1970-01-01", "sexo": "M"},
+        "vinculos": [], "remuneracoes": [],
+    }
+    study_id = db.create_calculation_study(
+        titulo="Primeira versão",
+        data_referencia="2026-12-05",
+        versao_motor="0.5.0",
+        parametros={"modo": "AUTOMATICO"},
+        snapshot=snapshot,
+        tipo_calculo="ESTUDO_AVULSO",
+    )
+    versions = db.list_calculation_study_versions(study_id)
+    assert len(versions) == 1
+    assert versions[0]["numero_versao"] == 1
+    assert versions[0]["motivo"] == "CRIACAO_ESTUDO"
+    assert versions[0]["snapshot"] == snapshot
+    assert versions[0]["integridade_ok"] is True
+
+
+def test_editing_study_snapshot_creates_version_and_never_updates_original_client_data(tmp_path):
+    db = make_database(tmp_path)
+    client_id = make_client(db)
+    now = db._now()
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADOR ORIGINAL', '1990-01-01', '2000-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(cursor.lastrowid)
+        salary_cursor = conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos, origem,
+                status_validacao, criado_em, atualizado_em)
+               VALUES (?, ?, '1995-01', 150000, 'CNIS', 'REVISADO', ?, ?)""",
+            (client_id, link_id, now, now),
+        )
+        salary_id = int(salary_cursor.lastrowid)
+    snapshot = db.capture_calculation_snapshot(client_id)
+    study_id = db.create_calculation_study(
+        titulo="Edição isolada",
+        cliente_id=client_id,
+        data_referencia="2026-12-05",
+        versao_motor="0.5.0",
+        parametros={"modo": "AUTOMATICO"},
+        snapshot=snapshot,
+    )
+    study = db.get_calculation_study(study_id)
+    db.save_calculation_study_result(
+        study_id, {"status_calculo": "PRELIMINAR"}, status="EM_ANALISE"
+    )
+
+    changed = json.loads(json.dumps(study["snapshot"]))
+    changed["vinculos"][0]["empregador"] = "EMPREGADOR HIPOTÉTICO"
+    changed["remuneracoes"][0]["valor_centavos"] = 275000
+    new_hash = db.update_calculation_study_inputs(
+        study_id, changed, expected_sha256=study["snapshot_sha256"],
+        motivo="Hipótese de acerto de vínculo e salário",
+    )
+
+    saved = db.get_calculation_study(study_id)
+    versions = db.list_calculation_study_versions(study_id)
+    by_number = {item["numero_versao"]: item for item in versions}
+    assert saved["snapshot_integrity_ok"] is True
+    assert saved["snapshot_sha256"] == new_hash
+    assert saved["snapshot"]["vinculos"][0]["empregador"] == "EMPREGADOR HIPOTÉTICO"
+    assert saved["snapshot"]["remuneracoes"][0]["valor_centavos"] == 275000
+    assert saved["resultado"] is None
+    assert saved["status"] == "RASCUNHO"
+    assert by_number[1]["snapshot"]["remuneracoes"][0]["valor_centavos"] == 150000
+    assert by_number[1]["snapshot"]["vinculos"][0]["empregador"] == "EMPREGADOR ORIGINAL"
+    assert by_number[2]["snapshot_sha256"] == new_hash
+    assert by_number[1]["integridade_ok"] and by_number[2]["integridade_ok"]
+    with db.connection() as conn:
+        original_link = conn.execute(
+            "SELECT empregador FROM vinculos WHERE id=?", (link_id,)
+        ).fetchone()["empregador"]
+        original_salary = conn.execute(
+            "SELECT valor_centavos FROM remuneracoes WHERE id=?", (salary_id,)
+        ).fetchone()["valor_centavos"]
+    assert original_link == "EMPREGADOR ORIGINAL"
+    assert original_salary == 150000
+
+
+def test_study_input_edit_rejects_stale_hash_and_invalid_references(tmp_path):
+    db = make_database(tmp_path)
+    snapshot = {
+        "formato_snapshot": 1, "origem": "ESTUDO_AVULSO", "cliente_id": None,
+        "segurado": {"data_nascimento": "1970-01-01", "sexo": "M"},
+        "vinculos": [{
+            "id": -1, "categoria": "COMUM", "data_inicio": "2000-01-01",
+            "data_fim": None, "incluir_calculo": 0,
+        }],
+        "remuneracoes": [{
+            "id": -2, "cliente_id": None, "vinculo_id": -1,
+            "competencia": "2001-01", "valor_centavos": 100000,
+            "descartar": 0, "salario_contribuicao_ausente": 0,
+        }],
+    }
+    study_id = db.create_calculation_study(
+        titulo="Concorrência",
+        data_referencia="2026-12-05",
+        versao_motor="0.5.0",
+        parametros={},
+        snapshot=snapshot,
+        tipo_calculo="ESTUDO_AVULSO",
+    )
+    original = db.get_calculation_study(study_id)
+    changed = json.loads(json.dumps(snapshot))
+    changed["remuneracoes"][0]["valor_centavos"] = 120000
+    new_hash = db.update_calculation_study_inputs(
+        study_id, changed, expected_sha256=original["snapshot_sha256"]
+    )
+    with pytest.raises(RuntimeError, match="alterado em outra operação"):
+        db.update_calculation_study_inputs(
+            study_id, snapshot, expected_sha256=original["snapshot_sha256"]
+        )
+    latest = db.get_calculation_study(study_id)
+    invalid = json.loads(json.dumps(latest["snapshot"]))
+    invalid["remuneracoes"][0]["vinculo_id"] = -999
+    with pytest.raises(ValueError, match="vínculo associado não existe"):
+        db.update_calculation_study_inputs(
+            study_id, invalid, expected_sha256=new_hash
+        )
+    invalid_date = json.loads(json.dumps(latest["snapshot"]))
+    invalid_date["vinculos"][0]["data_inicio"] = "31/02/2000"
+    with pytest.raises(ValueError, match="data inicial"):
+        db.update_calculation_study_inputs(
+            study_id, invalid_date, expected_sha256=new_hash
+        )
+    assert db.get_calculation_study(study_id)["snapshot_sha256"] == new_hash
+
+
+def test_schema_14_backfills_version_one_for_preexisting_study(tmp_path):
+    db = make_database(tmp_path)
+    snapshot = {
+        "formato_snapshot": 1, "origem": "ESTUDO_AVULSO", "cliente_id": None,
+        "segurado": {"data_nascimento": "1970-01-01", "sexo": "M"},
+        "vinculos": [], "remuneracoes": [],
+    }
+    study_id = db.create_calculation_study(
+        titulo="Migração",
+        data_referencia="2026-12-05",
+        versao_motor="0.5.0",
+        parametros={},
+        snapshot=snapshot,
+        tipo_calculo="ESTUDO_AVULSO",
+    )
+    with db.connection() as conn:
+        conn.execute("DELETE FROM estudos_calculo_versoes WHERE estudo_id=?", (study_id,))
+    db.initialize(seed=False)
+    versions = db.list_calculation_study_versions(study_id)
+    assert len(versions) == 1
+    assert versions[0]["numero_versao"] == 1
+    assert versions[0]["motivo"] == "MIGRACAO_SCHEMA_14"
+    assert versions[0]["integridade_ok"] is True

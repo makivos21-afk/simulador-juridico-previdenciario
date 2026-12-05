@@ -4008,9 +4008,9 @@ class PrevidenciarioApp:
                 lines.extend([
                     "",
                     "RESULTADO: ainda não existe.",
-                    "Este estudo já possui armazenamento independente e fotografia íntegra. "
-                    "A execução do motor diretamente sobre snapshots será conectada em etapa própria; "
-                    "não há cálculo ou RMI liberado por esta tela.",
+                    "Este estudo possui fotografia independente e histórico de versões. "
+                    "Edite vínculos e remunerações antes de executar uma nova prévia. "
+                    "A RMI definitiva continua bloqueada até homologação específica.",
                 ])
             detail.configure(state="normal")
             detail.delete("1.0", "end")
@@ -4042,9 +4042,9 @@ class PrevidenciarioApp:
             if client_id is None:
                 messagebox.showinfo(
                     "Estudo avulso",
-                    "Este estudo ainda não está associado a um cadastro e não possui editor interno "
-                    "de vínculos/salários. A execução de estudos avulsos será liberada depois da "
-                    "edição de períodos e remunerações dentro do próprio estudo.",
+                    "O estudo avulso já permite editar vínculos e remunerações sem criar cliente fictício. "
+                    "A execução ainda depende da etapa de desacoplar o motor de cálculo da chave "
+                    "obrigatória de cliente; nenhum cadastro provisório será criado para contornar isso.",
                     parent=window,
                 )
                 return
@@ -4134,10 +4134,40 @@ class PrevidenciarioApp:
         tree.tag_configure("bad", background="#FDECEC")
         actions = tk.Frame(window, bg=BG)
         actions.pack(fill="x", padx=18, pady=(0, 16))
+        def open_editor(editor: Any) -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showinfo("Selecione um estudo", "Escolha um estudo para editar.", parent=window)
+                return
+            study_id = int(selection[0])
+            item = by_id.get(selection[0])
+            if not item:
+                return
+            if not item.get("snapshot_integrity_ok"):
+                messagebox.showerror(
+                    "Fotografia divergente",
+                    "O hash não confere. O estudo foi bloqueado para evitar sobrescrever dados alterados.",
+                    parent=window,
+                )
+                return
+            editor(study_id, window, lambda: refresh(study_id))
+
         ttk.Button(
-            actions, text="Executar prévia do estudo",
-            command=execute_selected,
+            actions, text="Editar vínculos",
+            command=lambda: open_editor(self._edit_study_links),
         ).pack(side="left")
+        ttk.Button(
+            actions, text="Editar remunerações",
+            command=lambda: open_editor(self._edit_study_remunerations),
+        ).pack(side="left", padx=(7, 0))
+        ttk.Button(
+            actions, text="Histórico de versões",
+            command=lambda: open_editor(self._show_calculation_study_versions),
+        ).pack(side="left", padx=(7, 0))
+        ttk.Button(
+            actions, text="Executar prévia",
+            command=execute_selected,
+        ).pack(side="left", padx=(7, 0))
         ttk.Button(
             actions, text="Excluir estudo selecionado",
             command=delete_selected,
@@ -4154,6 +4184,434 @@ class PrevidenciarioApp:
                 "um caso vinculado a um cliente ou sem cadastro definitivo.",
             )
             detail.configure(state="disabled")
+
+    def _study_snapshot_for_edit(self, study_id: int) -> dict[str, Any]:
+        study = self.db.get_calculation_study(int(study_id))
+        if not study.get("snapshot_integrity_ok"):
+            raise ValueError("A fotografia do estudo está divergente e não pode ser editada.")
+        return study
+
+    def _edit_study_links(self, study_id: int, parent: tk.Misc, on_change: Any) -> None:
+        """Edita períodos somente na fotografia versionada do estudo."""
+        try:
+            study = self._study_snapshot_for_edit(study_id)
+        except (LookupError, ValueError, sqlite3.Error) as exc:
+            messagebox.showerror("Estudo bloqueado", str(exc), parent=parent)
+            return
+        snapshot = json.loads(json.dumps(study["snapshot"], ensure_ascii=False))
+        rows = snapshot.setdefault("vinculos", [])
+        window = tk.Toplevel(parent)
+        window.title(f"Vínculos do estudo #{study_id}")
+        window.geometry("1040x600")
+        window.minsize(850, 480)
+        window.configure(bg=BG)
+        tk.Label(
+            window, text="Períodos e vínculos deste estudo",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=16, pady=(14, 3))
+        tk.Label(
+            window,
+            text=("As alterações ficam somente nesta fotografia. O CNIS e o cadastro do cliente "
+                  "não são modificados. COMUM e RECOLHIMENTO são as categorias atendidas pela prévia urbana atual; "
+                  "outras categorias ficam registradas para análise específica."),
+            bg=BG, fg=MUTED, wraplength=980, justify="left", font=("Segoe UI", 9),
+        ).pack(anchor="w", padx=16, pady=(0, 10))
+        frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        columns=("id","empregador","categoria","inicio","fim","status","calculo")
+        tree=ttk.Treeview(frame,columns=columns,show="headings",height=13)
+        for key,label,width in [
+            ("id","ID",55),("empregador","Empregador / descrição",270),
+            ("categoria","Categoria",150),("inicio","Início",105),
+            ("fim","Fim",105),("status","Revisão",145),("calculo","Incluir",75)
+        ]:
+            tree.heading(key,text=label); tree.column(key,width=width,anchor="w")
+        sy=ttk.Scrollbar(frame,orient="vertical",command=tree.yview)
+        tree.configure(yscrollcommand=sy.set)
+        tree.grid(row=0,column=0,sticky="nsew",padx=(8,0),pady=8)
+        sy.grid(row=0,column=1,sticky="ns",pady=8)
+        frame.grid_rowconfigure(0,weight=1); frame.grid_columnconfigure(0,weight=1)
+        by_id: dict[str,dict[str,Any]] = {}
+
+        def refresh() -> None:
+            tree.delete(*tree.get_children()); by_id.clear()
+            for row in sorted(rows,key=lambda x:(str(x.get("data_inicio") or ""),int(x.get("id") or 0))):
+                key=str(row["id"]); by_id[key]=row
+                tree.insert("", "end", iid=key, values=(
+                    key, row.get("empregador") or row.get("cargo_funcao") or "—",
+                    row.get("categoria") or "—", formatar_data_br(row.get("data_inicio")),
+                    formatar_data_br(row.get("data_fim"), "em aberto"),
+                    row.get("status_revisao") or "PENDENTE",
+                    "Sim" if row.get("incluir_calculo") else "Não",
+                ))
+
+        def selected() -> Optional[dict[str,Any]]:
+            selection=tree.selection()
+            return by_id.get(selection[0]) if selection else None
+
+        def edit(current: Optional[dict[str,Any]]=None) -> None:
+            initial = dict(current or {})
+            categories = [
+                "COMUM", "RECOLHIMENTO", "ESPECIAL", "RURAL",
+                "BENEFICIO", "PCD", "MAGISTERIO", "SERVIDOR_PUBLICO"
+            ]
+            fields=[
+                {"key":"empregador","label":"Empregador / descrição"},
+                {"key":"cnpj","label":"CNPJ / CEI / identificador do empregador"},
+                {"key":"categoria","label":"Categoria de período","type":"combo","values":categories,"default":"COMUM",
+                 "hint":"COMUM/RECOLHIMENTO entram na prévia urbana geral atual. ESPECIAL, RURAL, BENEFÍCIO, PcD e MAGISTÉRIO ficam registrados para análise pelas regras próprias."},
+                {"key":"data_inicio","label":"Data inicial","hint":"Formato DD/MM/AAAA."},
+                {"key":"data_fim","label":"Data final (opcional)","hint":"Deixe em branco para período em aberto."},
+                {"key":"tipo_filiado","label":"Tipo de filiado / natureza",
+                 "hint":"Ex.: empregado, doméstico, avulso, contribuinte individual, facultativo ou segurado especial."},
+                {"key":"cargo_funcao","label":"Cargo / função"},
+                {"key":"cbo","label":"CBO"},
+                {"key":"indicador_cnis","label":"Indicadores CNIS (preserve o código exato)"},
+                {"key":"confianca_extracao","label":"Confiança da extração","type":"combo","values":["ALTA","MEDIA","BAIXA","NAO_INFORMADA"],"default":"NAO_INFORMADA"},
+                {"key":"especial_grau","label":"Grau especial","type":"combo","values":["","15","20","25"],"default":""},
+                {"key":"rural","label":"Atividade rural","type":"check","check_text":"Sim"},
+                {"key":"magisterio","label":"Magistério","type":"check","check_text":"Sim"},
+                {"key":"pcd","label":"Pessoa com deficiência","type":"check","check_text":"Sim"},
+                {"key":"incluir_calculo","label":"Revisão e inclusão","type":"check","check_text":"Confirmo que conferi este vínculo e desejo incluí-lo na prévia"},
+                {"key":"observacoes","label":"Observações e origem documental","type":"text"},
+            ]
+            initial_values={
+                "empregador":initial.get("empregador") or "",
+                "cnpj":initial.get("cnpj") or "",
+                "categoria":initial.get("categoria") or "COMUM",
+                "data_inicio":formatar_data_br(initial.get("data_inicio"), ""),
+                "data_fim":formatar_data_br(initial.get("data_fim"), ""),
+                "tipo_filiado":initial.get("tipo_filiado") or "",
+                "cargo_funcao":initial.get("cargo_funcao") or "",
+                "cbo":initial.get("cbo") or "",
+                "indicador_cnis":initial.get("indicador_cnis") or "",
+                "confianca_extracao":initial.get("confianca_extracao") or "NAO_INFORMADA",
+                "especial_grau":str(initial.get("especial_grau") or ""),
+                "rural":bool(initial.get("rural")),
+                "magisterio":bool(initial.get("magisterio")),
+                "pcd":bool(initial.get("pcd")),
+                "incluir_calculo":bool(initial.get("incluir_calculo")) and initial.get("status_revisao")=="REVISADO",
+                "observacoes":initial.get("observacoes") or "",
+            }
+            dialog=FormDialog(window,"Editar vínculo do estudo" if current else "Adicionar vínculo ao estudo",fields,initial_values)
+            window.wait_window(dialog)
+            if not dialog.result: return
+            values=dialog.result
+            try:
+                start=iso_date_or_none(str(values.get("data_inicio") or ""),"Data inicial",required=True)
+                end=iso_date_or_none(str(values.get("data_fim") or ""),"Data final")
+                if end and start and end < start:
+                    raise ValueError("A data final não pode anteceder a data inicial.")
+                degree=int(values["especial_grau"]) if values.get("especial_grau") else None
+                if degree not in (None,15,20,25):
+                    raise ValueError("O grau especial deve ser 15, 20 ou 25.")
+                included=bool(values.get("incluir_calculo"))
+                if current:
+                    record=dict(current)
+                else:
+                    negative_ids=[int(x.get("id")) for x in rows if int(x.get("id") or 0)<0]
+                    local_id=min(negative_ids+[0])-1
+                    record={
+                        "id":local_id,
+                        "cliente_id":snapshot.get("cliente_id"),
+                        "nit_pis_pasep":None,"especie_beneficio":None,"situacao_beneficio":None,
+                        "sequencia_cnis":None,"rural":0,"magisterio":0,"pcd":0,
+                        "criado_em":self.db._now(),
+                    }
+                record.update({
+                    "empregador":str(values.get("empregador") or "").strip() or None,
+                    "cnpj":str(values.get("cnpj") or "").strip() or None,
+                    "categoria":str(values.get("categoria") or "COMUM").strip().upper(),
+                    "data_inicio":start,"data_fim":end,
+                    "tipo_filiado":str(values.get("tipo_filiado") or "").strip() or None,
+                    "cargo_funcao":str(values.get("cargo_funcao") or "").strip() or None,
+                    "cbo":str(values.get("cbo") or "").strip() or None,
+                    "indicador_cnis":str(values.get("indicador_cnis") or "").strip() or None,
+                    "confianca_extracao":str(values.get("confianca_extracao") or "NAO_INFORMADA"),
+                    "especial_grau":degree,
+                    "rural":1 if values.get("rural") else 0,
+                    "magisterio":1 if values.get("magisterio") else 0,
+                    "pcd":1 if values.get("pcd") else 0,
+                    "incluir_calculo":1 if included else 0,
+                    "status_revisao":"REVISADO" if included else "PENDENTE_CONFERENCIA",
+                    "observacoes":str(values.get("observacoes") or "").strip() or None,
+                    "atualizado_em":self.db._now(),
+                })
+                if current:
+                    rows[rows.index(current)]=record
+                else:
+                    rows.append(record)
+                new_hash=self.db.update_calculation_study_inputs(
+                    study_id,snapshot,expected_sha256=study["snapshot_sha256"],
+                    motivo="Edição de vínculo/período no editor do estudo",
+                )
+                study["snapshot_sha256"]=new_hash
+                messagebox.showinfo("Vínculo salvo","A alteração foi salva em uma nova versão do estudo. O CNIS original permaneceu intacto.",parent=window)
+                refresh(); on_change()
+            except (ValueError,RuntimeError,LookupError,sqlite3.Error,TypeError) as exc:
+                messagebox.showerror("Vínculo não salvo",str(exc),parent=window)
+                # Recarrega a versão persistida para não manter uma edição local divergente.
+                latest=self._study_snapshot_for_edit(study_id)
+                snapshot.clear(); snapshot.update(latest["snapshot"])
+                rows=snapshot.setdefault("vinculos",[])
+                study["snapshot_sha256"]=latest["snapshot_sha256"]
+                refresh()
+
+        def delete() -> None:
+            current=selected()
+            if not current:
+                messagebox.showinfo("Selecione um vínculo","Escolha um vínculo para excluir.",parent=window); return
+            link_id=int(current["id"])
+            salary_count=sum(1 for item in snapshot.get("remuneracoes",[]) if item.get("vinculo_id") is not None and int(item["vinculo_id"])==link_id)
+            document_count=sum(1 for item in snapshot.get("documentos_atividade_especial",[]) if int(item.get("link_id") or item.get("vinculo_id") or 0)==link_id)
+            message=(f"Excluir o vínculo #{link_id} desta fotografia? "
+                     f"Também serão removidas {salary_count} remuneração(ões) associada(s) "
+                     f"e {document_count} documento(s) técnico(s) ligado(s). "
+                     "O cadastro e o CNIS originais não serão alterados.")
+            if not messagebox.askyesno("Excluir vínculo do estudo",message,icon="warning",parent=window): return
+            old=list(rows); old_docs=list(snapshot.get("documentos_atividade_especial") or [])
+            rows[:]=[x for x in rows if int(x.get("id") or 0)!=link_id]
+            snapshot["remuneracoes"]=[x for x in snapshot.get("remuneracoes",[]) if x.get("vinculo_id") is None or int(x.get("vinculo_id"))!=link_id]
+            snapshot["documentos_atividade_especial"]=[x for x in old_docs if int(x.get("link_id") or x.get("vinculo_id") or 0)!=link_id]
+            try:
+                new_hash=self.db.update_calculation_study_inputs(
+                    study_id,snapshot,expected_sha256=study["snapshot_sha256"],
+                    motivo="Exclusão de vínculo e registros associados no estudo",
+                )
+                study["snapshot_sha256"]=new_hash
+                messagebox.showinfo("Vínculo excluído","Uma nova versão foi criada; os registros originais continuam intactos.",parent=window)
+                refresh(); on_change()
+            except (ValueError,RuntimeError,LookupError,sqlite3.Error,TypeError) as exc:
+                rows[:]=old
+                snapshot["remuneracoes"]=list(study["snapshot"].get("remuneracoes") or [])
+                snapshot["documentos_atividade_especial"]=old_docs
+                messagebox.showerror("Vínculo não excluído",str(exc),parent=window)
+                latest=self._study_snapshot_for_edit(study_id)
+                snapshot.clear(); snapshot.update(latest["snapshot"])
+                rows=snapshot.setdefault("vinculos",[])
+                study["snapshot_sha256"]=latest["snapshot_sha256"]
+                refresh()
+
+        bar=tk.Frame(window,bg=BG)
+        bar.pack(fill="x",padx=16,pady=(0,14))
+        ttk.Button(bar,text="Adicionar vínculo",command=lambda:edit()).pack(side="left")
+        ttk.Button(bar,text="Editar selecionado",command=lambda:edit(selected()) if selected() else messagebox.showinfo("Selecione um vínculo","Escolha um vínculo.",parent=window)).pack(side="left",padx=(7,0))
+        ttk.Button(bar,text="Excluir selecionado",command=delete).pack(side="left",padx=(7,0))
+        ttk.Button(bar,text="Fechar",command=window.destroy).pack(side="right")
+        refresh()
+
+    def _edit_study_remunerations(self, study_id: int, parent: tk.Misc, on_change: Any) -> None:
+        """Edita salários por competência na fotografia versionada do estudo."""
+        try:
+            study=self._study_snapshot_for_edit(study_id)
+        except (LookupError,ValueError,sqlite3.Error) as exc:
+            messagebox.showerror("Estudo bloqueado",str(exc),parent=parent); return
+        snapshot=json.loads(json.dumps(study["snapshot"],ensure_ascii=False))
+        rows=snapshot.setdefault("remuneracoes",[])
+        window=tk.Toplevel(parent)
+        window.title(f"Remunerações do estudo #{study_id}")
+        window.geometry("1060x600"); window.minsize(900,480); window.configure(bg=BG)
+        tk.Label(window,text="Remunerações e competências deste estudo",bg=BG,fg=TEXT,font=("Segoe UI",15,"bold")).pack(anchor="w",padx=16,pady=(14,3))
+        tk.Label(window,text=("Cadastre ou corrija competências e salários nesta fotografia. "
+                              "O valor é armazenado em centavos; competência usa AAAA-MM. "
+                              "O histórico preserva cada versão e não altera o CNIS original."),
+                 bg=BG,fg=MUTED,wraplength=1000,justify="left",font=("Segoe UI",9)).pack(anchor="w",padx=16,pady=(0,10))
+        frame=tk.Frame(window,bg=PANEL,highlightbackground=BORDER,highlightthickness=1); frame.pack(fill="both",expand=True,padx=16,pady=(0,10))
+        columns=("id","competencia","valor","vinculo","indicador","status","descartar")
+        tree=ttk.Treeview(frame,columns=columns,show="headings",height=13)
+        for key,label,width in [
+            ("id","ID",50),("competencia","Competência",105),("valor","Salário",125),
+            ("vinculo","Vínculo",250),("indicador","Indicador CNIS",180),
+            ("status","Validação",120),("descartar","Descartar",85)
+        ]:
+            tree.heading(key,text=label); tree.column(key,width=width,anchor="w")
+        sy=ttk.Scrollbar(frame,orient="vertical",command=tree.yview); tree.configure(yscrollcommand=sy.set)
+        tree.grid(row=0,column=0,sticky="nsew",padx=(8,0),pady=8); sy.grid(row=0,column=1,sticky="ns",pady=8)
+        frame.grid_rowconfigure(0,weight=1); frame.grid_columnconfigure(0,weight=1)
+        by_id:dict[str,dict[str,Any]]={}
+
+        def link_options() -> tuple[list[str],dict[str,Optional[int]]]:
+            values=["— Sem vínculo —"]; mapping={values[0]:None}
+            for link in snapshot.get("vinculos",[]):
+                label=f"#{link.get('id')} — {link.get('empregador') or link.get('categoria') or 'Vínculo'} ({formatar_data_br(link.get('data_inicio'))})"
+                values.append(label); mapping[label]=int(link["id"])
+            return values,mapping
+
+        def refresh() -> None:
+            tree.delete(*tree.get_children()); by_id.clear()
+            for row in sorted(rows,key=lambda x:(str(x.get("competencia") or ""),int(x.get("id") or 0))):
+                key=str(row["id"]); by_id[key]=row
+                link=next((x for x in snapshot.get("vinculos",[]) if row.get("vinculo_id") is not None and int(x.get("id") or 0)==int(row["vinculo_id"])),None)
+                label=(link or {}).get("empregador") or (f"#{link['id']}" if link else "—")
+                tree.insert("", "end", iid=key, values=(
+                    key,row.get("competencia") or "—",
+                    self.db.cents_to_reais(int(row.get("valor_centavos") or 0)),
+                    label,row.get("indicador_cnis") or "—",
+                    row.get("status_validacao") or "PENDENTE",
+                    "Sim" if row.get("descartar") else "Não",
+                ))
+
+        def selected() -> Optional[dict[str,Any]]:
+            selection=tree.selection()
+            return by_id.get(selection[0]) if selection else None
+
+        def edit(current: Optional[dict[str,Any]]=None) -> None:
+            options,mapping=link_options()
+            initial=dict(current or {})
+            selected_link=next((label for label,value in mapping.items() if value==initial.get("vinculo_id")),options[0])
+            fields=[
+                {"key":"competencia","label":"Competência","hint":"Formato AAAA-MM (ex.: 03/2018 = 2018-03)."},
+                {"key":"valor","label":"Salário de contribuição","hint":"Informe em reais, ex.: 1.650,00; não use zero para salário ilegível."},
+                {"key":"vinculo","label":"Vínculo associado","type":"combo","values":options,"default":options[0]},
+                {"key":"indicador_cnis","label":"Indicador CNIS (código exato)"},
+                {"key":"origem","label":"Origem do registro","type":"combo","values":["MANUAL","CNIS","DOCUMENTO","IMPORTADO","OUTRO"],"default":"MANUAL"},
+                {"key":"status_validacao","label":"Conferência","type":"combo","values":["PENDENTE","REVISADO","DIVERGENTE","BLOQUEADO"],"default":"PENDENTE"},
+                {"key":"descartar","label":"Descarte","type":"check","check_text":"Excluir esta competência da média"},
+                {"key":"salario_contribuicao_ausente","label":"Salário ausente","type":"check","check_text":"O documento não informa salário legível"},
+                {"key":"observacoes","label":"Observações / documento de origem","type":"text"},
+            ]
+            initial_values={
+                "competencia":initial.get("competencia") or "",
+                "valor":self.db.cents_to_reais(int(initial.get("valor_centavos") or 0)).replace("R$ ",""),
+                "vinculo":selected_link,
+                "indicador_cnis":initial.get("indicador_cnis") or "",
+                "origem":initial.get("origem") or "MANUAL",
+                "status_validacao":initial.get("status_validacao") or "PENDENTE",
+                "descartar":bool(initial.get("descartar")),
+                "salario_contribuicao_ausente":bool(initial.get("salario_contribuicao_ausente")),
+                "observacoes":initial.get("observacoes") or "",
+            }
+            dialog=FormDialog(window,"Editar remuneração do estudo" if current else "Adicionar remuneração ao estudo",fields,initial_values)
+            window.wait_window(dialog)
+            if not dialog.result:return
+            values=dialog.result
+            try:
+                competence=month_or_raise(str(values.get("competencia") or ""))
+                cents=self.db.money_to_cents(str(values.get("valor") or ""))
+                link_id=mapping.get(str(values.get("vinculo") or options[0]))
+                if current:
+                    record=dict(current)
+                else:
+                    negative_ids=[int(x.get("id")) for x in rows if int(x.get("id") or 0)<0]
+                    local_id=min(negative_ids+[0])-1
+                    record={
+                        "id":local_id,"cliente_id":snapshot.get("cliente_id"),
+                        "sequencia_cnis":None,"criado_em":self.db._now(),
+                    }
+                record.update({
+                    "competencia":competence,"valor_centavos":cents,
+                    "vinculo_id":link_id,
+                    "indicador_cnis":str(values.get("indicador_cnis") or "").strip() or None,
+                    "origem":str(values.get("origem") or "MANUAL").upper(),
+                    "status_validacao":str(values.get("status_validacao") or "PENDENTE").upper(),
+                    "descartar":1 if values.get("descartar") else 0,
+                    "salario_contribuicao_ausente":1 if values.get("salario_contribuicao_ausente") else 0,
+                    "observacoes":str(values.get("observacoes") or "").strip() or None,
+                    "atualizado_em":self.db._now(),
+                })
+                if current: rows[rows.index(current)]=record
+                else: rows.append(record)
+                new_hash=self.db.update_calculation_study_inputs(
+                    study_id,snapshot,expected_sha256=study["snapshot_sha256"],
+                    motivo="Edição de remuneração/competência no editor do estudo",
+                )
+                study["snapshot_sha256"]=new_hash
+                messagebox.showinfo("Remuneração salva","A competência foi salva em uma nova versão. O CNIS original permaneceu intacto.",parent=window)
+                refresh(); on_change()
+            except (ValueError,RuntimeError,LookupError,sqlite3.Error,TypeError) as exc:
+                messagebox.showerror("Remuneração não salva",str(exc),parent=window)
+                latest=self._study_snapshot_for_edit(study_id)
+                snapshot.clear(); snapshot.update(latest["snapshot"])
+                rows=snapshot.setdefault("remuneracoes",[])
+                study["snapshot_sha256"]=latest["snapshot_sha256"]
+                refresh()
+
+        def delete() -> None:
+            current=selected()
+            if not current:
+                messagebox.showinfo("Selecione uma remuneração","Escolha uma competência.",parent=window); return
+            if not messagebox.askyesno(
+                "Excluir remuneração do estudo",
+                f"Excluir a remuneração #{current.get('id')} da fotografia deste estudo? "
+                "A competência continuará no cadastro/CNIS original.",
+                icon="warning",parent=window,
+            ):return
+            old=list(rows); rows[:]=[x for x in rows if int(x.get("id") or 0)!=int(current["id"])]
+            try:
+                new_hash=self.db.update_calculation_study_inputs(
+                    study_id,snapshot,expected_sha256=study["snapshot_sha256"],
+                    motivo="Exclusão de remuneração no estudo",
+                )
+                study["snapshot_sha256"]=new_hash
+                messagebox.showinfo("Remuneração excluída","Uma nova versão foi criada; o registro original continua intacto.",parent=window)
+                refresh(); on_change()
+            except (ValueError,RuntimeError,LookupError,sqlite3.Error,TypeError) as exc:
+                rows[:]=old
+                messagebox.showerror("Remuneração não excluída",str(exc),parent=window)
+                latest=self._study_snapshot_for_edit(study_id)
+                snapshot.clear(); snapshot.update(latest["snapshot"])
+                rows=snapshot.setdefault("remuneracoes",[])
+                study["snapshot_sha256"]=latest["snapshot_sha256"]
+                refresh()
+
+        bar=tk.Frame(window,bg=BG); bar.pack(fill="x",padx=16,pady=(0,14))
+        ttk.Button(bar,text="Adicionar remuneração",command=lambda:edit()).pack(side="left")
+        ttk.Button(bar,text="Editar selecionada",command=lambda:edit(selected()) if selected() else messagebox.showinfo("Selecione uma remuneração","Escolha uma competência.",parent=window)).pack(side="left",padx=(7,0))
+        ttk.Button(bar,text="Excluir selecionada",command=delete).pack(side="left",padx=(7,0))
+        ttk.Button(bar,text="Fechar",command=window.destroy).pack(side="right")
+        refresh()
+
+    def _show_calculation_study_versions(self, study_id: int, parent: tk.Misc, on_change: Any) -> None:
+        """Exibe as versões anteriores e o estado atual da fotografia do estudo."""
+        try:
+            versions=self.db.list_calculation_study_versions(study_id)
+        except (LookupError,sqlite3.Error,ValueError,json.JSONDecodeError) as exc:
+            messagebox.showerror("Histórico indisponível",str(exc),parent=parent); return
+        window=tk.Toplevel(parent); window.title(f"Histórico do estudo #{study_id}")
+        window.geometry("960x560"); window.minsize(800,440); window.configure(bg=BG)
+        tk.Label(window,text=f"Histórico de versões — estudo #{study_id}",bg=BG,fg=TEXT,font=("Segoe UI",15,"bold")).pack(anchor="w",padx=16,pady=(14,4))
+        tk.Label(window,text="Cada salvamento cria uma fotografia imutável. Versões anteriores permanecem guardadas para auditoria.",bg=BG,fg=MUTED,font=("Segoe UI",9)).pack(anchor="w",padx=16,pady=(0,10))
+        frame=tk.Frame(window,bg=PANEL,highlightbackground=BORDER,highlightthickness=1); frame.pack(fill="both",expand=True,padx=16,pady=(0,10))
+        columns=("versao","criado","motivo","vinculos","salarios","hash","integridade")
+        tree=ttk.Treeview(frame,columns=columns,show="headings",height=12)
+        for key,label,width in [
+            ("versao","Versão",70),("criado","Criada em",155),("motivo","Motivo",250),
+            ("vinculos","Vínculos",80),("salarios","Remunerações",100),
+            ("hash","SHA-256",190),("integridade","Integridade",90)
+        ]:
+            tree.heading(key,text=label); tree.column(key,width=width,anchor="w")
+        sy=ttk.Scrollbar(frame,orient="vertical",command=tree.yview); tree.configure(yscrollcommand=sy.set)
+        tree.grid(row=0,column=0,sticky="nsew",padx=(8,0),pady=8); sy.grid(row=0,column=1,sticky="ns",pady=8)
+        frame.grid_rowconfigure(0,weight=1); frame.grid_columnconfigure(0,weight=1)
+        versions_by_id={}
+        for item in versions:
+            key=str(item["numero_versao"]); versions_by_id[key]=item
+            snap=item["snapshot"]
+            tree.insert("", "end",iid=key,values=(
+                key,item["criado_em"],item["motivo"],
+                len(snap.get("vinculos") or []),len(snap.get("remuneracoes") or []),
+                str(item["snapshot_sha256"])[:18]+"…",
+                "OK" if item["integridade_ok"] else "FALHA",
+            ))
+        detail=tk.Text(window,height=6,wrap="word",bg=PANEL,fg=TEXT,relief="solid",bd=1,font=("Segoe UI",9))
+        detail.pack(fill="x",padx=16,pady=(0,10))
+        def show_version(_event:Any=None)->None:
+            selection=tree.selection()
+            if not selection:return
+            item=versions_by_id.get(selection[0])
+            if not item:return
+            snap=item["snapshot"]
+            details=[
+                f"Versão {item['numero_versao']} — {item['motivo']}",
+                f"Vínculos: {len(snap.get('vinculos') or [])}; remunerações: {len(snap.get('remuneracoes') or [])}; documentos técnicos: {len(snap.get('documentos_atividade_especial') or [])}",
+                f"Hash: {item['snapshot_sha256']}",
+                "Integridade: "+("OK" if item["integridade_ok"] else "FALHA"),
+            ]
+            detail.configure(state="normal"); detail.delete("1.0","end"); detail.insert("1.0","\n".join(details)); detail.configure(state="disabled")
+        tree.bind("<<TreeviewSelect>>",show_version)
+        ttk.Button(window,text="Fechar",command=window.destroy).pack(anchor="e",padx=16,pady=(0,14))
+        if versions and tree.get_children():
+            first=tree.get_children()[0]; tree.selection_set(first); show_version()
 
     def _simulate_cnis_correction(self) -> None:
         """Compara uma hipótese documentada sem alterar o CNIS nem o banco original."""

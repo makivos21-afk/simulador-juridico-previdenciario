@@ -57,7 +57,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 DATA_ACESSO = "2026-12-01"
 
 
@@ -559,6 +559,21 @@ CREATE INDEX IF NOT EXISTS idx_estudos_calculo_cliente
 CREATE INDEX IF NOT EXISTS idx_estudos_calculo_status
     ON estudos_calculo(status, atualizado_em DESC);
 
+CREATE TABLE IF NOT EXISTS estudos_calculo_versoes (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    estudo_id           INTEGER NOT NULL,
+    numero_versao       INTEGER NOT NULL,
+    motivo              TEXT NOT NULL,
+    parametros_json     TEXT NOT NULL,
+    snapshot_json       TEXT NOT NULL,
+    snapshot_sha256     TEXT NOT NULL,
+    criado_em           TEXT NOT NULL,
+    UNIQUE (estudo_id, numero_versao),
+    FOREIGN KEY (estudo_id) REFERENCES estudos_calculo(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_estudos_calculo_versoes_estudo
+    ON estudos_calculo_versoes(estudo_id, numero_versao DESC);
+
 CREATE TABLE IF NOT EXISTS configuracoes (
     chave               TEXT PRIMARY KEY,
     valor               TEXT NOT NULL,
@@ -708,6 +723,30 @@ class Database:
         with self.connection() as conn:
             conn.executescript(SCHEMA_SQL)
             self._ensure_optional_columns(conn)
+            # Migração aditiva: preserva os estudos da versão 13 como versão 1.
+            # O hash é recalculado sobre os bytes JSON já armazenados, sem reescrever
+            # a fotografia nem alterar o cadastro do segurado.
+            legacy_studies = conn.execute(
+                """SELECT s.id, s.parametros_json, s.snapshot_json
+                   FROM estudos_calculo s
+                   LEFT JOIN estudos_calculo_versoes v ON v.estudo_id=s.id
+                   WHERE v.id IS NULL"""
+            ).fetchall()
+            for legacy in legacy_studies:
+                parameters_raw = str(legacy["parametros_json"])
+                snapshot_raw = str(legacy["snapshot_json"])
+                fingerprint = hashlib.sha256(
+                    (parameters_raw + "\n" + snapshot_raw).encode("utf-8")
+                ).hexdigest()
+                conn.execute(
+                    """INSERT INTO estudos_calculo_versoes
+                       (estudo_id, numero_versao, motivo, parametros_json,
+                        snapshot_json, snapshot_sha256, criado_em)
+                       SELECT id, 1, 'MIGRACAO_SCHEMA_14', parametros_json,
+                              snapshot_json, ?, criado_em
+                       FROM estudos_calculo WHERE id=?""",
+                    (fingerprint, int(legacy["id"])),
+                )
             conn.execute(
                 "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                 (SCHEMA_VERSION, self._now()),
@@ -1703,6 +1742,13 @@ class Database:
             )
             study_id = int(cursor.lastrowid)
             conn.execute(
+                """INSERT INTO estudos_calculo_versoes
+                   (estudo_id, numero_versao, motivo, parametros_json,
+                    snapshot_json, snapshot_sha256, criado_em)
+                   VALUES (?, 1, 'CRIACAO_ESTUDO', ?, ?, ?, ?)""",
+                (study_id, parameters_payload, snapshot_payload, fingerprint, now),
+            )
+            conn.execute(
                 """INSERT INTO historico_alteracoes
                    (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
                    VALUES ('estudos_calculo', ?, 'CRIACAO_ESTUDO', NULL, ?, ?, 'USUARIO_INTERFACE')""",
@@ -1713,6 +1759,7 @@ class Database:
                         "titulo": title,
                         "tipo_calculo": kind,
                         "snapshot_sha256": fingerprint,
+                        "versao": 1,
                     }, ensure_ascii=False, sort_keys=True),
                     now,
                 ),
@@ -1727,6 +1774,208 @@ class Database:
         if not row:
             raise LookupError("Estudo de cálculo não encontrado.")
         return self._decode_calculation_study(row)
+
+    def list_calculation_study_versions(self, study_id: int) -> list[dict[str, Any]]:
+        """Retorna versões anteriores do estudo, sem expor ou alterar o cadastro original."""
+        with self.connection() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM estudos_calculo WHERE id=?", (int(study_id),)
+            ).fetchone()
+            if not exists:
+                raise LookupError("Estudo de cálculo não encontrado.")
+            rows = conn.execute(
+                """SELECT numero_versao, motivo, parametros_json, snapshot_json,
+                          snapshot_sha256, criado_em
+                   FROM estudos_calculo_versoes
+                   WHERE estudo_id=? ORDER BY numero_versao DESC""",
+                (int(study_id),),
+            ).fetchall()
+        versions: list[dict[str, Any]] = []
+        for row in rows:
+            parameters_raw = str(row["parametros_json"])
+            snapshot_raw = str(row["snapshot_json"])
+            calculated_hash = hashlib.sha256(
+                (parameters_raw + "\n" + snapshot_raw).encode("utf-8")
+            ).hexdigest()
+            versions.append({
+                "numero_versao": int(row["numero_versao"]),
+                "motivo": str(row["motivo"]),
+                "parametros": json.loads(parameters_raw),
+                "snapshot": json.loads(snapshot_raw),
+                "snapshot_sha256": str(row["snapshot_sha256"]),
+                "integridade_ok": calculated_hash == str(row["snapshot_sha256"]),
+                "criado_em": str(row["criado_em"]),
+            })
+        return versions
+
+    def update_calculation_study_inputs(
+        self,
+        study_id: int,
+        snapshot: dict[str, Any],
+        *,
+        expected_sha256: str,
+        motivo: str = "Edição dos vínculos e remunerações",
+    ) -> str:
+        """Salva nova fotografia versionada com controle de concorrência e validação estrutural.
+
+        A alteração atinge apenas estudos_calculo. As tabelas clientes, vinculos,
+        remuneracoes e documentos do cadastro nunca são atualizadas por este método.
+        """
+        if not isinstance(snapshot, dict) or int(snapshot.get("formato_snapshot") or 0) != 1:
+            raise ValueError("Formato de fotografia não suportado.")
+        if not isinstance(snapshot.get("segurado"), dict):
+            raise ValueError("A fotografia precisa conter os dados previdenciários do segurado.")
+        links = snapshot.get("vinculos")
+        remunerations = snapshot.get("remuneracoes")
+        documents = snapshot.get("documentos_atividade_especial") or []
+        if not isinstance(links, list) or not isinstance(remunerations, list):
+            raise ValueError("A fotografia precisa conter listas de vínculos e remunerações.")
+        if not isinstance(documents, list):
+            raise ValueError("A lista de documentos técnicos da fotografia é inválida.")
+
+        reason = str(motivo or "").strip()
+        if not reason or len(reason) > 240:
+            raise ValueError("Informe o motivo da alteração (até 240 caracteres).")
+
+        # Valida IDs e datas de vínculos sem restringir indicadores/categorias
+        # desconhecidos extraídos do CNIS: a informação original deve ser preservada.
+        link_ids: set[int] = set()
+        for index, link in enumerate(links, start=1):
+            if not isinstance(link, dict):
+                raise ValueError(f"Vínculo {index}: registro inválido.")
+            try:
+                link_id = int(link.get("id"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Vínculo {index}: identificador inválido.") from exc
+            if link_id == 0 or link_id in link_ids:
+                raise ValueError(f"Vínculo {index}: identificador repetido ou inválido.")
+            link_ids.add(link_id)
+            start = self._date_iso(str(link.get("data_inicio") or ""), f"Vínculo {index} — data inicial")
+            end = self._date_iso(str(link.get("data_fim") or ""), f"Vínculo {index} — data final") if link.get("data_fim") else None
+            if end and end < start:
+                raise ValueError(f"Vínculo {index}: a data final antecede a data inicial.")
+            link["data_inicio"] = start
+            link["data_fim"] = end
+            category = str(link.get("categoria") or "").strip().upper()
+            if not category or len(category) > 50:
+                raise ValueError(f"Vínculo {index}: informe uma categoria válida.")
+            link["categoria"] = category
+            if link.get("incluir_calculo") not in (0, 1, False, True):
+                raise ValueError(f"Vínculo {index}: indicador de inclusão inválido.")
+
+        salary_ids: set[int] = set()
+        for index, salary in enumerate(remunerations, start=1):
+            if not isinstance(salary, dict):
+                raise ValueError(f"Remuneração {index}: registro inválido.")
+            try:
+                salary_id = int(salary.get("id"))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Remuneração {index}: identificador inválido.") from exc
+            if salary_id == 0 or salary_id in salary_ids:
+                raise ValueError(f"Remuneração {index}: identificador repetido ou inválido.")
+            salary_ids.add(salary_id)
+            competency = str(salary.get("competencia") or "")
+            self._month_date(competency)
+            amount = salary.get("valor_centavos")
+            if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+                raise ValueError(f"Remuneração {index}: valor em centavos inválido.")
+            salary_link_id = salary.get("vinculo_id")
+            if salary_link_id is not None:
+                try:
+                    salary_link_id = int(salary_link_id)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"Remuneração {index}: vínculo associado inválido.") from exc
+                if salary_link_id not in link_ids:
+                    raise ValueError(
+                        f"Remuneração {index}: o vínculo associado não existe nesta fotografia."
+                    )
+                salary["vinculo_id"] = salary_link_id
+            if salary.get("descartar") not in (0, 1, False, True):
+                raise ValueError(f"Remuneração {index}: marcação de descarte inválida.")
+            if salary.get("salario_contribuicao_ausente") not in (0, 1, False, True):
+                raise ValueError(f"Remuneração {index}: marcação de salário ausente inválida.")
+
+        for index, document in enumerate(documents, start=1):
+            if not isinstance(document, dict):
+                raise ValueError(f"Documento técnico {index}: registro inválido.")
+            document_link_id = document.get("link_id") or document.get("vinculo_id")
+            if document_link_id is None or int(document_link_id) not in link_ids:
+                raise ValueError(
+                    f"Documento técnico {index}: o vínculo associado não existe nesta fotografia."
+                )
+
+        snapshot_payload = self._encode_json_object(snapshot, "Fotografia de dados")
+        now = self._now()
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM estudos_calculo WHERE id=?", (int(study_id),)
+            ).fetchone()
+            if not row:
+                raise LookupError("Estudo de cálculo não encontrado.")
+            old_parameters = str(row["parametros_json"])
+            old_snapshot = str(row["snapshot_json"])
+            current_hash = hashlib.sha256(
+                (old_parameters + "\n" + old_snapshot).encode("utf-8")
+            ).hexdigest()
+            if current_hash != str(row["snapshot_sha256"] or ""):
+                raise ValueError("A fotografia atual está divergente. Edição bloqueada por segurança.")
+            if not expected_sha256 or str(expected_sha256) != current_hash:
+                raise RuntimeError(
+                    "O estudo foi alterado em outra operação. Recarregue a fotografia antes de salvar."
+                )
+            old_snapshot_object = json.loads(old_snapshot)
+            if snapshot.get("cliente_id") != old_snapshot_object.get("cliente_id"):
+                raise ValueError("A edição não pode trocar a associação original do estudo.")
+            if snapshot.get("origem") != old_snapshot_object.get("origem"):
+                raise ValueError("A edição não pode trocar a origem da fotografia.")
+            current_version = conn.execute(
+                "SELECT COALESCE(MAX(numero_versao), 0) AS versao FROM estudos_calculo_versoes WHERE estudo_id=?",
+                (int(study_id),),
+            ).fetchone()
+            next_version = int(current_version["versao"] or 0) + 1
+            new_hash = hashlib.sha256(
+                (old_parameters + "\n" + snapshot_payload).encode("utf-8")
+            ).hexdigest()
+            conn.execute(
+                """INSERT INTO estudos_calculo_versoes
+                   (estudo_id, numero_versao, motivo, parametros_json,
+                    snapshot_json, snapshot_sha256, criado_em)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    int(study_id), next_version, reason, old_parameters,
+                    snapshot_payload, new_hash, now,
+                ),
+            )
+            conn.execute(
+                """UPDATE estudos_calculo
+                   SET snapshot_json=?, snapshot_sha256=?, resultado_json=NULL,
+                       status='RASCUNHO', atualizado_em=?
+                   WHERE id=?""",
+                (snapshot_payload, new_hash, now, int(study_id)),
+            )
+            after_row = conn.execute(
+                "SELECT * FROM estudos_calculo WHERE id=?", (int(study_id),)
+            ).fetchone()
+            conn.execute(
+                """INSERT INTO historico_alteracoes
+                   (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                   VALUES ('estudos_calculo', ?, 'NOVA_VERSAO_ENTRADAS', ?, ?, ?, 'USUARIO_INTERFACE')""",
+                (
+                    int(study_id),
+                    json.dumps({
+                        "snapshot_sha256": current_hash,
+                        "versao_anterior": next_version - 1,
+                    }, ensure_ascii=False, sort_keys=True),
+                    json.dumps({
+                        "snapshot_sha256": new_hash,
+                        "versao": next_version,
+                        "motivo": reason,
+                        "resultado_anterior_invalidado": True,
+                    }, ensure_ascii=False, sort_keys=True),
+                    now,
+                ),
+            )
+        return new_hash
 
     def list_calculation_studies(
         self,
