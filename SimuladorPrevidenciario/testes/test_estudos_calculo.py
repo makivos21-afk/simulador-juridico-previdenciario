@@ -162,7 +162,7 @@ def test_studies_can_be_filtered_and_metadata_updated_without_touching_snapshot(
     db.update_calculation_study(first, titulo="Planejamento atualizado", status="EM_ANALISE")
     after = db.get_calculation_study(first)
 
-    assert [item["id"] for item in db.list_calculation_studies(cliente_id)] == [first]
+    assert [item["id"] for item in db.list_calculation_studies(client_id)] == [first]
     assert {item["id"] for item in db.list_calculation_studies()} == {first, second}
     assert after["titulo"] == "Planejamento atualizado"
     assert after["status"] == "EM_ANALISE"
