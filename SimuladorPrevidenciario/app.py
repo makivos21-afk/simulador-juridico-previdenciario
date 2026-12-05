@@ -4093,7 +4093,6 @@ class PrevidenciarioApp:
 
             self._set_client(int(client_id))
             window.destroy()
-            self.navigate("calculos")
             self._render_calculation_result(result, client_id=int(client_id))
             messagebox.showinfo(
                 "Prévia do estudo salva",
