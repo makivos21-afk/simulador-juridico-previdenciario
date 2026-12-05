@@ -4082,8 +4082,8 @@ class PrevidenciarioApp:
                 )
                 return
 
-            if client_id is not None:
-                self._set_client(int(client_id))
+            # Limpa o contexto de outro segurado quando o estudo for avulso.
+            self._set_client(int(client_id) if client_id is not None else None)
             window.destroy()
             self._render_calculation_result(
                 result,
