@@ -736,7 +736,7 @@ class Database:
                 parameters_raw = str(legacy["parametros_json"])
                 snapshot_raw = str(legacy["snapshot_json"])
                 fingerprint = hashlib.sha256(
-                    (parameters_raw + "\\n" + snapshot_raw).encode("utf-8")
+                    (parameters_raw + "\n" + snapshot_raw).encode("utf-8")
                 ).hexdigest()
                 conn.execute(
                     """INSERT INTO estudos_calculo_versoes
@@ -1795,7 +1795,7 @@ class Database:
             parameters_raw = str(row["parametros_json"])
             snapshot_raw = str(row["snapshot_json"])
             calculated_hash = hashlib.sha256(
-                (parameters_raw + "\\n" + snapshot_raw).encode("utf-8")
+                (parameters_raw + "\n" + snapshot_raw).encode("utf-8")
             ).hexdigest()
             versions.append({
                 "numero_versao": int(row["numero_versao"]),
@@ -1915,7 +1915,7 @@ class Database:
             old_parameters = str(row["parametros_json"])
             old_snapshot = str(row["snapshot_json"])
             current_hash = hashlib.sha256(
-                (old_parameters + "\\n" + old_snapshot).encode("utf-8")
+                (old_parameters + "\n" + old_snapshot).encode("utf-8")
             ).hexdigest()
             if current_hash != str(row["snapshot_sha256"] or ""):
                 raise ValueError("A fotografia atual está divergente. Edição bloqueada por segurança.")
@@ -1934,7 +1934,7 @@ class Database:
             ).fetchone()
             next_version = int(current_version["versao"] or 0) + 1
             new_hash = hashlib.sha256(
-                (old_parameters + "\\n" + snapshot_payload).encode("utf-8")
+                (old_parameters + "\n" + snapshot_payload).encode("utf-8")
             ).hexdigest()
             conn.execute(
                 """INSERT INTO estudos_calculo_versoes
