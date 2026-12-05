@@ -168,6 +168,57 @@ RED = "#B54747"
 BORDER = "#DCE3EC"
 
 
+
+def calcular_geometria_inicial(
+    largura_tela: int,
+    altura_tela: int,
+    *,
+    largura_desejada: int = 1320,
+    altura_desejada: int = 820,
+    margem_horizontal: int = 48,
+    margem_vertical: int = 96,
+    largura_minima: int = 1120,
+    altura_minima: int = 700,
+) -> tuple[int, int, int, int, int, int]:
+    """Calcula tamanho e posição iniciais sem ultrapassar a área útil da tela.
+
+    Retorna largura, altura, posição X/Y e limites mínimos redimensionáveis.
+    """
+    screen_width = max(640, int(largura_tela))
+    screen_height = max(480, int(altura_tela))
+    width = min(int(largura_desejada), max(640, screen_width - margem_horizontal))
+    height = min(int(altura_desejada), max(480, screen_height - margem_vertical))
+    min_width = min(int(largura_minima), width)
+    min_height = min(int(altura_minima), height)
+    x = max(0, (screen_width - width) // 2)
+    y = max(0, (screen_height - height) // 2)
+    return width, height, x, y, min_width, min_height
+
+
+
+def ajustar_janela_a_tela(
+    janela: tk.Misc,
+    largura: int,
+    altura: int,
+    *,
+    largura_minima: int = 850,
+    altura_minima: int = 500,
+) -> None:
+    """Limita tamanho e mínimo de uma janela auxiliar à tela disponível."""
+    window_width, window_height, x, y, min_width, min_height = (
+        calcular_geometria_inicial(
+            janela.winfo_screenwidth(),
+            janela.winfo_screenheight(),
+            largura_desejada=largura,
+            altura_desejada=altura,
+            largura_minima=largura_minima,
+            altura_minima=altura_minima,
+        )
+    )
+    janela.geometry(f"{window_width}x{window_height}+{x}+{y}")
+    janela.minsize(min_width, min_height)
+
+
 def digits(value: Optional[str]) -> str:
     return re.sub(r"\D", "", value or "")
 
@@ -769,8 +820,17 @@ class PrevidenciarioApp:
         else:
             self.root.configure(bg=BG)
         self.root.title(f"{APP_NAME}  |  {APP_VERSION}")
-        self.root.geometry("1320x820")
-        self.root.minsize(1120, 700)
+        self.root.update_idletasks()
+        window_width, window_height, window_x, window_y, min_width, min_height = (
+            calcular_geometria_inicial(
+                self.root.winfo_screenwidth(),
+                self.root.winfo_screenheight(),
+            )
+        )
+        self.root.geometry(
+            f"{window_width}x{window_height}+{window_x}+{window_y}"
+        )
+        self.root.minsize(min_width, min_height)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.selected_client_id: Optional[int] = None
@@ -801,6 +861,60 @@ class PrevidenciarioApp:
         style.configure("TButton", font=("Segoe UI", 9), padding=(10, 7))
         style.configure("TEntry", padding=7)
         style.configure("TCombobox", padding=6)
+
+
+    def _scrollable_toolbar(
+        self,
+        parent: tk.Misc,
+        *,
+        padx: Any = 0,
+        pady: Any = (0, 10),
+        height: int = 44,
+    ) -> tk.Frame:
+        """Cria uma barra de ações com rolagem horizontal quando faltar espaço."""
+        shell = tk.Frame(parent, bg=BG)
+        shell.pack(fill="x", padx=padx, pady=pady)
+
+        canvas = tk.Canvas(
+            shell,
+            height=height,
+            bg=BG,
+            highlightthickness=0,
+            bd=0,
+            xscrollincrement=32,
+        )
+        scrollbar = ttk.Scrollbar(shell, orient="horizontal", command=canvas.xview)
+        canvas.configure(xscrollcommand=scrollbar.set)
+        inner = tk.Frame(canvas, bg=BG)
+        window_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def refresh_scroll_region(_event: Any = None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            bounds = canvas.bbox("all")
+            overflows = bool(bounds and bounds[2] > canvas.winfo_width() + 2)
+            if overflows and scrollbar.winfo_manager() != "pack":
+                scrollbar.pack(fill="x", pady=(2, 0))
+            elif not overflows and scrollbar.winfo_manager() == "pack":
+                scrollbar.pack_forget()
+                canvas.xview_moveto(0)
+
+        def resize_inner(event: Any) -> None:
+            canvas.itemconfigure(window_id, height=event.height)
+            refresh_scroll_region()
+
+        inner.bind("<Configure>", refresh_scroll_region)
+        canvas.bind("<Configure>", resize_inner)
+
+        def horizontal_wheel(event: Any) -> str:
+            delta = int(getattr(event, "delta", 0) or 0)
+            if delta:
+                canvas.xview_scroll(-1 if delta > 0 else 1, "units")
+            return "break"
+
+        canvas.bind("<Shift-MouseWheel>", horizontal_wheel)
+        inner.bind("<Shift-MouseWheel>", horizontal_wheel)
+        canvas.pack(fill="x")
+        return inner
 
     def _build_shell(self) -> None:
         self.root.grid_rowconfigure(0, weight=1)
@@ -927,8 +1041,71 @@ class PrevidenciarioApp:
             command=self._choose_client,
         ).pack(side="right")
 
-        self.content_host = tk.Frame(right, bg=BG)
-        self.content_host.grid(row=1, column=0, sticky="nsew")
+        content_viewport = tk.Frame(right, bg=BG)
+        content_viewport.grid(row=1, column=0, sticky="nsew")
+
+        self.content_canvas = tk.Canvas(
+            content_viewport,
+            bg=BG,
+            highlightthickness=0,
+            bd=0,
+            yscrollincrement=32,
+        )
+        self.content_scrollbar = ttk.Scrollbar(
+            content_viewport,
+            orient="vertical",
+            command=self.content_canvas.yview,
+        )
+        self.content_canvas.configure(yscrollcommand=self.content_scrollbar.set)
+        self.content_host = tk.Frame(self.content_canvas, bg=BG)
+        self._content_canvas_window = self.content_canvas.create_window(
+            (0, 0),
+            window=self.content_host,
+            anchor="nw",
+        )
+
+        def refresh_content_scroll(_event: Any = None) -> None:
+            bounds = self.content_canvas.bbox("all")
+            self.content_canvas.configure(scrollregion=bounds or (0, 0, 0, 0))
+            needs_scroll = bool(
+                bounds and bounds[3] > self.content_canvas.winfo_height() + 2
+            )
+            if needs_scroll and self.content_scrollbar.winfo_manager() != "pack":
+                self.content_scrollbar.pack(side="right", fill="y")
+            elif not needs_scroll and self.content_scrollbar.winfo_manager() == "pack":
+                self.content_scrollbar.pack_forget()
+                self.content_canvas.yview_moveto(0)
+
+        def resize_content_host(event: Any) -> None:
+            self.content_canvas.itemconfigure(
+                self._content_canvas_window,
+                width=event.width,
+            )
+            refresh_content_scroll()
+
+        self.content_host.bind("<Configure>", refresh_content_scroll)
+        self.content_canvas.bind("<Configure>", resize_content_host)
+        self.content_canvas.pack(side="left", fill="both", expand=True)
+
+        def scroll_page_wheel(event: Any) -> Optional[str]:
+            target = self.root.winfo_containing(event.x_root, event.y_root)
+            widget = target
+            while widget is not None:
+                # As listas e caixas de texto mantêm a própria rolagem.
+                if isinstance(widget, (ttk.Treeview, tk.Text, tk.Listbox)):
+                    return None
+                if widget is self.content_host:
+                    delta = int(getattr(event, "delta", 0) or 0)
+                    button = getattr(event, "num", None)
+                    direction = -1 if delta > 0 or button == 4 else 1
+                    self.content_canvas.yview_scroll(direction * 3, "units")
+                    return "break"
+                widget = getattr(widget, "master", None)
+            return None
+
+        self.root.bind_all("<MouseWheel>", scroll_page_wheel, add="+")
+        self.root.bind_all("<Button-4>", scroll_page_wheel, add="+")
+        self.root.bind_all("<Button-5>", scroll_page_wheel, add="+")
 
     def _select_first_client(self) -> None:
         clients = self.db.list_clients()
@@ -1003,7 +1180,15 @@ class PrevidenciarioApp:
         if self.content:
             self.content.destroy()
         self.content = tk.Frame(self.content_host, bg=BG)
-        self.content.pack(fill="both", expand=True, padx=24, pady=22)
+        if hasattr(self, "content_canvas"):
+            self.content_canvas.yview_moveto(0)
+        compact = self.root.winfo_width() < 1200 or self.root.winfo_height() < 760
+        self.content.pack(
+            fill="both",
+            expand=True,
+            padx=16 if compact else 24,
+            pady=14 if compact else 22,
+        )
         return self.content
 
     @staticmethod
@@ -1056,8 +1241,7 @@ class PrevidenciarioApp:
             ).fetchone()["n"]
         intro = self._section_title(page, "Painel do escritório", "Resumo local dos clientes, documentos e conferências previdenciárias.")
         intro.pack(fill="x", pady=(0, 8))
-        dashboard_actions = tk.Frame(page, bg=BG)
-        dashboard_actions.pack(fill="x", pady=(0, 12))
+        dashboard_actions = self._scrollable_toolbar(page, pady=(0, 12))
         ttk.Button(dashboard_actions, text="Backup completo (banco + PDFs CNIS)", command=self._backup_database).pack(side="left")
         ttk.Button(dashboard_actions, text="Restaurar backup", command=self._restore_backup).pack(side="left", padx=(8, 0))
         tk.Label(dashboard_actions, text=f"Banco local: {self.db.db_path}", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left", padx=12)
@@ -1354,8 +1538,7 @@ class PrevidenciarioApp:
         head.pack(fill="x", pady=(0, 12))
         tk.Label(head, text="Cadastro e seleção de segurados", bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
         tk.Label(head, text="O banco é local ao computador. CPF é utilizado para evitar cadastros duplicados.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 0))
-        toolbar = tk.Frame(page, bg=BG)
-        toolbar.pack(fill="x", pady=(0, 12))
+        toolbar = self._scrollable_toolbar(page, pady=(0, 12))
         search_var = tk.StringVar()
         search = ttk.Entry(toolbar, textvariable=search_var, width=34)
         search.pack(side="left", padx=(0, 8))
@@ -1687,8 +1870,7 @@ class PrevidenciarioApp:
             title += f" — {self.selected_client['nome']}"
         tk.Label(page, text=title, bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
         tk.Label(page, text="Os dados importados começam fora do cálculo. Revise empregador, datas, categoria, espécie de benefício e indicadores antes de incluí-los.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
-        toolbar = tk.Frame(page, bg=BG)
-        toolbar.pack(fill="x", pady=(0, 10))
+        toolbar = self._scrollable_toolbar(page, pady=(0, 10))
         ttk.Button(toolbar, text="Importar PDF CNIS", command=self._import_cnis).pack(side="left")
         ttk.Button(toolbar, text="Competências e salários", command=self.show_remuneracoes).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Editar vínculo", command=self._edit_selected_vinculo).pack(side="left", padx=7)
@@ -1906,8 +2088,7 @@ class PrevidenciarioApp:
     def _show_cnis_audit_window(self, findings: list[dict[str, Any]]) -> None:
         window = tk.Toplevel(self.root)
         window.title("Auditoria automática do CNIS")
-        window.geometry("1180x720")
-        window.minsize(940, 560)
+        ajustar_janela_a_tela(window, 1180, 720, largura_minima=940, altura_minima=560)
         window.configure(bg=BG)
 
         display_items = findings or [{
@@ -2042,8 +2223,7 @@ class PrevidenciarioApp:
             details.configure(state="disabled")
 
         tree.bind("<<TreeviewSelect>>", show_detail)
-        actions = tk.Frame(window, bg=BG)
-        actions.pack(fill="x", padx=18, pady=(0, 14))
+        actions = self._scrollable_toolbar(window, padx=18, pady=(0, 14))
         ttk.Button(
             actions, text="Exportar Excel",
             command=lambda: self._export_cnis_audit_xlsx(findings, parent=window),
@@ -2180,8 +2360,7 @@ class PrevidenciarioApp:
 
         window = tk.Toplevel(self.root)
         window.title(f"Documentos técnicos — vínculo #{vinculo_id}")
-        window.geometry("1120x650")
-        window.minsize(900, 540)
+        ajustar_janela_a_tela(window, 1120, 650, largura_minima=900, altura_minima=540)
         window.configure(bg=BG)
 
         tk.Label(
@@ -2328,8 +2507,7 @@ class PrevidenciarioApp:
             except (ValueError, LookupError, sqlite3.Error) as exc:
                 messagebox.showerror("Exclusão não concluída", str(exc), parent=window)
 
-        toolbar = tk.Frame(window, bg=BG)
-        toolbar.pack(fill="x", padx=18, pady=(0, 16))
+        toolbar = self._scrollable_toolbar(window, padx=18, pady=(0, 16))
         ttk.Button(toolbar, text="Adicionar documento", command=add_document).pack(side="left")
         ttk.Button(toolbar, text="Editar selecionado", command=edit_document).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Excluir registro", command=delete_document).pack(side="left")
@@ -2359,8 +2537,7 @@ class PrevidenciarioApp:
         title = f"Competências e recolhimentos — {self.selected_client['nome']}" if self.selected_client else "Competências e recolhimentos"
         tk.Label(page, text=title, bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold")).pack(anchor="w")
         tk.Label(page, text="Confira competência, pagamento, contribuição, salário de contribuição e indicadores. E = descartar na simulação; C = manter.", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=(4, 12))
-        toolbar = tk.Frame(page, bg=BG)
-        toolbar.pack(fill="x", pady=(0, 10))
+        toolbar = self._scrollable_toolbar(page, pady=(0, 10))
         ttk.Button(toolbar, text="Voltar aos vínculos", command=self.show_vinculos).pack(side="left")
         ttk.Button(toolbar, text="Adicionar competência", command=self._add_remuneracao).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Editar", command=self._edit_remuneracao).pack(side="left", padx=7)
@@ -2368,8 +2545,7 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Marcar revisada", command=self._mark_remuneracao_reviewed).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Reabrir revisão", command=self._reopen_remuneracao_review).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Simular complemento até 20%", command=self._simulate_contribution_completion).pack(side="left")
-        bulkbar = tk.Frame(page, bg=BG)
-        bulkbar.pack(fill="x", pady=(0, 8))
+        bulkbar = self._scrollable_toolbar(page, pady=(0, 8), height=42)
         ttk.Button(
             bulkbar, text="Marcar seleção revisada",
             command=lambda: self._bulk_set_remuneracao_review_status("REVISADO"),
@@ -2905,7 +3081,7 @@ class PrevidenciarioApp:
         )
         win = tk.Toplevel(self.root)
         win.title("Detalhes da importação CNIS")
-        win.geometry("760x580")
+        ajustar_janela_a_tela(win, 760, 580, largura_minima=620, altura_minima=440)
         txt = tk.Text(win, wrap="word", font=("Consolas", 9), padx=14, pady=14)
         txt.pack(fill="both", expand=True)
         txt.insert("1.0", text)
@@ -2927,8 +3103,7 @@ class PrevidenciarioApp:
             iid = str(idx)
             self.reference_sources[iid] = row.get("fonte_url")
             tree.insert("", "end", iid=iid, values=(row["tipo"], row["versao"], row["periodo_inicio"] or "—", row["periodo_fim"] or "—", row["status"], "Sim" if row["completo"] else "Não", row.get("fonte_titulo") or "—"))
-        source_bar = tk.Frame(page, bg=BG)
-        source_bar.pack(fill="x", pady=(8, 0))
+        source_bar = self._scrollable_toolbar(page, pady=(8, 0))
         ttk.Button(source_bar, text="Abrir fonte oficial selecionada", command=lambda: self._open_reference_source(tree)).pack(side="left")
         ttk.Button(source_bar, text="Importar tabela oficial CSV", command=self._import_reference_table_csv).pack(side="left", padx=(8, 0))
         ttk.Button(source_bar, text="Baixar tábua IBGE 2025 (oficial)", command=self._download_ibge_mortality_table).pack(side="left", padx=(8, 0))
@@ -2966,7 +3141,7 @@ class PrevidenciarioApp:
 
         progress = tk.Toplevel(self.root)
         progress.title("Atualização das bases oficiais")
-        progress.geometry("520x170")
+        ajustar_janela_a_tela(progress, 520, 170, largura_minima=460, altura_minima=150)
         progress.resizable(False, False)
         progress.transient(self.root)
         progress.configure(bg=BG)
@@ -3413,8 +3588,7 @@ class PrevidenciarioApp:
         rows = listar_regras_juridicas(self.db)
         window = tk.Toplevel(self.root)
         window.title("Catálogo jurídico previdenciário")
-        window.geometry("1120x620")
-        window.minsize(900, 500)
+        ajustar_janela_a_tela(window, 1120, 620, largura_minima=900, altura_minima=500)
         window.configure(bg=BG)
 
         tk.Label(
@@ -3465,8 +3639,7 @@ class PrevidenciarioApp:
             if url:
                 webbrowser.open(url)
 
-        actions = tk.Frame(window, bg=BG)
-        actions.pack(fill="x", padx=18, pady=(0, 16))
+        actions = self._scrollable_toolbar(window, padx=18, pady=(0, 16))
         ttk.Button(actions, text="Abrir norma oficial", command=open_selected).pack(side="left")
         ttk.Button(actions, text="Ver jurisprudência", command=self._show_legal_precedents).pack(side="left", padx=(8, 0))
         ttk.Button(actions, text="Ver normas e versões", command=self._show_legal_norms).pack(side="left", padx=(8, 0))
@@ -3481,8 +3654,7 @@ class PrevidenciarioApp:
         rows = listar_normas_juridicas(self.db)
         window = tk.Toplevel(self.root)
         window.title("Normas previdenciárias e versões")
-        window.geometry("1120x620")
-        window.minsize(900, 500)
+        ajustar_janela_a_tela(window, 1120, 620, largura_minima=900, altura_minima=500)
         window.configure(bg=BG)
 
         tk.Label(
@@ -3544,8 +3716,7 @@ class PrevidenciarioApp:
         rows = listar_jurisprudencia(self.db)
         window = tk.Toplevel(self.root)
         window.title("Jurisprudência previdenciária cadastrada")
-        window.geometry("1120x680")
-        window.minsize(900, 520)
+        ajustar_janela_a_tela(window, 1120, 680, largura_minima=900, altura_minima=520)
         window.configure(bg=BG)
 
         tk.Label(
@@ -3647,8 +3818,7 @@ class PrevidenciarioApp:
             text="A prévia automática usa registros CNIS de confiança ALTA/MÉDIA que não tenham bloqueios conhecidos. Eles continuam pendentes no cadastro; o resultado é preliminar e deve ser conferido.",
             bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1000, justify="left",
         ).pack(anchor="w", pady=(4, 12))
-        toolbar = tk.Frame(page, bg=BG)
-        toolbar.pack(fill="x", pady=(0, 12))
+        toolbar = self._scrollable_toolbar(page, pady=(0, 12))
         ttk.Button(toolbar, text="Novo estudo independente", command=self._create_calculation_study).pack(side="left")
         ttk.Button(toolbar, text="Estudos salvos", command=self._show_calculation_studies).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Calcular automaticamente", command=self._run_calculation_preview).pack(side="left", padx=(8, 0))
@@ -3898,8 +4068,7 @@ class PrevidenciarioApp:
             return
         window = tk.Toplevel(self.root)
         window.title("Estudos e cálculos independentes")
-        window.geometry("1120x690")
-        window.minsize(900, 560)
+        ajustar_janela_a_tela(window, 1120, 690, largura_minima=900, altura_minima=560)
         window.configure(bg=BG)
 
         tk.Label(
@@ -4022,7 +4191,7 @@ class PrevidenciarioApp:
             if not selection:
                 messagebox.showinfo(
                     "Selecione um estudo",
-                    "Escolha um estudo vinculado a um cliente para executar a prévia.",
+                    "Escolha um estudo para executar a prévia.",
                     parent=window,
                 )
                 return
@@ -4039,20 +4208,10 @@ class PrevidenciarioApp:
                 )
                 return
             client_id = item.get("cliente_id")
-            if client_id is None:
-                messagebox.showinfo(
-                    "Estudo avulso",
-                    "O estudo avulso já permite editar vínculos e remunerações sem criar cliente fictício. "
-                    "A execução ainda depende da etapa de desacoplar o motor de cálculo da chave "
-                    "obrigatória de cliente; nenhum cadastro provisório será criado para contornar isso.",
-                    parent=window,
-                )
-                return
-
             snapshot = item["snapshot"]
             frozen_profile = snapshot.get("segurado") or {}
             frozen_cnis = {
-                "cliente_id": int(client_id),
+                "cliente_id": int(client_id) if client_id is not None else None,
                 "vinculos": list(snapshot.get("vinculos") or []),
                 "remuneracoes": list(snapshot.get("remuneracoes") or []),
                 "documentos_atividade_especial": list(
@@ -4068,7 +4227,7 @@ class PrevidenciarioApp:
             try:
                 result = analisar_cliente(
                     self.db,
-                    int(client_id),
+                    int(client_id) if client_id is not None else None,
                     str(item["data_referencia"]),
                     modo_automatico=True,
                     snapshot_cnis=frozen_cnis,
@@ -4092,9 +4251,13 @@ class PrevidenciarioApp:
                 )
                 return
 
-            self._set_client(int(client_id))
+            # Limpa o contexto de outro segurado quando o estudo for avulso.
+            self._set_client(int(client_id) if client_id is not None else None)
             window.destroy()
-            self._render_calculation_result(result, client_id=int(client_id))
+            self._render_calculation_result(
+                result,
+                client_id=int(client_id) if client_id is not None else None,
+            )
             messagebox.showinfo(
                 "Prévia do estudo salva",
                 f"A prévia preliminar do estudo #{study_id} foi executada usando a fotografia "
@@ -4132,8 +4295,7 @@ class PrevidenciarioApp:
         tree.bind("<<TreeviewSelect>>", show_detail)
         tree.bind("<Double-1>", show_detail)
         tree.tag_configure("bad", background="#FDECEC")
-        actions = tk.Frame(window, bg=BG)
-        actions.pack(fill="x", padx=18, pady=(0, 16))
+        actions = self._scrollable_toolbar(window, padx=18, pady=(0, 16))
         def open_editor(editor: Any) -> None:
             selection = tree.selection()
             if not selection:
@@ -4202,8 +4364,7 @@ class PrevidenciarioApp:
         rows = snapshot.setdefault("vinculos", [])
         window = tk.Toplevel(parent)
         window.title(f"Vínculos do estudo #{study_id}")
-        window.geometry("1040x600")
-        window.minsize(850, 480)
+        ajustar_janela_a_tela(window, 1040, 600, largura_minima=850, altura_minima=480)
         window.configure(bg=BG)
         tk.Label(
             window, text="Períodos e vínculos deste estudo",
@@ -4392,8 +4553,7 @@ class PrevidenciarioApp:
                 study["snapshot_sha256"]=latest["snapshot_sha256"]
                 refresh()
 
-        bar=tk.Frame(window,bg=BG)
-        bar.pack(fill="x",padx=16,pady=(0,14))
+        bar=self._scrollable_toolbar(window,padx=16,pady=(0,14),height=42)
         ttk.Button(bar,text="Adicionar vínculo",command=lambda:edit()).pack(side="left")
         ttk.Button(bar,text="Editar selecionado",command=lambda:edit(selected()) if selected() else messagebox.showinfo("Selecione um vínculo","Escolha um vínculo.",parent=window)).pack(side="left",padx=(7,0))
         ttk.Button(bar,text="Excluir selecionado",command=delete).pack(side="left",padx=(7,0))
@@ -4410,7 +4570,8 @@ class PrevidenciarioApp:
         rows=snapshot.setdefault("remuneracoes",[])
         window=tk.Toplevel(parent)
         window.title(f"Remunerações do estudo #{study_id}")
-        window.geometry("1060x600"); window.minsize(900,480); window.configure(bg=BG)
+        ajustar_janela_a_tela(window, 1060, 600, largura_minima=900, altura_minima=480)
+        window.configure(bg=BG)
         tk.Label(window,text="Remunerações e competências deste estudo",bg=BG,fg=TEXT,font=("Segoe UI",15,"bold")).pack(anchor="w",padx=16,pady=(14,3))
         tk.Label(window,text=("Cadastre ou corrija competências e salários nesta fotografia. "
                               "O valor é armazenado em centavos; competência usa AAAA-MM. "
@@ -4554,7 +4715,7 @@ class PrevidenciarioApp:
                 study["snapshot_sha256"]=latest["snapshot_sha256"]
                 refresh()
 
-        bar=tk.Frame(window,bg=BG); bar.pack(fill="x",padx=16,pady=(0,14))
+        bar=self._scrollable_toolbar(window,padx=16,pady=(0,14),height=42)
         ttk.Button(bar,text="Adicionar remuneração",command=lambda:edit()).pack(side="left")
         ttk.Button(bar,text="Editar selecionada",command=lambda:edit(selected()) if selected() else messagebox.showinfo("Selecione uma remuneração","Escolha uma competência.",parent=window)).pack(side="left",padx=(7,0))
         ttk.Button(bar,text="Excluir selecionada",command=delete).pack(side="left",padx=(7,0))
@@ -4568,7 +4729,8 @@ class PrevidenciarioApp:
         except (LookupError,sqlite3.Error,ValueError,json.JSONDecodeError) as exc:
             messagebox.showerror("Histórico indisponível",str(exc),parent=parent); return
         window=tk.Toplevel(parent); window.title(f"Histórico do estudo #{study_id}")
-        window.geometry("960x560"); window.minsize(800,440); window.configure(bg=BG)
+        ajustar_janela_a_tela(window, 960, 560, largura_minima=800, altura_minima=440)
+        window.configure(bg=BG)
         tk.Label(window,text=f"Histórico de versões — estudo #{study_id}",bg=BG,fg=TEXT,font=("Segoe UI",15,"bold")).pack(anchor="w",padx=16,pady=(14,4))
         tk.Label(window,text="Cada salvamento cria uma fotografia imutável. Versões anteriores permanecem guardadas para auditoria.",bg=BG,fg=MUTED,font=("Segoe UI",9)).pack(anchor="w",padx=16,pady=(0,10))
         frame=tk.Frame(window,bg=PANEL,highlightbackground=BORDER,highlightthickness=1); frame.pack(fill="both",expand=True,padx=16,pady=(0,10))
@@ -4790,8 +4952,7 @@ class PrevidenciarioApp:
 
         result_window = tk.Toplevel(self.root)
         result_window.title("Comparação — CNIS original x hipótese do advogado")
-        result_window.geometry("1050x700")
-        result_window.minsize(860, 560)
+        ajustar_janela_a_tela(result_window, 1050, 700, largura_minima=860, altura_minima=560)
         result_window.configure(bg=BG)
         tk.Label(
             result_window,
@@ -4929,8 +5090,7 @@ class PrevidenciarioApp:
 
         window = tk.Toplevel(self.root)
         window.title("Comparação de cenários previdenciários")
-        window.geometry("1120x700")
-        window.minsize(900, 560)
+        ajustar_janela_a_tela(window, 1120, 700, largura_minima=900, altura_minima=560)
         window.configure(bg=BG)
         tk.Label(
             window,
@@ -5135,8 +5295,7 @@ class PrevidenciarioApp:
 
         window = tk.Toplevel(self.root)
         window.title("Projeção de aposentadoria — cenários hipotéticos")
-        window.geometry("1240x760")
-        window.minsize(980, 620)
+        ajustar_janela_a_tela(window, 1240, 760, largura_minima=980, altura_minima=620)
         window.configure(bg=BG)
         tk.Label(
             window,
@@ -5710,8 +5869,7 @@ class PrevidenciarioApp:
 
         window = tk.Toplevel(self.root)
         window.title("Histórico de planejamentos")
-        window.geometry("980x620")
-        window.minsize(780, 480)
+        ajustar_janela_a_tela(window, 980, 620, largura_minima=780, altura_minima=480)
         window.configure(bg=BG)
         tk.Label(
             window, text=f"Versões salvas — {history_client_name}",
@@ -5885,8 +6043,7 @@ class PrevidenciarioApp:
         periods = result.get("periodos_nao_urbanos", [])
         window = tk.Toplevel(self.root)
         window.title("Triagem de benefícios por incapacidade e períodos especiais")
-        window.geometry("1080x680")
-        window.minsize(850, 500)
+        ajustar_janela_a_tela(window, 1080, 680, largura_minima=850, altura_minima=500)
         window.configure(bg=BG)
 
         tk.Label(

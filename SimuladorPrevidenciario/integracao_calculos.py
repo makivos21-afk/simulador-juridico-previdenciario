@@ -1051,7 +1051,7 @@ def _auto_cnis_record_allowed(
 
 def analisar_cliente(
     database: Database,
-    client_id: int,
+    client_id: int | None,
     data_referencia: str | None = None,
     *,
     modo_automatico: bool = False,
@@ -1059,9 +1059,16 @@ def analisar_cliente(
     snapshot_cnis: dict[str, Any] | None = None,
     snapshot_segurado: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    client = database.get_client(client_id)
-    if not client:
-        raise LookupError("Cliente não encontrado.")
+    if client_id is None:
+        if snapshot_segurado is None:
+            raise ValueError(
+                "Estudo avulso exige uma fotografia do segurado; não será criado cliente fictício."
+            )
+        client: dict[str, Any] = {}
+    else:
+        client = database.get_client(client_id)
+        if not client:
+            raise LookupError("Cliente não encontrado.")
     if snapshot_segurado is not None:
         if not isinstance(snapshot_segurado, dict):
             raise TypeError("A fotografia do segurado deve ser um objeto.")
@@ -1084,6 +1091,12 @@ def analisar_cliente(
             if frozen_profile.get(field):
                 date.fromisoformat(str(frozen_profile[field]))
         client = frozen_profile
+    client.setdefault("data_nascimento", None)
+    client.setdefault("sexo", "NAO_INFORMADO")
+    if not client.get("data_nascimento"):
+        raise ValueError(
+            "A fotografia do estudo precisa conter a data de nascimento para avaliar as regras previdenciárias."
+        )
     if client["sexo"] not in {"M", "F"}:
         raise ValueError("Informe o sexo cadastrado como M ou F antes de avaliar regras que dependem desse dado.")
 
@@ -1153,14 +1166,22 @@ def analisar_cliente(
     if snapshot_cnis is not None:
         if not isinstance(snapshot_cnis, dict):
             raise TypeError("O snapshot hipotético do CNIS deve ser um dicionário.")
-        if int(snapshot_cnis.get("cliente_id") or 0) != int(client_id):
+        snapshot_owner = snapshot_cnis.get("cliente_id")
+        if client_id is None:
+            if snapshot_owner is not None:
+                raise ValueError("Um estudo avulso não pode usar fotografia vinculada a cliente.")
+        elif int(snapshot_owner or 0) != int(client_id):
             raise ValueError("O snapshot hipotético pertence a outro cliente.")
         if not isinstance(snapshot_cnis.get("vinculos"), list) or not isinstance(snapshot_cnis.get("remuneracoes"), list):
             raise ValueError("O snapshot hipotético precisa conter listas de vínculos e remunerações.")
         all_links = [dict(item) for item in snapshot_cnis["vinculos"]]
         all_salaries = [dict(item) for item in snapshot_cnis["remuneracoes"]]
         for item in all_links + all_salaries:
-            if int(item.get("cliente_id") or 0) != int(client_id):
+            item_owner = item.get("cliente_id")
+            if client_id is None:
+                if item_owner not in (None, 0, ""):
+                    raise ValueError("O snapshot avulso contém registro associado a cliente.")
+            elif int(item_owner or 0) != int(client_id):
                 raise ValueError("O snapshot contém registro associado a outro cliente.")
         cenario_metadata = snapshot_cnis.get("cenario")
         if isinstance(cenario_metadata, dict) and cenario_metadata.get("origem") == "ESTUDO_INDEPENDENTE":
@@ -1183,6 +1204,8 @@ def analisar_cliente(
 
     with database.connection() as conn:
         if snapshot_cnis is None:
+            if client_id is None:
+                raise ValueError("Estudo avulso precisa fornecer vínculos e remunerações na fotografia.")
             all_links = [dict(r) for r in conn.execute(
                 "SELECT * FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id", (client_id,)
             ).fetchall()]
@@ -1191,7 +1214,7 @@ def analisar_cliente(
             ).fetchall()]
         if snapshot_cnis is not None and "documentos_atividade_especial" in snapshot_cnis:
             special_document_rows = [
-                dict(item) for item in snapshot_cnis["documentos_atividade_especial"]
+                dict(item) for item in (snapshot_cnis.get("documentos_atividade_especial") or [])
             ]
             allowed_link_ids = {int(item["id"]) for item in all_links if item.get("id") is not None}
             for document in special_document_rows:
@@ -1201,7 +1224,13 @@ def analisar_cliente(
                         "A fotografia contém documento técnico sem vínculo correspondente."
                     )
                 document["link_id"] = int(link_id)
+        elif client_id is None:
+            # Estudo avulso não consulta documentos do cadastro: usa a lista local da
+            # fotografia; quando ela não existe, a lista permanece vazia.
+            special_document_rows = []
         else:
+            # Mantém compatibilidade com cenários hipotéticos vinculados que omitem
+            # a lista documental e usam os documentos já cadastrados para a análise.
             special_document_rows = [dict(r) for r in conn.execute(
                 """SELECT d.*, v.id AS link_id
                    FROM documentos_atividade_especial d

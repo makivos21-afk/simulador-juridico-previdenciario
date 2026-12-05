@@ -2,7 +2,7 @@
 
 Aplicativo desktop local para organizar CNIS, revisar dados contributivos e apoiar a análise previdenciária do RGPS.
 
-> **Versão de desenvolvimento publicada:** [v0.9.13-dev-ba1182c](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c), de 05/12/2026. É uma pré-versão: resultados e funcionalidades dependem de conferência documental e homologação jurídica e matemática.
+> **Versão de desenvolvimento publicada:** [v0.9.13-dev-281ed87](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c), de 05/12/2026. É uma pré-versão: resultados e funcionalidades dependem de conferência documental e homologação jurídica e matemática.
 
 ## Funcionalidades disponíveis
 
@@ -19,7 +19,7 @@ A extração automática não inventa salários nem transforma indicador desconh
 
 ### Cálculos e planejamento
 - Análise preliminar de idade, tempo, carência e regras urbanas gerais implementadas, com requisitos atendidos, faltantes e alertas.
-- Estudos de cálculo independentes, vinculados ou avulsos, com fotografia própria de vínculos/remunerações, parâmetros e verificação SHA-256; o estudo não é alterado quando o CNIS original é revisado.
+- Estudos de cálculo independentes, vinculados ou avulsos, com fotografia própria e versionada de perfil, vínculos, remunerações e documentos, verificação SHA-256 e prévia preliminar avulsa sem cliente fictício.
 - Comparação de cenários e histórico de planejamentos com versões imutáveis.
 - Projeção futura mês a mês com opções de contribuição de **5%, 11% e 20%**, sujeitas às declarações e restrições do respectivo enquadramento. Os modos reduzidos não devem ser escolhidos sem confirmar os requisitos legais do contribuinte.
 - Estimativa do custo de contribuição e comparador por datas e resultados projetados, sem gravar contribuições futuras no CNIS real.

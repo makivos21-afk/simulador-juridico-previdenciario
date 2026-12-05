@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, cnis_import_preview_text, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text, iso_date_or_none, formatar_data_br
+from app import month_or_raise, money, cnis_import_preview_text, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text, iso_date_or_none, formatar_data_br, calcular_geometria_inicial
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1889,3 +1889,45 @@ def test_previa_cnis_exibe_datas_com_formato_brasileiro() -> None:
 
     assert "Período: 01/01/1990 a 31/12/1995" in preview
     assert "Pagamento: 15/02/1990" in preview
+
+@pytest.mark.parametrize(
+    ("screen_width", "screen_height"),
+    [
+        (1920, 1080),
+        (1366, 768),
+        (1024, 768),
+        (800, 600),
+    ],
+)
+def test_janela_inicial_cabe_na_area_disponivel_da_tela(screen_width, screen_height):
+    width, height, x, y, min_width, min_height = calcular_geometria_inicial(
+        screen_width, screen_height
+    )
+    assert 0 < width <= screen_width
+    assert 0 < height <= screen_height
+    assert x >= 0 and y >= 0
+    assert x + width <= screen_width
+    assert y + height <= screen_height
+    assert 0 < min_width <= width
+    assert 0 < min_height <= height
+
+
+def test_janela_inicial_preserva_tamanho_desejado_em_monitor_grande():
+    geometry = calcular_geometria_inicial(1920, 1080)
+    assert geometry[:2] == (1320, 820)
+    assert geometry[2:4] == (300, 130)
+
+def test_janela_auxiliar_cabe_em_monitor_de_resolucao_menor():
+    width, height, x, y, min_width, min_height = calcular_geometria_inicial(
+        1024,
+        768,
+        largura_desejada=1120,
+        altura_desejada=690,
+        largura_minima=900,
+        altura_minima=560,
+    )
+    assert (width, height) == (976, 672)
+    assert x + width <= 1024
+    assert y + height <= 768
+    assert min_width <= width
+    assert min_height <= height
