@@ -73,23 +73,23 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 
 ## Estudos de cálculo independentes — nova etapa
 
-- Banco SQLite recebeu a tabela estudos_calculo (schema 13), com estudos vinculados a um segurado ou avulsos.
+- Banco SQLite utiliza schema 14, com estudos vinculados a um segurado ou avulsos e tabela de versões imutáveis das entradas.
 - Cada estudo preserva parâmetros, data de referência, DER, versão do motor e fotografia própria dos dados previdenciários.
-- A fotografia do cliente inclui perfil previdenciário, vínculos, remunerações e documentos de atividade especial, sem duplicar CPF no snapshot.
+- A fotografia mantém perfil previdenciário, vínculos, remunerações e documentos de atividade especial, sem duplicar CPF ou nome completo.
 - A fotografia e os parâmetros recebem SHA-256; a leitura informa se os dados armazenados permanecem íntegros.
 - Alterações no cadastro após a criação não reescrevem o estudo. Excluir um estudo não exclui o segurado nem seus documentos.
-- Estudos podem ser arquivados e têm histórico de metadados e exclusão.
-- A interface permite criar estudo vinculado ou avulso, listar, inspecionar e excluir somente o estudo selecionado.
-- Estudos vinculados podem executar prévia preliminar a partir do perfil, vínculos, remunerações e documentos técnicos congelados; o resultado é salvo no próprio estudo como EM_ANALISE.
-- **Limite desta etapa:** o editor de períodos/salários dentro de estudos avulsos, o versionamento integral das bases oficiais por fotografia e a RMI homologada ainda serão entregas posteriores. Não tratar um estudo recém-criado como cálculo concluído.
+- Estudos podem ser arquivados e têm histórico de metadados, versões e exclusão.
+- A interface permite criar estudo vinculado ou avulso, listar, inspecionar, editar vínculos e remunerações, consultar versões e excluir somente o estudo selecionado.
+- A edição de vínculos e salários é isolada da base de clientes; cada salvamento cria nova versão e invalida a prévia anterior.
+- Estudos vinculados, avulsos e desvinculados após exclusão do cadastro podem executar prévia automática preliminar a partir da fotografia congelada; o resultado é salvo no próprio estudo como EM_ANALISE.
+- Estudos avulsos exigem dados pessoais previdenciários mínimos válidos, mas não criam cadastro fictício nem alteram o CNIS original.
+- **Limites mantidos:** as bases oficiais ainda não são congeladas integralmente no snapshot; categorias especiais/rurais e outros benefícios precisam de módulos próprios; a RMI definitiva permanece bloqueada até homologação jurídica e matemática por modalidade.
 
 
-## Editor versionado dos estudos — etapa em desenvolvimento
+## Execução de estudos avulsos — validação pendente de integração
 
-- Migração de banco planejada para schema 14, com tabela de versões imutáveis das entradas de cada estudo.
-- Editor de vínculos/períodos e editor de remunerações dentro do estudo; datas civis no formato brasileiro e competências em AAAA-MM.
-- Cada alteração salva uma nova versão, registra o motivo e recalcula SHA-256; alterações concorrentes ou fotografia adulterada bloqueiam o salvamento.
-- A alteração das entradas invalida o resultado anterior, evitando exibir cálculo baseado em premissas antigas.
-- A edição é isolada da base de clientes: as tabelas originais de CNIS, vínculos, remunerações e documentos não são atualizadas.
-- Estudos avulsos podem ser estruturados sem cadastro definitivo, mas a execução do motor sem cliente permanente permanece pendente.
-- **Esta etapa ainda depende de revisão e CI antes da integração à main e da publicação de novo instalador.**
+- PR [#35 — executar prévias de estudos avulsos sem cadastro](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/35).
+- Suíte Python 3.12 na branch: **457 testes aprovados**.
+- Compilação dos módulos Python: aprovada.
+- Build e teste de instalação/desinstalação Windows no PR: em andamento.
+- A mudança só deve ser integrada à branch principal após aprovação dos fluxos CI. O instalador de produção/desenvolvimento será gerado pelo workflow da branch principal após a integração.

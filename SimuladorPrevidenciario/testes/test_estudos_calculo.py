@@ -531,3 +531,94 @@ def test_schema_14_backfills_version_one_for_preexisting_study(tmp_path):
     assert versions[0]["numero_versao"] == 1
     assert versions[0]["motivo"] == "MIGRACAO_SCHEMA_14"
     assert versions[0]["integridade_ok"] is True
+
+
+def test_standalone_study_executes_preliminary_analysis_without_creating_a_client(tmp_path):
+    db = make_database(tmp_path)
+    snapshot = {
+        "formato_snapshot": 1,
+        "origem": "ESTUDO_AVULSO",
+        "cliente_id": None,
+        "segurado": {
+            "data_nascimento": "1965-04-23",
+            "sexo": "F",
+            "der": None,
+            "dib": None,
+            "pbc_marco": "DER",
+            "pbc_data": None,
+            "tipo_beneficio": "NAO_INFORMADO",
+            "data_fato_gerador": None,
+        },
+        "vinculos": [
+            {
+                "id": -1,
+                "cliente_id": None,
+                "categoria": "COMUM",
+                "empregador": "EMPRESA DE TESTE",
+                "data_inicio": "1990-01-01",
+                "data_fim": "2000-12-31",
+                "incluir_calculo": 1,
+                "status_revisao": "REVISADO",
+                "observacoes": "",
+            }
+        ],
+        "remuneracoes": [
+            {
+                "id": -2,
+                "cliente_id": None,
+                "vinculo_id": -1,
+                "competencia": "1995-01",
+                "valor_centavos": 150000,
+                "status_validacao": "REVISADO",
+                "descartar": 0,
+                "salario_contribuicao_ausente": 0,
+                "observacoes": "",
+            }
+        ],
+        "documentos_atividade_especial": [],
+    }
+    study_id = db.create_calculation_study(
+        titulo="Prévia avulsa sem cadastro",
+        data_referencia="2026-12-05",
+        versao_motor="0.5.0",
+        parametros={"modo": "AUTOMATICO_PRELIMINAR"},
+        snapshot=snapshot,
+        tipo_calculo="ESTUDO_AVULSO",
+    )
+    study = db.get_calculation_study(study_id)
+    frozen_cnis = {
+        "cliente_id": None,
+        "vinculos": study["snapshot"]["vinculos"],
+        "remuneracoes": study["snapshot"]["remuneracoes"],
+        "documentos_atividade_especial": [],
+        "cenario": {
+            "origem": "ESTUDO_INDEPENDENTE",
+            "id_estudo": study_id,
+            "titulo": study["titulo"],
+            "snapshot_sha256": study["snapshot_sha256"],
+        },
+    }
+
+    result = analisar_cliente(
+        db,
+        None,
+        data_referencia="2026-12-05",
+        modo_automatico=True,
+        snapshot_cnis=frozen_cnis,
+        snapshot_segurado=study["snapshot"]["segurado"],
+    )
+
+    assert result["idade"][0] == 61
+    assert result["vinculos_selecionados"] == 1
+    assert result["tempo_dias"] > 0
+    assert result["remuneracoes_revisadas"] == 1
+    assert any("ESTUDO INDEPENDENTE" in warning for warning in result["avisos"])
+    assert any("nenhum cadastro fictício foi criado" in warning for warning in result["avisos"])
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0] == 0
+
+
+def test_standalone_preview_requires_explicit_frozen_inputs(tmp_path):
+    db = make_database(tmp_path)
+    with pytest.raises(ValueError, match="fotografia explícita"):
+        analisar_cliente(db, None, data_referencia="2026-12-05")
