@@ -1051,7 +1051,7 @@ def _auto_cnis_record_allowed(
 
 def analisar_cliente(
     database: Database,
-    client_id: int,
+    client_id: int | None,
     data_referencia: str | None = None,
     *,
     modo_automatico: bool = False,
