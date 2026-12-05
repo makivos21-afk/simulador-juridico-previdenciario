@@ -4252,17 +4252,18 @@ class PrevidenciarioApp:
         def edit(current: Optional[dict[str,Any]]=None) -> None:
             initial = dict(current or {})
             categories = [
-                "COMUM","RECOLHIMENTO","EMPREGADO","DOMESTICO","TRABALHADOR_AVULSO",
-                "CONTRIBUINTE_INDIVIDUAL","FACULTATIVO","SEGURADO_ESPECIAL",
-                "ESPECIAL","RURAL","BENEFICIO","PCD","MAGISTERIO","SERVIDOR_PUBLICO"
+                "COMUM", "RECOLHIMENTO", "ESPECIAL", "RURAL",
+                "BENEFICIO", "PCD", "MAGISTERIO", "SERVIDOR_PUBLICO"
             ]
             fields=[
                 {"key":"empregador","label":"Empregador / descrição"},
                 {"key":"cnpj","label":"CNPJ / CEI / identificador do empregador"},
-                {"key":"categoria","label":"Categoria previdenciária","type":"combo","values":categories,"default":"COMUM"},
+                {"key":"categoria","label":"Categoria de período","type":"combo","values":categories,"default":"COMUM",
+                 "hint":"COMUM/RECOLHIMENTO entram na prévia urbana geral atual. ESPECIAL, RURAL, BENEFÍCIO, PcD e MAGISTÉRIO ficam registrados para análise pelas regras próprias."},
                 {"key":"data_inicio","label":"Data inicial","hint":"Formato DD/MM/AAAA."},
                 {"key":"data_fim","label":"Data final (opcional)","hint":"Deixe em branco para período em aberto."},
-                {"key":"tipo_filiado","label":"Tipo de filiado / natureza"},
+                {"key":"tipo_filiado","label":"Tipo de filiado / natureza",
+                 "hint":"Ex.: empregado, doméstico, avulso, contribuinte individual, facultativo ou segurado especial."},
                 {"key":"cargo_funcao","label":"Cargo / função"},
                 {"key":"cbo","label":"CBO"},
                 {"key":"indicador_cnis","label":"Indicadores CNIS (preserve o código exato)"},
