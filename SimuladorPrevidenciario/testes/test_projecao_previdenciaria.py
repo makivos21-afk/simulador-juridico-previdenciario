@@ -110,6 +110,147 @@ def test_projecao_rejeita_aliquotas_nao_integradas_e_horizonte_invalido():
         salario_contribuicao_centavos=400000,
     )
     with pytest.raises(ValueError, match="Modalidade"):
-        simular_projecao(**common, modalidade="MEI_5")
+        simular_projecao(**common, modalidade="MEI_10")
     with pytest.raises(ValueError, match="Horizonte"):
         simular_projecao(**common, modalidade="FACULTATIVO_20", horizonte_anos=51)
+
+
+
+def test_planos_reduzidos_exigem_declaracao_de_enquadramento():
+    import pytest
+
+    salaries, factors, minimums, ceilings = _projection_base()
+    common = dict(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="2000-01-01",
+        periodos_historicos=[{
+            "inicio": "2000-01-01", "fim": None, "categoria": "COMUM",
+            "especial_grau": None, "contar": True,
+        }],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=162100,
+        horizonte_anos=10,
+    )
+    for modality in (
+        "CONTRIBUINTE_INDIVIDUAL_11",
+        "FACULTATIVO_11",
+        "FACULTATIVO_BAIXA_RENDA_5",
+        "MEI_5",
+    ):
+        with pytest.raises(ValueError, match="confirme expressamente o enquadramento"):
+            simular_projecao(**common, modalidade=modality)
+
+
+def test_mei_5_usa_minimo_restringe_regras_por_idade_e_calcula_custo_previdenciario():
+    salaries, factors, minimums, ceilings = _projection_base()
+    result = simular_projecao(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="2000-01-01",
+        periodos_historicos=[{
+            "inicio": "2000-01-01", "fim": None, "categoria": "COMUM",
+            "especial_grau": None, "contar": True,
+        }],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=162100,
+        horizonte_anos=10,
+        modalidade="MEI_5",
+        crescimento_real_anual_percentual=10,
+        declaracao_enquadramento=True,
+    )
+
+    assert result["modalidade"] == "MEI_5"
+    assert result["aliquota_percentual"] == "5"
+    assert result["declaracao_enquadramento_confirmada"] is True
+    assert result["regras_limitadas_a_aposentadoria_por_idade"] is True
+    assert result["salario_contribuicao_inicial_centavos"] == 162100
+    assert result["custo_total_contribuicoes_futuras_centavos_no_horizonte"] == 120 * 8105
+    assert result["alternativas"]
+    assert all("aposentadoria por idade" in item["regra"].casefold() for item in result["alternativas"])
+    assert any("não inclui icms/iss" in warning.casefold() for warning in result["avisos"])
+    assert result["contribuicoes_futuras_persistidas"] is False
+    assert result["rmi_homologada"] is False
+
+
+def test_facultativo_baixa_renda_5_exige_base_no_salario_minimo():
+    import pytest
+
+    salaries, factors, minimums, ceilings = _projection_base()
+    with pytest.raises(ValueError, match="utiliza exclusivamente o salário mínimo"):
+        simular_projecao(
+            nascimento="1965-01-01",
+            sexo="M",
+            primeira_filiacao_confirmada="2000-01-01",
+            periodos_historicos=[],
+            salarios_historicos=salaries,
+            fatores_correcao_atuais=factors,
+            salario_minimo_historico=minimums,
+            teto_historico=ceilings,
+            data_referencia="2026-12-03",
+            salario_contribuicao_centavos=200000,
+            horizonte_anos=1,
+            modalidade="FACULTATIVO_BAIXA_RENDA_5",
+            declaracao_enquadramento=True,
+        )
+
+
+def test_facultativo_11_calcula_11_por_cento_e_limita_a_aposentadoria_por_idade():
+    salaries, factors, minimums, ceilings = _projection_base()
+    result = simular_projecao(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="2000-01-01",
+        periodos_historicos=[{
+            "inicio": "2000-01-01", "fim": None, "categoria": "COMUM",
+            "especial_grau": None, "contar": True,
+        }],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=162100,
+        horizonte_anos=10,
+        modalidade="FACULTATIVO_11",
+        declaracao_enquadramento=True,
+    )
+
+    assert result["aliquota_percentual"] == "11"
+    assert result["custo_total_contribuicoes_futuras_centavos_no_horizonte"] == 120 * 17831
+    assert all("aposentadoria por idade" in item["regra"].casefold() for item in result["alternativas"])
+    assert any("plano simplificado de 11%" in item for item in result["premissas"])
+
+
+def test_20_por_cento_preserva_regras_urbanas_gerais_sem_declaracao_adicional():
+    salaries, factors, minimums, ceilings = _projection_base()
+    result = simular_projecao(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="1985-01-01",
+        periodos_historicos=[{
+            "inicio": "1985-01-01", "fim": None, "categoria": "COMUM",
+            "especial_grau": None, "contar": True,
+        }],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=400000,
+        horizonte_anos=5,
+        modalidade="FACULTATIVO_20",
+    )
+
+    assert result["declaracao_enquadramento_confirmada"] is False
+    assert result["regras_limitadas_a_aposentadoria_por_idade"] is False
+    assert any("Transição — pontos" in item["regra"] for item in result["alternativas"])
+    assert result["modalidade"] == "FACULTATIVO_20"

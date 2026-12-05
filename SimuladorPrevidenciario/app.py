@@ -3842,6 +3842,10 @@ class PrevidenciarioApp:
         modality_labels = {
             "Contribuinte individual — plano normal (20%)": "CONTRIBUINTE_INDIVIDUAL_20",
             "Facultativo — plano normal (20%)": "FACULTATIVO_20",
+            "Contribuinte individual por conta própria — simplificado (11%)": "CONTRIBUINTE_INDIVIDUAL_11",
+            "Facultativo — plano simplificado (11%)": "FACULTATIVO_11",
+            "Facultativo baixa renda — 5%": "FACULTATIVO_BAIXA_RENDA_5",
+            "MEI — componente previdenciário de 5%": "MEI_5",
         }
         fields = [
             {
@@ -3850,13 +3854,26 @@ class PrevidenciarioApp:
                 "type": "combo",
                 "values": list(modality_labels),
                 "default": "Facultativo — plano normal (20%)",
-                "hint": "Esta primeira projeção contempla somente o plano normal de 20%.",
+                "hint": "A projeção contempla 20%, 11% e 5%, com restrições legais para as alíquotas reduzidas.",
             },
             {
                 "key": "salario",
                 "label": "Salário de contribuição mensal (R$ de hoje)",
                 "default": minimum_text,
-                "hint": "Informe a base mensal pretendida. O sistema respeita o piso e o teto oficiais da data-base.",
+                "hint": "Nos planos de 5% e 11%, a base é obrigatoriamente o salário mínimo; no plano de 20%, respeita piso e teto.",
+            },
+            {
+                "key": "declaracao_enquadramento",
+                "label": "Enquadramento legal (quando aplicável)",
+                "type": "check",
+                "check_text": "Declaro que cumpro os requisitos da modalidade reduzida selecionada",
+                "default": False,
+                "hint": (
+                    "11%: CI por conta própria sem vínculo de trabalho com empresa/equiparada, ou facultativo sem atividade remunerada. "
+                    "5% facultativo baixa renda: sem renda própria ou atividade remunerada, trabalho doméstico exclusivo na própria residência, "
+                    "renda familiar de até 2 salários mínimos e CadÚnico atualizado nos últimos 2 anos. "
+                    "5% MEI: inscrição/enquadramento ativo como microempreendedor individual. O INSS pode exigir validação documental."
+                ),
             },
             {
                 "key": "crescimento",
@@ -3891,6 +3908,7 @@ class PrevidenciarioApp:
                 crescimento_real_anual_percentual=growth,
                 horizonte_anos=horizon,
                 modalidade=mode,
+                declaracao_enquadramento=bool(dialog.result.get("declaracao_enquadramento")),
             )
         except (ValueError, LookupError, sqlite3.Error, KeyError) as exc:
             messagebox.showerror(
@@ -4056,12 +4074,18 @@ class PrevidenciarioApp:
         assumptions.pack(fill="x", padx=18, pady=(0, 14))
         assumption_lines = [
             f"Modalidade: {result['modalidade_titulo']} — alíquota {result['aliquota_percentual']}%.",
+            (
+                "Atenção: esta modalidade reduzida foi limitada às regras de aposentadoria por idade. Não use esta simulação para projetar aposentadoria por tempo de contribuição ou CTC sem a complementação legal."
+                if result.get("regras_limitadas_a_aposentadoria_por_idade") else
+                "O cenário considera plano normal de 20%."
+            ),
             f"Base inicial: {money(result['salario_contribuicao_inicial_centavos'])}; crescimento real anual: {result['crescimento_real_anual_percentual']}%.",
             f"Período projetado: {result['data_inicio_contribuicao_projetada']} a {result['data_fim_projecao']}.",
             f"Competências históricas aproveitadas: {result['competencias_historicas_utilizadas']}; competências futuras hipotéticas: {result['competencias_futuras_simuladas']}.",
             f"Desembolsos futuros no horizonte: {money(result['custo_total_contribuicoes_futuras_centavos_no_horizonte'])}. Investimento contributivo histórico não estimado por ausência de registro completo de pagamentos.",
             "Legenda: verde = primeira data mais rápida; azul = maior renda estimada; amarelo = menor recuperação simples.",
             *result.get("premissas", []),
+            *result.get("fundamentos_modalidade", []),
             *result.get("avisos", []),
         ]
         assumptions.insert("1.0", "\n".join("• " + str(item) for item in assumption_lines))
