@@ -8,7 +8,7 @@ from gerador_pdf import gerar_relatorio_auditoria_cnis
 
 def _pdf_text(path):
     with pymupdf.open(path) as document:
-        return "\n".join(page.get_text() for page in document)
+        return " ".join(" ".join(page.get_text().split()) for page in document)
 
 
 def test_relatorio_pdf_auditoria_cnis_contem_resumo_detalhes_e_rastreabilidade(tmp_path):
