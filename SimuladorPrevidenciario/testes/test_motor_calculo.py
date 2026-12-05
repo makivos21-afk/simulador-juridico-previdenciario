@@ -851,3 +851,44 @@ def test_divisor_historico_60_mantem_limite_ec103_em_pendencia():
     )
     assert result["status"] == "PENDENTE_LIMITE_EC103"
     assert result["divisor_final_meses"] is None
+
+def test_tempo_especial_concomitante_comum_nao_duplica_dias_convertidos():
+    periodos = [
+        Periodo("2010-01-01", "2010-01-10", "COMUM"),
+        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25),
+    ]
+    assert dias_contribuicao(periodos, "2010-01-10", True, "M") == 14
+
+
+def test_tempo_especial_com_sobreposicao_parcial_converte_so_o_trecho_especial():
+    periodos = [
+        Periodo("2010-01-01", "2010-01-10", "COMUM"),
+        Periodo("2010-01-06", "2010-01-15", "ESPECIAL", 25),
+    ]
+    # Cinco dias comuns exclusivos + dez dias especiais convertidos (1,4).
+    assert dias_contribuicao(periodos, "2010-01-15", True, "M") == 19
+
+
+def test_dois_vinculos_especiais_concomitantes_nao_multiplicam_duas_vezes():
+    periodos = [
+        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25),
+        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25),
+    ]
+    assert dias_contribuicao(periodos, "2010-01-10", True, "F") == 12
+
+
+def test_conversao_especial_termina_na_reforma_mesmo_com_vinculo_concomitante():
+    periodos = [
+        Periodo("2019-11-10", "2019-11-15", "ESPECIAL", 25),
+        Periodo("2019-11-10", "2019-11-15", "COMUM"),
+    ]
+    # 10, 11 e 12/11 são convertidos; 13 a 15/11 contam uma vez, sem conversão.
+    assert dias_contribuicao(periodos, "2019-11-15", True, "M") == 7
+
+
+def test_conversao_especial_exige_sexo_valido():
+    periodos = [Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25)]
+    import pytest
+    with pytest.raises(ValueError, match="Sexo deve ser M ou F"):
+        dias_contribuicao(periodos, "2010-01-10", True, "X")
+
