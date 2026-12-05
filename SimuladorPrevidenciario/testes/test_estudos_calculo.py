@@ -337,7 +337,8 @@ def test_preview_executes_from_frozen_profile_and_cnis_snapshot(tmp_path):
     assert result["idade"][0] == 61
     assert result["vinculos_selecionados"] == 1
     assert result["tempo_dias"] > 0
-    assert any("CENÁRIO HIPOTÉTICO" in warning for warning in result["avisos"])
+    assert any("ESTUDO INDEPENDENTE" in warning for warning in result["avisos"])
+    assert any("BASES DE REFERÊNCIA" in warning for warning in result["avisos"])
     with db.connection() as conn:
         assert conn.execute(
             "SELECT COUNT(*) FROM vinculos WHERE cliente_id=?", (client_id,)
