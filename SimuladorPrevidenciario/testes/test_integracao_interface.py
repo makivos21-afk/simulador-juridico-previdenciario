@@ -1755,7 +1755,7 @@ def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadore
     assert "Pagamento: 15/02/1990" in preview
     assert "EMPRESA TESTE" in preview
     assert "CNPJ: 12.345.678/0001-95" in preview
-    assert "Período: 1990-01-01 a 1995-12-31" in preview
+    assert "Período: 01/01/1990 a 31/12/1995" in preview
     assert "Categoria: EMPREGADO" in preview
     assert "dígitos verificadores não são validados" in preview
 
