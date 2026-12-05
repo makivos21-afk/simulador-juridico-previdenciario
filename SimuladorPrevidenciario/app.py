@@ -1235,7 +1235,7 @@ class PrevidenciarioApp:
         try:
             client_id = self.db.add_client(
                 nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
-                data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
+                data_nascimento=str(iso_date_or_none(str(data.get("data_nascimento", "")), "Data de nascimento", required=True)), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 nit_pis_pasep=str(data.get("nit_pis_pasep", "")) or None,
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
@@ -1319,7 +1319,7 @@ class PrevidenciarioApp:
                     nome=str(data.get("nome", "")),
                     cpf=str(data.get("cpf", "")),
                     nit_pis_pasep=str(data.get("nit_pis_pasep", "")) or None,
-                    data_nascimento=str(data.get("data_nascimento", "")),
+                    data_nascimento=str(iso_date_or_none(str(data.get("data_nascimento", "")), "Data de nascimento", required=True)),
                     sexo=str(data.get("sexo", "NAO_INFORMADO")),
                     tipo_beneficio=str(data.get("tipo_beneficio", "NAO_INFORMADO")),
                     observacoes=str(data.get("observacoes", "")),
@@ -1395,7 +1395,7 @@ class PrevidenciarioApp:
         try:
             self.db.update_client(
                 client_id, nome=str(data.get("nome", "")), cpf=str(data.get("cpf", "")),
-                data_nascimento=str(data.get("data_nascimento", "")), sexo=str(data.get("sexo", "NAO_INFORMADO")),
+                data_nascimento=str(iso_date_or_none(str(data.get("data_nascimento", "")), "Data de nascimento", required=True)), sexo=str(data.get("sexo", "NAO_INFORMADO")),
                 nit_pis_pasep=str(data.get("nit_pis_pasep", "")) or None,
                 der=iso_date_or_none(str(data.get("der", "")), "DER"),
                 dib=iso_date_or_none(str(data.get("dib", "")), "DIB"),
@@ -4143,13 +4143,21 @@ class PrevidenciarioApp:
         assumptions.configure(state="disabled")
 
     def _run_calculation_preview(self) -> None:
+        if not self.selected_client_id:
+            pending = getattr(self, "pending_cnis_registration", None)
+            if pending:
+                self._render_calculation_result(
+                    pending["calculation"],
+                    client_id=None,
+                    extra_warnings=pending.get("warnings") or [],
+                )
+                return
+            messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de atualizar a prévia. Para analisar um CNIS antes do cadastro, use o botão específico.", parent=self.root)
+            return
         if getattr(self, "pending_cnis_registration", None):
             self.pending_cnis_registration = None
             if hasattr(self, "cnis_register_pending_button"):
                 self.cnis_register_pending_button.configure(state="disabled")
-        if not self.selected_client_id:
-            messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de atualizar a prévia. Para analisar um CNIS antes do cadastro, use o botão específico.", parent=self.root)
-            return
         try:
             result = analisar_cliente(self.db, self.selected_client_id, modo_automatico=True)
         except (ValueError, LookupError, sqlite3.Error) as exc:
