@@ -6,6 +6,7 @@ import sqlite3
 import pytest
 
 from database import Database, SCHEMA_VERSION
+from integracao_calculos import analisar_cliente
 
 
 def make_database(tmp_path):
@@ -290,3 +291,69 @@ def test_delete_study_never_deletes_its_client_or_other_studies(tmp_path):
     assert db.get_client(client_id)["nome"] == "Segurado de Teste"
     with pytest.raises(LookupError, match="Estudo de cálculo não encontrado"):
         db.delete_calculation_study(ids[0])
+
+
+def test_preview_executes_from_frozen_profile_and_cnis_snapshot(tmp_path):
+    db = make_database(tmp_path)
+    client_id = make_client(db)
+    now = db._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPRESA ANTIGA', '1990-01-01', '2000-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    snapshot = db.capture_calculation_snapshot(client_id)
+    frozen_profile = snapshot["segurado"]
+
+    # Simula revisão posterior do cadastro: estudo deve conservar o que foi capturado.
+    with db.connection() as conn:
+        conn.execute(
+            "UPDATE clientes SET data_nascimento='1999-01-01' WHERE id=?",
+            (client_id,),
+        )
+        conn.execute("DELETE FROM vinculos WHERE cliente_id=?", (client_id,))
+
+    frozen_cnis = {
+        "cliente_id": client_id,
+        "vinculos": snapshot["vinculos"],
+        "remuneracoes": snapshot["remuneracoes"],
+        "documentos_atividade_especial": snapshot["documentos_atividade_especial"],
+        "cenario": {"origem": "ESTUDO_INDEPENDENTE"},
+    }
+    result = analisar_cliente(
+        db,
+        client_id,
+        data_referencia="2026-12-05",
+        modo_automatico=True,
+        snapshot_cnis=frozen_cnis,
+        snapshot_segurado=frozen_profile,
+    )
+
+    assert result["idade"][0] == 61
+    assert result["vinculos_selecionados"] == 1
+    assert result["tempo_dias"] > 0
+    assert any("CENÁRIO HIPOTÉTICO" in warning for warning in result["avisos"])
+    with db.connection() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM vinculos WHERE cliente_id=?", (client_id,)
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT data_nascimento FROM clientes WHERE id=?", (client_id,)
+        ).fetchone()[0] == "1999-01-01"
+
+
+def test_preview_rejects_unapproved_fields_in_frozen_insured_profile(tmp_path):
+    db = make_database(tmp_path)
+    client_id = make_client(db)
+    with pytest.raises(ValueError, match="campos não permitidos"):
+        analisar_cliente(
+            db,
+            client_id,
+            data_referencia="2026-12-05",
+            snapshot_segurado={"data_nascimento": "1965-04-23", "cpf": "12345678901"},
+        )
