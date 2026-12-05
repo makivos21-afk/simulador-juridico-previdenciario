@@ -2158,8 +2158,7 @@ class PrevidenciarioApp:
             details.configure(state="disabled")
 
         tree.bind("<<TreeviewSelect>>", show_detail)
-        actions = tk.Frame(window, bg=BG)
-        actions.pack(fill="x", padx=18, pady=(0, 14))
+        actions = self._scrollable_toolbar(window, padx=18, pady=(0, 14))
         ttk.Button(
             actions, text="Exportar Excel",
             command=lambda: self._export_cnis_audit_xlsx(findings, parent=window),
@@ -2443,8 +2442,7 @@ class PrevidenciarioApp:
             except (ValueError, LookupError, sqlite3.Error) as exc:
                 messagebox.showerror("Exclusão não concluída", str(exc), parent=window)
 
-        toolbar = tk.Frame(window, bg=BG)
-        toolbar.pack(fill="x", padx=18, pady=(0, 16))
+        toolbar = self._scrollable_toolbar(window, padx=18, pady=(0, 16))
         ttk.Button(toolbar, text="Adicionar documento", command=add_document).pack(side="left")
         ttk.Button(toolbar, text="Editar selecionado", command=edit_document).pack(side="left", padx=7)
         ttk.Button(toolbar, text="Excluir registro", command=delete_document).pack(side="left")
@@ -3576,8 +3574,7 @@ class PrevidenciarioApp:
             if url:
                 webbrowser.open(url)
 
-        actions = tk.Frame(window, bg=BG)
-        actions.pack(fill="x", padx=18, pady=(0, 16))
+        actions = self._scrollable_toolbar(window, padx=18, pady=(0, 16))
         ttk.Button(actions, text="Abrir norma oficial", command=open_selected).pack(side="left")
         ttk.Button(actions, text="Ver jurisprudência", command=self._show_legal_precedents).pack(side="left", padx=(8, 0))
         ttk.Button(actions, text="Ver normas e versões", command=self._show_legal_norms).pack(side="left", padx=(8, 0))
@@ -3592,8 +3589,7 @@ class PrevidenciarioApp:
         rows = listar_normas_juridicas(self.db)
         window = tk.Toplevel(self.root)
         window.title("Normas previdenciárias e versões")
-        window.geometry("1120x620")
-        window.minsize(900, 500)
+        ajustar_janela_a_tela(window, 1120, 620, largura_minima=900, altura_minima=500)
         window.configure(bg=BG)
 
         tk.Label(
@@ -4492,8 +4488,7 @@ class PrevidenciarioApp:
                 study["snapshot_sha256"]=latest["snapshot_sha256"]
                 refresh()
 
-        bar=tk.Frame(window,bg=BG)
-        bar.pack(fill="x",padx=16,pady=(0,14))
+        bar=self._scrollable_toolbar(window,padx=16,pady=(0,14),height=42)
         ttk.Button(bar,text="Adicionar vínculo",command=lambda:edit()).pack(side="left")
         ttk.Button(bar,text="Editar selecionado",command=lambda:edit(selected()) if selected() else messagebox.showinfo("Selecione um vínculo","Escolha um vínculo.",parent=window)).pack(side="left",padx=(7,0))
         ttk.Button(bar,text="Excluir selecionado",command=delete).pack(side="left",padx=(7,0))
@@ -4655,7 +4650,7 @@ class PrevidenciarioApp:
                 study["snapshot_sha256"]=latest["snapshot_sha256"]
                 refresh()
 
-        bar=tk.Frame(window,bg=BG); bar.pack(fill="x",padx=16,pady=(0,14))
+        bar=self._scrollable_toolbar(window,padx=16,pady=(0,14),height=42)
         ttk.Button(bar,text="Adicionar remuneração",command=lambda:edit()).pack(side="left")
         ttk.Button(bar,text="Editar selecionada",command=lambda:edit(selected()) if selected() else messagebox.showinfo("Selecione uma remuneração","Escolha uma competência.",parent=window)).pack(side="left",padx=(7,0))
         ttk.Button(bar,text="Excluir selecionada",command=delete).pack(side="left",padx=(7,0))
