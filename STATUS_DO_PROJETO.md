@@ -69,3 +69,15 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - Plano técnico e etapas: `PLANO_RECONSTRUCAO_PRODUTO.md`.
 - Próxima prioridade: tornar cada cálculo um objeto independente do cadastro do segurado, com snapshot dos períodos/salários, configurações legais e memória de cálculo reproduzível.
 - Esta entrega é a estrutura inicial da reconstrução. Não transforma os módulos parciais ou planejados em cálculos homologados.
+
+
+## Estudos de cálculo independentes — nova etapa
+
+- Banco SQLite recebeu a tabela estudos_calculo (schema 13), com estudos vinculados a um segurado ou avulsos.
+- Cada estudo preserva parâmetros, data de referência, DER, versão do motor e fotografia própria dos dados previdenciários.
+- A fotografia do cliente inclui perfil previdenciário, vínculos, remunerações e documentos de atividade especial, sem duplicar CPF no snapshot.
+- A fotografia e os parâmetros recebem SHA-256; a leitura informa se os dados armazenados permanecem íntegros.
+- Alterações no cadastro após a criação não reescrevem o estudo. Excluir um estudo não exclui o segurado nem seus documentos.
+- Estudos podem ser arquivados e têm histórico de metadados e exclusão.
+- A interface permite criar estudo vinculado ou avulso, listar, inspecionar e excluir somente o estudo selecionado.
+- **Limite desta etapa:** o executor do motor sobre a fotografia independente, a edição de períodos/salários dentro do estudo e a RMI homologada ainda serão entregas posteriores. Não tratar um estudo recém-criado como cálculo concluído.
