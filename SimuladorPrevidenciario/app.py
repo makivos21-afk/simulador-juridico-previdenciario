@@ -3384,7 +3384,9 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Triagem de benefícios por incapacidade", command=self._show_benefit_intercalation).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Comparar cenários", command=self._compare_calculation_scenarios).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Projetar aposentadoria", command=self._project_retirement_scenarios).pack(side="left", padx=(8, 0))
-        if self.selected_client:
+        if getattr(self, "pending_cnis_registration", None):
+            tk.Label(toolbar, text="Prévia temporária do CNIS — pessoa ainda não cadastrada", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
+        elif self.selected_client:
             tk.Label(toolbar, text=f"Cliente: {self.selected_client['nome']}", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
 
         summary = tk.Frame(page, bg=BG)
@@ -3432,7 +3434,14 @@ class PrevidenciarioApp:
         self.calc_detail.insert("1.0", "Selecione uma regra para consultar as observações.")
         self.calc_detail.configure(state="disabled")
         self.calc_rule_objects: dict[str, Any] = {}
-        if self.selected_client_id:
+        pending_preview = getattr(self, "pending_cnis_registration", None)
+        if pending_preview:
+            self._render_calculation_result(
+                pending_preview["calculation"],
+                client_id=None,
+                extra_warnings=pending_preview.get("warnings") or [],
+            )
+        elif self.selected_client_id:
             self._run_calculation_preview()
         else:
             self.calc_warnings.configure(state="normal")
@@ -4134,6 +4143,10 @@ class PrevidenciarioApp:
         assumptions.configure(state="disabled")
 
     def _run_calculation_preview(self) -> None:
+        if getattr(self, "pending_cnis_registration", None):
+            self.pending_cnis_registration = None
+            if hasattr(self, "cnis_register_pending_button"):
+                self.cnis_register_pending_button.configure(state="disabled")
         if not self.selected_client_id:
             messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de atualizar a prévia. Para analisar um CNIS antes do cadastro, use o botão específico.", parent=self.root)
             return
@@ -4324,14 +4337,6 @@ class PrevidenciarioApp:
 
             profile["data_nascimento"] = str(birth_iso)
             profile["cpf"] = digits(profile.get("cpf"))
-            self.pending_cnis_registration = {
-                "result": parsed,
-                "suggestion": suggestion,
-                "personal": profile,
-            }
-            if getattr(self, "current_view", None) != "calculos":
-                self.show_calculos()
-            self.cnis_register_pending_button.configure(state="normal")
             warnings = [
                 "PRÉVIA ANTES DO CADASTRO: o cálculo foi feito em banco SQLite temporário local, descartado ao concluir a análise.",
                 "Nenhum cliente, vínculo, remuneração ou PDF foi gravado no banco principal. O CNIS original não foi modificado nem enviado.",
@@ -4339,11 +4344,22 @@ class PrevidenciarioApp:
                 f"Leitura temporária: {imported['vinculos_inseridos']} vínculo(s), {imported['remuneracoes_inseridas']} competência(s), {parsed.paginas} página(s).",
             ]
             warnings.extend(parsed.avisos[:8])
-            self._render_calculation_result(
-                calculation,
-                client_id=None,
-                extra_warnings=warnings,
-            )
+            self.pending_cnis_registration = {
+                "result": parsed,
+                "suggestion": suggestion,
+                "personal": profile,
+                "calculation": calculation,
+                "warnings": warnings,
+            }
+            if getattr(self, "current_view", None) != "calculos":
+                self.show_calculos()
+            else:
+                self.cnis_register_pending_button.configure(state="normal")
+                self._render_calculation_result(
+                    calculation,
+                    client_id=None,
+                    extra_warnings=warnings,
+                )
             messagebox.showinfo(
                 "Prévia CNIS calculada",
                 "A análise preliminar foi concluída sem cadastrar a pessoa no banco principal. "
