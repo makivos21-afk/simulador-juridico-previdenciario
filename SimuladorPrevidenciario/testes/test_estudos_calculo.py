@@ -531,3 +531,115 @@ def test_schema_14_backfills_version_one_for_preexisting_study(tmp_path):
     assert versions[0]["numero_versao"] == 1
     assert versions[0]["motivo"] == "MIGRACAO_SCHEMA_14"
     assert versions[0]["integridade_ok"] is True
+
+
+def test_analisar_estudo_avulso_executes_only_from_snapshot_without_client(tmp_path):
+    db = make_database(tmp_path)
+    snapshot = {
+        "formato_snapshot": 1,
+        "origem": "ESTUDO_AVULSO",
+        "cliente_id": None,
+        "capturado_em": "2026-12-05T12:00:00",
+        "segurado": {
+            "data_nascimento": "1965-04-23",
+            "sexo": "F",
+            "der": "2026-12-05",
+            "dib": None,
+            "pbc_marco": "DER",
+            "pbc_data": None,
+            "tipo_beneficio": "NAO_INFORMADO",
+            "data_fato_gerador": None,
+        },
+        "vinculos": [],
+        "remuneracoes": [],
+        "documentos_atividade_especial": [],
+    }
+    study_id = db.create_calculation_study(
+        titulo="Estudo avulso executável",
+        tipo_calculo="ESTUDO_AVULSO",
+        data_referencia="2026-12-05",
+        der="2026-12-05",
+        versao_motor="0.5.0",
+        parametros={"modo_analise_inicial": "AUTOMATICA_COM_REVISAO"},
+        snapshot=snapshot,
+    )
+    study = db.get_calculation_study(study_id)
+    frozen = study["snapshot"]
+    frozen_cnis = {
+        "cliente_id": None,
+        "vinculos": frozen["vinculos"],
+        "remuneracoes": frozen["remuneracoes"],
+        "documentos_atividade_especial": frozen["documentos_atividade_especial"],
+        "cenario": {
+            "origem": "ESTUDO_INDEPENDENTE",
+            "id_estudo": study_id,
+            "titulo": study["titulo"],
+            "snapshot_sha256": study["snapshot_sha256"],
+        },
+    }
+
+    result = analisar_cliente(
+        db,
+        None,
+        study["data_referencia"],
+        modo_automatico=True,
+        snapshot_cnis=frozen_cnis,
+        snapshot_segurado=frozen["segurado"],
+    )
+
+    assert result["data_referencia"] == "2026-12-05"
+    assert result["vinculos_selecionados"] == 0
+    assert any("ESTUDO INDEPENDENTE" in warning for warning in result["avisos"])
+    db.save_calculation_study_result(
+        study_id,
+        {
+            "status_calculo": "PRELIMINAR",
+            "resultado": {"data_referencia": result["data_referencia"]},
+            "hash_fotografia_entrada": study["snapshot_sha256"],
+        },
+        status="EM_ANALISE",
+    )
+    saved = db.get_calculation_study(study_id)
+    assert saved["resultado"]["hash_fotografia_entrada"] == study["snapshot_sha256"]
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM vinculos").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM remuneracoes").fetchone()[0] == 0
+
+
+def test_analisar_cliente_without_client_requires_frozen_profile(tmp_path):
+    db = make_database(tmp_path)
+    frozen_cnis = {
+        "cliente_id": None,
+        "vinculos": [],
+        "remuneracoes": [],
+        "documentos_atividade_especial": [],
+    }
+    with pytest.raises(ValueError, match="fotografia do segurado"):
+        analisar_cliente(
+            db,
+            None,
+            "2026-12-05",
+            modo_automatico=True,
+            snapshot_cnis=frozen_cnis,
+        )
+
+
+def test_avulso_snapshot_rejects_rows_linked_to_a_real_client(tmp_path):
+    db = make_database(tmp_path)
+    profile = {"data_nascimento": "1965-04-23", "sexo": "F"}
+    frozen_cnis = {
+        "cliente_id": None,
+        "vinculos": [{"id": -1, "cliente_id": 91, "categoria": "COMUM"}],
+        "remuneracoes": [],
+        "documentos_atividade_especial": [],
+    }
+    with pytest.raises(ValueError, match="registro associado a cliente"):
+        analisar_cliente(
+            db,
+            None,
+            "2026-12-05",
+            modo_automatico=True,
+            snapshot_cnis=frozen_cnis,
+            snapshot_segurado=profile,
+        )
