@@ -1877,3 +1877,15 @@ def test_data_brasileira_invalida_e_rejeitada() -> None:
         iso_date_or_none("31/02/1965", "Data de nascimento", required=True)
     with pytest.raises(ValueError, match="DD/MM/AAAA"):
         iso_date_or_none("1965/04/23", "Data de nascimento", required=True)
+
+
+def test_previa_cnis_exibe_datas_com_formato_brasileiro() -> None:
+    result = _cnis()
+    result.vinculos[0].data_inicio = "1990-01-01"
+    result.vinculos[0].data_fim = "1995-12-31"
+    result.remuneracoes[0].data_pagamento = "1990-02-15"
+
+    preview = cnis_import_preview_text(result)
+
+    assert "Período: 01/01/1990 a 31/12/1995" in preview
+    assert "Pagamento: 15/02/1990" in preview
