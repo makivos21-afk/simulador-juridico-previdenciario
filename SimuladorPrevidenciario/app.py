@@ -177,6 +177,8 @@ def calcular_geometria_inicial(
     altura_desejada: int = 820,
     margem_horizontal: int = 48,
     margem_vertical: int = 96,
+    largura_minima: int = 1120,
+    altura_minima: int = 700,
 ) -> tuple[int, int, int, int, int, int]:
     """Calcula tamanho e posição iniciais sem ultrapassar a área útil da tela.
 
@@ -186,11 +188,35 @@ def calcular_geometria_inicial(
     screen_height = max(480, int(altura_tela))
     width = min(int(largura_desejada), max(640, screen_width - margem_horizontal))
     height = min(int(altura_desejada), max(480, screen_height - margem_vertical))
-    min_width = min(1120, width)
-    min_height = min(700, height)
+    min_width = min(int(largura_minima), width)
+    min_height = min(int(altura_minima), height)
     x = max(0, (screen_width - width) // 2)
     y = max(0, (screen_height - height) // 2)
     return width, height, x, y, min_width, min_height
+
+
+
+def ajustar_janela_a_tela(
+    janela: tk.Misc,
+    largura: int,
+    altura: int,
+    *,
+    largura_minima: int = 850,
+    altura_minima: int = 500,
+) -> None:
+    """Limita tamanho e mínimo de uma janela auxiliar à tela disponível."""
+    window_width, window_height, x, y, min_width, min_height = (
+        calcular_geometria_inicial(
+            janela.winfo_screenwidth(),
+            janela.winfo_screenheight(),
+            largura_desejada=largura,
+            altura_desejada=altura,
+            largura_minima=largura_minima,
+            altura_minima=altura_minima,
+        )
+    )
+    janela.geometry(f"{window_width}x{window_height}+{x}+{y}")
+    janela.minsize(min_width, min_height)
 
 
 def digits(value: Optional[str]) -> str:
@@ -1997,8 +2023,7 @@ class PrevidenciarioApp:
     def _show_cnis_audit_window(self, findings: list[dict[str, Any]]) -> None:
         window = tk.Toplevel(self.root)
         window.title("Auditoria automática do CNIS")
-        window.geometry("1180x720")
-        window.minsize(940, 560)
+        ajustar_janela_a_tela(window, 1180, 720, largura_minima=940, altura_minima=560)
         window.configure(bg=BG)
 
         display_items = findings or [{
@@ -2271,8 +2296,7 @@ class PrevidenciarioApp:
 
         window = tk.Toplevel(self.root)
         window.title(f"Documentos técnicos — vínculo #{vinculo_id}")
-        window.geometry("1120x650")
-        window.minsize(900, 540)
+        ajustar_janela_a_tela(window, 1120, 650, largura_minima=900, altura_minima=540)
         window.configure(bg=BG)
 
         tk.Label(
@@ -2994,7 +3018,7 @@ class PrevidenciarioApp:
         )
         win = tk.Toplevel(self.root)
         win.title("Detalhes da importação CNIS")
-        win.geometry("760x580")
+        ajustar_janela_a_tela(win, 760, 580, largura_minima=620, altura_minima=440)
         txt = tk.Text(win, wrap="word", font=("Consolas", 9), padx=14, pady=14)
         txt.pack(fill="both", expand=True)
         txt.insert("1.0", text)
@@ -3054,7 +3078,7 @@ class PrevidenciarioApp:
 
         progress = tk.Toplevel(self.root)
         progress.title("Atualização das bases oficiais")
-        progress.geometry("520x170")
+        ajustar_janela_a_tela(progress, 520, 170, largura_minima=460, altura_minima=150)
         progress.resizable(False, False)
         progress.transient(self.root)
         progress.configure(bg=BG)
@@ -3501,8 +3525,7 @@ class PrevidenciarioApp:
         rows = listar_regras_juridicas(self.db)
         window = tk.Toplevel(self.root)
         window.title("Catálogo jurídico previdenciário")
-        window.geometry("1120x620")
-        window.minsize(900, 500)
+        ajustar_janela_a_tela(window, 1120, 620, largura_minima=900, altura_minima=500)
         window.configure(bg=BG)
 
         tk.Label(
@@ -3632,8 +3655,7 @@ class PrevidenciarioApp:
         rows = listar_jurisprudencia(self.db)
         window = tk.Toplevel(self.root)
         window.title("Jurisprudência previdenciária cadastrada")
-        window.geometry("1120x680")
-        window.minsize(900, 520)
+        ajustar_janela_a_tela(window, 1120, 680, largura_minima=900, altura_minima=520)
         window.configure(bg=BG)
 
         tk.Label(
@@ -3985,8 +4007,7 @@ class PrevidenciarioApp:
             return
         window = tk.Toplevel(self.root)
         window.title("Estudos e cálculos independentes")
-        window.geometry("1120x690")
-        window.minsize(900, 560)
+        ajustar_janela_a_tela(window, 1120, 690, largura_minima=900, altura_minima=560)
         window.configure(bg=BG)
 
         tk.Label(
@@ -4282,8 +4303,7 @@ class PrevidenciarioApp:
         rows = snapshot.setdefault("vinculos", [])
         window = tk.Toplevel(parent)
         window.title(f"Vínculos do estudo #{study_id}")
-        window.geometry("1040x600")
-        window.minsize(850, 480)
+        ajustar_janela_a_tela(window, 1040, 600, largura_minima=850, altura_minima=480)
         window.configure(bg=BG)
         tk.Label(
             window, text="Períodos e vínculos deste estudo",
@@ -4490,7 +4510,8 @@ class PrevidenciarioApp:
         rows=snapshot.setdefault("remuneracoes",[])
         window=tk.Toplevel(parent)
         window.title(f"Remunerações do estudo #{study_id}")
-        window.geometry("1060x600"); window.minsize(900,480); window.configure(bg=BG)
+        ajustar_janela_a_tela(window, 1060, 600, largura_minima=900, altura_minima=480)
+        window.configure(bg=BG)
         tk.Label(window,text="Remunerações e competências deste estudo",bg=BG,fg=TEXT,font=("Segoe UI",15,"bold")).pack(anchor="w",padx=16,pady=(14,3))
         tk.Label(window,text=("Cadastre ou corrija competências e salários nesta fotografia. "
                               "O valor é armazenado em centavos; competência usa AAAA-MM. "
@@ -4648,7 +4669,8 @@ class PrevidenciarioApp:
         except (LookupError,sqlite3.Error,ValueError,json.JSONDecodeError) as exc:
             messagebox.showerror("Histórico indisponível",str(exc),parent=parent); return
         window=tk.Toplevel(parent); window.title(f"Histórico do estudo #{study_id}")
-        window.geometry("960x560"); window.minsize(800,440); window.configure(bg=BG)
+        ajustar_janela_a_tela(window, 960, 560, largura_minima=800, altura_minima=440)
+        window.configure(bg=BG)
         tk.Label(window,text=f"Histórico de versões — estudo #{study_id}",bg=BG,fg=TEXT,font=("Segoe UI",15,"bold")).pack(anchor="w",padx=16,pady=(14,4))
         tk.Label(window,text="Cada salvamento cria uma fotografia imutável. Versões anteriores permanecem guardadas para auditoria.",bg=BG,fg=MUTED,font=("Segoe UI",9)).pack(anchor="w",padx=16,pady=(0,10))
         frame=tk.Frame(window,bg=PANEL,highlightbackground=BORDER,highlightthickness=1); frame.pack(fill="both",expand=True,padx=16,pady=(0,10))
@@ -4870,8 +4892,7 @@ class PrevidenciarioApp:
 
         result_window = tk.Toplevel(self.root)
         result_window.title("Comparação — CNIS original x hipótese do advogado")
-        result_window.geometry("1050x700")
-        result_window.minsize(860, 560)
+        ajustar_janela_a_tela(result_window, 1050, 700, largura_minima=860, altura_minima=560)
         result_window.configure(bg=BG)
         tk.Label(
             result_window,
@@ -5009,8 +5030,7 @@ class PrevidenciarioApp:
 
         window = tk.Toplevel(self.root)
         window.title("Comparação de cenários previdenciários")
-        window.geometry("1120x700")
-        window.minsize(900, 560)
+        ajustar_janela_a_tela(window, 1120, 700, largura_minima=900, altura_minima=560)
         window.configure(bg=BG)
         tk.Label(
             window,
@@ -5215,8 +5235,7 @@ class PrevidenciarioApp:
 
         window = tk.Toplevel(self.root)
         window.title("Projeção de aposentadoria — cenários hipotéticos")
-        window.geometry("1240x760")
-        window.minsize(980, 620)
+        ajustar_janela_a_tela(window, 1240, 760, largura_minima=980, altura_minima=620)
         window.configure(bg=BG)
         tk.Label(
             window,
@@ -5790,8 +5809,7 @@ class PrevidenciarioApp:
 
         window = tk.Toplevel(self.root)
         window.title("Histórico de planejamentos")
-        window.geometry("980x620")
-        window.minsize(780, 480)
+        ajustar_janela_a_tela(window, 980, 620, largura_minima=780, altura_minima=480)
         window.configure(bg=BG)
         tk.Label(
             window, text=f"Versões salvas — {history_client_name}",
@@ -5965,8 +5983,7 @@ class PrevidenciarioApp:
         periods = result.get("periodos_nao_urbanos", [])
         window = tk.Toplevel(self.root)
         window.title("Triagem de benefícios por incapacidade e períodos especiais")
-        window.geometry("1080x680")
-        window.minsize(850, 500)
+        ajustar_janela_a_tela(window, 1080, 680, largura_minima=850, altura_minima=500)
         window.configure(bg=BG)
 
         tk.Label(
