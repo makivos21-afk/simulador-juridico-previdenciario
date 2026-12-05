@@ -1087,6 +1087,26 @@ class PrevidenciarioApp:
         self.content_canvas.bind("<Configure>", resize_content_host)
         self.content_canvas.pack(side="left", fill="both", expand=True)
 
+        def scroll_page_wheel(event: Any) -> Optional[str]:
+            target = self.root.winfo_containing(event.x_root, event.y_root)
+            widget = target
+            while widget is not None:
+                # As listas e caixas de texto mantêm a própria rolagem.
+                if isinstance(widget, (ttk.Treeview, tk.Text, tk.Listbox)):
+                    return None
+                if widget is self.content_host:
+                    delta = int(getattr(event, "delta", 0) or 0)
+                    button = getattr(event, "num", None)
+                    direction = -1 if delta > 0 or button == 4 else 1
+                    self.content_canvas.yview_scroll(direction * 3, "units")
+                    return "break"
+                widget = getattr(widget, "master", None)
+            return None
+
+        self.root.bind_all("<MouseWheel>", scroll_page_wheel, add="+")
+        self.root.bind_all("<Button-4>", scroll_page_wheel, add="+")
+        self.root.bind_all("<Button-5>", scroll_page_wheel, add="+")
+
     def _select_first_client(self) -> None:
         clients = self.db.list_clients()
         if clients:
