@@ -4017,6 +4017,93 @@ class PrevidenciarioApp:
             detail.insert("1.0", "\n".join(lines))
             detail.configure(state="disabled")
 
+        def execute_selected() -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showinfo(
+                    "Selecione um estudo",
+                    "Escolha um estudo vinculado a um cliente para executar a prévia.",
+                    parent=window,
+                )
+                return
+            study_id = int(selection[0])
+            item = by_id.get(selection[0])
+            if not item:
+                return
+            if not item.get("snapshot_integrity_ok"):
+                messagebox.showerror(
+                    "Fotografia divergente",
+                    "O SHA-256 da fotografia não confere. O estudo foi bloqueado para evitar "
+                    "cálculo com dados alterados.",
+                    parent=window,
+                )
+                return
+            client_id = item.get("cliente_id")
+            if client_id is None:
+                messagebox.showinfo(
+                    "Estudo avulso",
+                    "Este estudo ainda não está associado a um cadastro e não possui editor interno "
+                    "de vínculos/salários. A execução de estudos avulsos será liberada depois da "
+                    "edição de períodos e remunerações dentro do próprio estudo.",
+                    parent=window,
+                )
+                return
+
+            snapshot = item["snapshot"]
+            frozen_profile = snapshot.get("segurado") or {}
+            frozen_cnis = {
+                "cliente_id": int(client_id),
+                "vinculos": list(snapshot.get("vinculos") or []),
+                "remuneracoes": list(snapshot.get("remuneracoes") or []),
+                "documentos_atividade_especial": list(
+                    snapshot.get("documentos_atividade_especial") or []
+                ),
+                "cenario": {
+                    "id_estudo": study_id,
+                    "titulo": item["titulo"],
+                    "snapshot_sha256": item["snapshot_sha256"],
+                },
+            }
+            try:
+                result = analisar_cliente(
+                    self.db,
+                    int(client_id),
+                    str(item["data_referencia"]),
+                    modo_automatico=True,
+                    snapshot_cnis=frozen_cnis,
+                    snapshot_segurado=frozen_profile,
+                )
+                stored_result = montar_snapshot_calculo(result)
+                stored_result["id_estudo"] = study_id
+                stored_result["hash_fotografia_entrada"] = item["snapshot_sha256"]
+                stored_result["natureza_resultado"] = "PREVIA_AUTOMATICA_INDEPENDENTE"
+                self.db.save_calculation_study_result(
+                    study_id,
+                    stored_result,
+                    status="EM_ANALISE",
+                )
+            except (ValueError, LookupError, sqlite3.Error, TypeError) as exc:
+                messagebox.showerror(
+                    "Prévia não executada",
+                    f"O estudo foi preservado e nenhum dado original foi alterado.\n\n"
+                    f"{type(exc).__name__}: {exc}",
+                    parent=window,
+                )
+                return
+
+            self._set_client(int(client_id))
+            window.destroy()
+            self.navigate("calculos")
+            self._render_calculation_result(result, client_id=int(client_id))
+            messagebox.showinfo(
+                "Prévia do estudo salva",
+                f"A prévia preliminar do estudo #{study_id} foi executada usando a fotografia "
+                "congelada, não as remunerações atuais do cadastro.\n\n"
+                "O resultado permanece em análise. A RMI não é liberada por este fluxo e "
+                "depende da homologação específica da modalidade.",
+                parent=self.root,
+            )
+
         def delete_selected() -> None:
             selection = tree.selection()
             if not selection:
@@ -4047,6 +4134,10 @@ class PrevidenciarioApp:
         tree.tag_configure("bad", background="#FDECEC")
         actions = tk.Frame(window, bg=BG)
         actions.pack(fill="x", padx=18, pady=(0, 16))
+        ttk.Button(
+            actions, text="Executar prévia do estudo",
+            command=execute_selected,
+        ).pack(side="left")
         ttk.Button(
             actions, text="Excluir estudo selecionado",
             command=delete_selected,
