@@ -1041,8 +1041,51 @@ class PrevidenciarioApp:
             command=self._choose_client,
         ).pack(side="right")
 
-        self.content_host = tk.Frame(right, bg=BG)
-        self.content_host.grid(row=1, column=0, sticky="nsew")
+        content_viewport = tk.Frame(right, bg=BG)
+        content_viewport.grid(row=1, column=0, sticky="nsew")
+
+        self.content_canvas = tk.Canvas(
+            content_viewport,
+            bg=BG,
+            highlightthickness=0,
+            bd=0,
+            yscrollincrement=32,
+        )
+        self.content_scrollbar = ttk.Scrollbar(
+            content_viewport,
+            orient="vertical",
+            command=self.content_canvas.yview,
+        )
+        self.content_canvas.configure(yscrollcommand=self.content_scrollbar.set)
+        self.content_host = tk.Frame(self.content_canvas, bg=BG)
+        self._content_canvas_window = self.content_canvas.create_window(
+            (0, 0),
+            window=self.content_host,
+            anchor="nw",
+        )
+
+        def refresh_content_scroll(_event: Any = None) -> None:
+            bounds = self.content_canvas.bbox("all")
+            self.content_canvas.configure(scrollregion=bounds or (0, 0, 0, 0))
+            needs_scroll = bool(
+                bounds and bounds[3] > self.content_canvas.winfo_height() + 2
+            )
+            if needs_scroll and self.content_scrollbar.winfo_manager() != "pack":
+                self.content_scrollbar.pack(side="right", fill="y")
+            elif not needs_scroll and self.content_scrollbar.winfo_manager() == "pack":
+                self.content_scrollbar.pack_forget()
+                self.content_canvas.yview_moveto(0)
+
+        def resize_content_host(event: Any) -> None:
+            self.content_canvas.itemconfigure(
+                self._content_canvas_window,
+                width=event.width,
+            )
+            refresh_content_scroll()
+
+        self.content_host.bind("<Configure>", refresh_content_scroll)
+        self.content_canvas.bind("<Configure>", resize_content_host)
+        self.content_canvas.pack(side="left", fill="both", expand=True)
 
     def _select_first_client(self) -> None:
         clients = self.db.list_clients()
