@@ -14,6 +14,7 @@ import json
 
 VERSAO_MOTOR = "0.5.0"
 REFORMA = date(2019, 11, 13)
+DATA_LIMITE_CONVERSAO_ESPECIAL = date(2019, 11, 13)
 
 @dataclass
 class Periodo:
@@ -133,12 +134,12 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
             continue
 
         if converter_especial and periodo.categoria == "ESPECIAL" and periodo.especial_grau == 25:
-            fim_convertivel = min(fim, REFORMA - timedelta(days=1))
+            fim_convertivel = min(fim, DATA_LIMITE_CONVERSAO_ESPECIAL)
             if inicio <= fim_convertivel:
                 multiplicador = Decimal("1.4") if sexo_limpo == "M" else Decimal("1.2")
                 adicionar_intervalo(inicio, fim_convertivel, multiplicador)
 
-            inicio_pos_reforma = max(inicio, REFORMA)
+            inicio_pos_reforma = max(inicio, DATA_LIMITE_CONVERSAO_ESPECIAL + timedelta(days=1))
             if inicio_pos_reforma <= fim:
                 adicionar_intervalo(inicio_pos_reforma, fim, Decimal("1"))
         else:
