@@ -54,7 +54,7 @@ def test_relatorio_pdf_auditoria_cnis_contem_resumo_detalhes_e_rastreabilidade(t
     assert "Página do Anexo V" in output
     assert "07/2018 remuneração informada após o desligamento" in output
     assert "Portaria DIRBEN/INSS nº 990/2022" in output
-    assert "não altera o CNIS" in output.lower()
+    assert "não altera o cnis" in output.lower()
     assert findings == before
 
 
