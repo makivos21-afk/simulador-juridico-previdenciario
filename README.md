@@ -2,47 +2,55 @@
 
 Aplicativo desktop local para organizar CNIS, revisar dados contributivos e apoiar a análise previdenciária do RGPS.
 
-> **Versão publicada de desenvolvimento:** 0.9.13-dev (03/12/2026). É uma pré-versão; funcionalidades e estimativas ainda dependem de revisão documental e homologação jurídica e matemática.
+> **Versão de desenvolvimento publicada:** [v0.9.13-dev-ba1182c](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c), de 05/12/2026. É uma pré-versão: resultados e funcionalidades dependem de conferência documental e homologação jurídica e matemática.
 
-## O que o aplicativo já oferece
+## Funcionalidades disponíveis
 
-- Cadastro local de clientes, vínculos, remunerações, documentos e planejamentos.
-- Leitura de CNIS em PDF pesquisável, digitalizado ou misto, com OCR local em português. O documento original e os dados de origem são preservados.
-- Revisão de vínculos, competências, salários, categorias, alíquotas e indicadores, sem inventar valores que não estejam legíveis.
-- Auditoria de inconsistências do CNIS, associação de remunerações, datas, salários ausentes ou conflitantes e indicadores conhecidos; exportação dos achados em CSV/XLSX.
-- Prévia de idade, tempo, carência e regras urbanas gerais, com alertas e bloqueios quando faltam dados.
-- Comparação de cenários por datas de referência e histórico de versões do planejamento.
-- Primeira camada de projeção futura para contribuição normal de 20% de contribuinte individual ou facultativo, nas regras urbanas gerais disponíveis.
-- Importação controlada de séries oficiais de INPC, salário mínimo, teto RGPS e fatores de atualização MPS por mês de referência.
-- Triagem documental para atividade especial, rural, professor, PcD e benefícios por incapacidade.
-- Relatórios PDF, backup completo e restauração assistida.
+### CNIS e cadastro
+- Leitura local de CNIS em PDF pesquisável, digitalizado ou misto, com OCR local em português.
+- Extração estruturada de dados do segurado, vínculos, empregadores e identificadores, remunerações por competência e indicadores identificados.
+- Leitura de tabelas com blocos de competências lado a lado, associação contextual/posicional de indicadores e preservação de códigos desconhecidos ou ambíguos para revisão.
+- Preservação do PDF original, hash, páginas e origem dos dados importados.
+- Auditoria de datas, vínculos, competências, salários ausentes ou conflitantes, concomitância, indicadores conhecidos e pendências; exportação dos achados em CSV/XLSX.
+- Pré-análise do CNIS antes do cadastro definitivo. O usuário pode conferir os dados e a simulação preliminar, navegar entre telas e só depois escolher **Cadastrar pessoa e importar CNIS**. Cancelar a pré-análise não deve criar o cadastro no banco principal.
+- Datas de dia no padrão brasileiro **DD/MM/AAAA** nas telas; competências mensais permanecem em **AAAA-MM**. O banco mantém datas normalizadas em ISO.
+
+A extração automática não inventa salários nem transforma indicador desconhecido em conclusão jurídica. Dados com baixa confiança, divergência ou pendência bloqueante ficam fora da prévia automática e são apresentados para conferência.
+
+### Cálculos e planejamento
+- Análise preliminar de idade, tempo, carência e regras urbanas gerais implementadas, com requisitos atendidos, faltantes e alertas.
+- Comparação de cenários e histórico de planejamentos com versões imutáveis.
+- Projeção futura mês a mês com opções de contribuição de **5%, 11% e 20%**, sujeitas às declarações e restrições do respectivo enquadramento. Os modos reduzidos não devem ser escolhidos sem confirmar os requisitos legais do contribuinte.
+- Estimativa do custo de contribuição e comparador por datas e resultados projetados, sem gravar contribuições futuras no CNIS real.
+- Organização documental e triagem para atividade especial, rural, professor, PcD e benefícios por incapacidade.
+- Relatórios PDF com memória, premissas e pendências.
+- Importação controlada de séries oficiais de INPC, salário mínimo, teto do RGPS e fatores de atualização MPS por mês de referência.
 
 ## Limites importantes
 
-O aplicativo é uma ferramenta de organização, auditoria e simulação. Não concede benefício nem substitui a análise profissional ou o cálculo oficial do INSS.
+O aplicativo é uma ferramenta de organização, auditoria e simulação. Não concede benefício, não substitui a prova documental, a análise do advogado nem a decisão do INSS.
 
-A RMI ainda não está homologada como cálculo profissional definitivo para todos os cenários. A disponibilidade de estimativas depende da cobertura das bases oficiais, do marco legal correto e da validação de cada hipótese. Atividade especial, rural, professor, PcD e incapacidade possuem triagem documental, mas não devem ser tratados como módulos completos de cálculo. A projeção futura atual não simula ainda os planos de 5%/11% nem contribuições de empregado.
+A pré-análise do CNIS é preliminar. A confiança técnica da extração não comprova a exatidão jurídica dos vínculos ou contribuições; o documento original deve ser conferido. Registros com baixa confiança ou pendências bloqueantes não são promovidos automaticamente a dados válidos.
+
+A RMI **não está homologada como cálculo profissional definitivo para todos os cenários**. O resultado depende da completude dos salários, do enquadramento, do marco temporal do PBC, das bases oficiais aplicáveis, das regras e dos arredondamentos. Atividade especial, rural/híbrida, professor, PcD e incapacidade contam com triagem e organização documental, mas não devem ser tratados como módulos completos de reconhecimento de tempo, carência e RMI. A projeção futura não substitui validação individual de categoria, complementação, agrupamento ou recolhimentos em atraso.
 
 ## Instalação Windows
 
-O instalador é gerado pelo fluxo existente de PyInstaller e Inno Setup. A versão publicada está na [página de Releases](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases). O teste automatizado mais recente da versão principal compilou o EXE, instalou o aplicativo, verificou registro e atalhos e concluiu a desinstalação preservando os dados de teste.
+O instalador EXE está na [página de Releases](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases), incluindo a [versão v0.9.13-dev-ba1182c](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c).
 
-Os dados do escritório ficam fora da pasta de instalação. A desinstalação preserva banco, documentos e backups por padrão; a remoção desses dados exige confirmações explícitas.
+O fluxo de CI dessa versão compilou o instalador e passou pelo teste automatizado de instalação e desinstalação. Isso valida o pacote e o fluxo automatizado testado; não substitui a conferência visual e funcional em Windows limpo. A desinstalação deve preservar banco, documentos e backups por padrão; apagar esses dados exige confirmação explícita.
 
-## Validação automatizada mais recente da versão principal
+## Validação automatizada da versão publicada
 
-- **Python 3.12:** 316 testes aprovados e 2 avisos — [execução 47173255544](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47173255544).
-- **Windows:** compilação do EXE e smoke test de instalação/desinstalação aprovados — [execução 47173255548](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47173255548).
-- **Pacote de bases oficiais:** geração e validação dos dados concluídas, mas o upload falhou porque a cota de armazenamento de artefatos do GitHub Actions foi atingida — [execução 47173255449](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47173255449). A retenção e as cópias redundantes estão sendo reduzidas.
+- **Python 3.12:** 431 testes aprovados, 2 avisos — [execução 47459967117](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47459967117).
+- **Windows:** compilação do EXE, teste de instalação e desinstalação aprovados — [execução 47459966980](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47459966980).
 
-A aprovação dos testes automatizados não equivale à homologação jurídica ou matemática de todos os cálculos.
+Os testes automatizados aprovados não equivalem à homologação jurídica ou matemática de todos os cálculos.
 
-## Privacidade
+## Privacidade e segurança
 
-CNIS reais, CPF, dados pessoais, banco SQLite, documentos de clientes e backups não devem ser enviados ao repositório. Os testes automatizados devem usar dados sintéticos ou devidamente anonimizados. A leitura e o armazenamento ordinário do CNIS são locais; não envie documentos de clientes para serviços externos.
+CNIS reais, CPF, nomes, NIT, banco SQLite, documentos de clientes e backups não devem ser enviados ao repositório. Os testes usam dados sintéticos ou anonimizados. A leitura e o armazenamento ordinário do CNIS são locais; documentos de clientes não devem ser enviados a serviços externos.
 
 ## Desenvolvimento
 
-Requisitos de desenvolvimento: Python 3.12 ou superior. Dependências em `SimuladorPrevidenciario/requirements.txt`.
-
-Consulte [STATUS_DO_PROJETO.md](STATUS_DO_PROJETO.md) para o estado das funcionalidades, validações e pendências. Consulte [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para fontes e formatos das séries oficiais.
+Requisitos de desenvolvimento e dependências estão em `SimuladorPrevidenciario/requirements.txt`. Consulte [STATUS_DO_PROJETO.md](STATUS_DO_PROJETO.md) para funcionalidades, validações e pendências, e [GUIA_DE_BASES_OFICIAIS.md](GUIA_DE_BASES_OFICIAIS.md) para fontes e formatos das séries oficiais.
