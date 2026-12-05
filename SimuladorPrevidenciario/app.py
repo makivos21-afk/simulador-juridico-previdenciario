@@ -4059,6 +4059,7 @@ class PrevidenciarioApp:
                     snapshot.get("documentos_atividade_especial") or []
                 ),
                 "cenario": {
+                    "origem": "ESTUDO_INDEPENDENTE",
                     "id_estudo": study_id,
                     "titulo": item["titulo"],
                     "snapshot_sha256": item["snapshot_sha256"],
