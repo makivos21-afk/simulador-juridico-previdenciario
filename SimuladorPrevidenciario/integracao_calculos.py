@@ -1051,7 +1051,7 @@ def _auto_cnis_record_allowed(
 
 def analisar_cliente(
     database: Database,
-    client_id: int,
+    client_id: int | None,
     data_referencia: str | None = None,
     *,
     modo_automatico: bool = False,
@@ -1059,9 +1059,18 @@ def analisar_cliente(
     snapshot_cnis: dict[str, Any] | None = None,
     snapshot_segurado: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    client = database.get_client(client_id)
-    if not client:
-        raise LookupError("Cliente não encontrado.")
+    # Estudos avulsos executam diretamente sobre a fotografia versionada.
+    # Não é criado cliente temporário nem inserida identidade fictícia no banco.
+    if client_id is None:
+        if snapshot_cnis is None or snapshot_segurado is None:
+            raise ValueError(
+                "A execução sem cadastro exige fotografia explícita do segurado e do CNIS."
+            )
+        client: dict[str, Any] = {}
+    else:
+        client = database.get_client(int(client_id))
+        if not client:
+            raise LookupError("Cliente não encontrado.")
     if snapshot_segurado is not None:
         if not isinstance(snapshot_segurado, dict):
             raise TypeError("A fotografia do segurado deve ser um objeto.")
@@ -1084,8 +1093,12 @@ def analisar_cliente(
             if frozen_profile.get(field):
                 date.fromisoformat(str(frozen_profile[field]))
         client = frozen_profile
+    if not client.get("data_nascimento"):
+        raise ValueError("Informe a data de nascimento na fotografia antes de executar a prévia.")
     if client["sexo"] not in {"M", "F"}:
-        raise ValueError("Informe o sexo cadastrado como M ou F antes de avaliar regras que dependem desse dado.")
+        raise ValueError(
+            "Informe o sexo como M ou F na fotografia antes de avaliar regras que dependem desse dado."
+        )
 
     referencia = data_referencia or client.get("der") or date.today().isoformat()
     date.fromisoformat(referencia)
@@ -1153,21 +1166,30 @@ def analisar_cliente(
     if snapshot_cnis is not None:
         if not isinstance(snapshot_cnis, dict):
             raise TypeError("O snapshot hipotético do CNIS deve ser um dicionário.")
-        if int(snapshot_cnis.get("cliente_id") or 0) != int(client_id):
+        expected_client_id = int(client_id) if client_id is not None else None
+        snapshot_client_id = snapshot_cnis.get("cliente_id")
+        if expected_client_id is None:
+            if snapshot_client_id not in (None, ""):
+                raise ValueError("O snapshot de estudo avulso não pode conter identificador de cliente.")
+        elif int(snapshot_client_id or 0) != expected_client_id:
             raise ValueError("O snapshot hipotético pertence a outro cliente.")
         if not isinstance(snapshot_cnis.get("vinculos"), list) or not isinstance(snapshot_cnis.get("remuneracoes"), list):
             raise ValueError("O snapshot hipotético precisa conter listas de vínculos e remunerações.")
         all_links = [dict(item) for item in snapshot_cnis["vinculos"]]
         all_salaries = [dict(item) for item in snapshot_cnis["remuneracoes"]]
         for item in all_links + all_salaries:
-            if int(item.get("cliente_id") or 0) != int(client_id):
+            record_client_id = item.get("cliente_id")
+            if expected_client_id is None:
+                if record_client_id not in (None, ""):
+                    raise ValueError("O snapshot avulso contém registro associado a um cliente.")
+            elif int(record_client_id or 0) != expected_client_id:
                 raise ValueError("O snapshot contém registro associado a outro cliente.")
         cenario_metadata = snapshot_cnis.get("cenario")
         if isinstance(cenario_metadata, dict) and cenario_metadata.get("origem") == "ESTUDO_INDEPENDENTE":
             warnings.append(
                 "ESTUDO INDEPENDENTE: esta prévia utiliza a fotografia congelada de perfil, "
-                "vínculos, remunerações e documentos capturada ao criar o estudo. O cadastro "
-                "e o CNIS originais não foram alterados."
+                "vínculos, remunerações e documentos capturada ao criar o estudo. O cadastro, "
+                "quando existente, e o CNIS original não foram alterados; nenhum cadastro fictício foi criado."
             )
             warnings.append(
                 "BASES DE REFERÊNCIA: salário mínimo, teto RGPS, fatores MPS e regras locais "
@@ -1201,15 +1223,17 @@ def analisar_cliente(
                         "A fotografia contém documento técnico sem vínculo correspondente."
                     )
                 document["link_id"] = int(link_id)
-        else:
+        elif client_id is not None:
             special_document_rows = [dict(r) for r in conn.execute(
                 """SELECT d.*, v.id AS link_id
                    FROM documentos_atividade_especial d
                    JOIN vinculos v ON v.id=d.vinculo_id
                    WHERE v.cliente_id=?
                    ORDER BY v.data_inicio, v.id, d.periodo_inicio, d.id""",
-                (client_id,),
+                (int(client_id),),
             ).fetchall()]
+        else:
+            special_document_rows = []
         minimum_rows = conn.execute("SELECT competencia, valor_centavos FROM salario_minimo").fetchall()
         ceiling_rows = conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
         correction_rows = conn.execute(
