@@ -1212,7 +1212,7 @@ def analisar_cliente(
             all_salaries = [dict(r) for r in conn.execute(
                 "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (client_id,)
             ).fetchall()]
-        if snapshot_cnis is not None:
+        if snapshot_cnis is not None and "documentos_atividade_especial" in snapshot_cnis:
             special_document_rows = [
                 dict(item) for item in (snapshot_cnis.get("documentos_atividade_especial") or [])
             ]
@@ -1224,9 +1224,13 @@ def analisar_cliente(
                         "A fotografia contém documento técnico sem vínculo correspondente."
                     )
                 document["link_id"] = int(link_id)
+        elif client_id is None:
+            # Estudo avulso não consulta documentos do cadastro: usa a lista local da
+            # fotografia; quando ela não existe, a lista permanece vazia.
+            special_document_rows = []
         else:
-            if client_id is None:
-                raise ValueError("Estudo avulso precisa manter os documentos técnicos na própria fotografia.")
+            # Mantém compatibilidade com cenários hipotéticos vinculados que omitem
+            # a lista documental e usam os documentos já cadastrados para a análise.
             special_document_rows = [dict(r) for r in conn.execute(
                 """SELECT d.*, v.id AS link_id
                    FROM documentos_atividade_especial d
