@@ -4303,7 +4303,7 @@ class PrevidenciarioApp:
 
                 used_cpfs = {digits(client.get("cpf")) for client in preview_db.list_clients()}
                 temporary_cpf = next(
-                    (f"{number:011d}" for number in range(1, 100000000000) if f"{number:011d}" not in used_cpfs),
+                    (f"{number:011d}" for number in range(1, 1000000) if f"{number:011d}" not in used_cpfs),
                     None,
                 )
                 if temporary_cpf is None:
@@ -4355,7 +4355,7 @@ class PrevidenciarioApp:
         except Exception as exc:
             messagebox.showerror(
                 "Erro inesperado na prévia do CNIS",
-                f"A prévia não foi concluída. Nenhum cadastro definitivo foi criado.\\n\\n{type(exc).__name__}: {exc}",
+                f"A prévia não foi concluída. Nenhum cadastro definitivo foi criado.\n\n{type(exc).__name__}: {exc}",
                 parent=self.root,
             )
 
@@ -4379,7 +4379,7 @@ class PrevidenciarioApp:
             existing = matches[0]
             use_existing = messagebox.askyesno(
                 "CPF já cadastrado",
-                f"O CPF {self._mask_cpf(extracted_cpf)} já pertence a {existing['nome']} (ID {existing['id']}).\\n\\n"
+                f"O CPF {self._mask_cpf(extracted_cpf)} já pertence a {existing['nome']} (ID {existing['id']}).\n\n"
                 "Importar o CNIS nesse cadastro? Os dados pessoais existentes não serão substituídos.",
                 parent=self.root,
             )
@@ -4438,7 +4438,7 @@ class PrevidenciarioApp:
         except Exception as exc:
             messagebox.showerror(
                 "Cadastro criado; CNIS não importado",
-                f"O cadastro foi preservado, mas a importação deve ser repetida.\\n\\n{type(exc).__name__}: {exc}",
+                f"O cadastro foi preservado, mas a importação deve ser repetida.\n\n{type(exc).__name__}: {exc}",
                 parent=self.root,
             )
             self._set_client(client_id)
@@ -4450,8 +4450,8 @@ class PrevidenciarioApp:
         self.last_calculation_client_id = None
         messagebox.showinfo(
             "Cadastro concluído",
-            f"Pessoa cadastrada e CNIS importado.\\nVínculos: {imported['vinculos_inseridos']}\\n"
-            f"Competências: {imported['remuneracoes_inseridas']}\\n\\n"
+            f"Pessoa cadastrada e CNIS importado.\nVínculos: {imported['vinculos_inseridos']}\n"
+            f"Competências: {imported['remuneracoes_inseridas']}\n\n"
             "Os registros continuam pendentes de revisão; a prévia não substitui a conferência do documento original.",
             parent=self.root,
         )
