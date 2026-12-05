@@ -1160,6 +1160,8 @@ class PrevidenciarioApp:
         if self.content:
             self.content.destroy()
         self.content = tk.Frame(self.content_host, bg=BG)
+        if hasattr(self, "content_canvas"):
+            self.content_canvas.yview_moveto(0)
         compact = self.root.winfo_width() < 1200 or self.root.winfo_height() < 760
         self.content.pack(
             fill="both",
