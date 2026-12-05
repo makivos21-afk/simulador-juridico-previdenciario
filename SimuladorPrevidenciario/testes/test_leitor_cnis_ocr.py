@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import fitz
+import pymupdf
 
 import leitor_cnis
 
@@ -45,7 +45,7 @@ def test_formata_ocr_agrupando_linhas_e_rejeitando_confianca_baixa() -> None:
 
 def test_pdf_digital_nao_invoca_ocr(tmp_path: Path, monkeypatch) -> None:
     pdf_path = tmp_path / "cnis-digital.pdf"
-    document = fitz.open()
+    document = pymupdf.open()
     page = document.new_page()
     page.insert_text(
         (40, 50),
@@ -71,7 +71,7 @@ def test_pdf_digital_nao_invoca_ocr(tmp_path: Path, monkeypatch) -> None:
 
 def test_pdf_digitalizado_usa_ocr_e_registra_linhas_rejeitadas(tmp_path: Path, monkeypatch) -> None:
     pdf_path = tmp_path / "cnis-digitalizado.pdf"
-    document = fitz.open()
+    document = pymupdf.open()
     document.new_page()
     document.save(pdf_path)
     document.close()
@@ -159,7 +159,7 @@ def test_pdf_misto_com_texto_parcial_e_imagem_de_fundo_tambem_usa_ocr(tmp_path: 
     buffer = BytesIO()
     Image.new("RGB", (600, 800), "white").save(buffer, format="PNG")
 
-    document = fitz.open()
+    document = pymupdf.open()
     page = document.new_page()
     page.insert_image(page.rect, stream=buffer.getvalue())
     page.insert_text(
@@ -191,7 +191,7 @@ def test_pdf_misto_com_texto_parcial_e_imagem_de_fundo_tambem_usa_ocr(tmp_path: 
 
 def test_dados_de_pagina_ocr_nunca_recebem_confianca_alta(tmp_path: Path, monkeypatch) -> None:
     pdf_path = tmp_path / "cnis-ocr-confianca.pdf"
-    document = fitz.open()
+    document = pymupdf.open()
     document.new_page()
     document.save(pdf_path)
     document.close()
@@ -226,7 +226,7 @@ def test_pdf_misto_registra_ocr_solicitado_quando_motor_falha(tmp_path: Path, mo
     buffer = BytesIO()
     Image.new("RGB", (600, 800), "white").save(buffer, format="PNG")
 
-    document = fitz.open()
+    document = pymupdf.open()
     page = document.new_page()
     page.insert_image(page.rect, stream=buffer.getvalue())
     page.insert_text(

@@ -239,7 +239,7 @@ def test_backup_database_cria_copia_sqlite_consistente(tmp_path: Path) -> None:
 
 
 def test_relatorio_pdf_preliminar_e_exportado_com_alerta_de_rmi(tmp_path: Path) -> None:
-    import fitz
+    import pymupdf
     from gerador_pdf import gerar_relatorio_previdenciario
 
     db = Database(tmp_path / "simulador.sqlite3")
@@ -254,7 +254,7 @@ def test_relatorio_pdf_preliminar_e_exportado_com_alerta_de_rmi(tmp_path: Path) 
     output = gerar_relatorio_previdenciario(db, client_id, tmp_path / "relatorio.pdf")
     assert output.exists()
     assert output.read_bytes().startswith(b"%PDF-")
-    with fitz.open(output) as pdf:
+    with pymupdf.open(output) as pdf:
         content = "\\n".join(page.get_text() for page in pdf)
     assert "Relatório preliminar" in content
     assert "61 anos, 8 meses e 9 dias" in content
@@ -640,7 +640,7 @@ def test_status_ocr_distingue_sucesso_falha_e_nao_necessario() -> None:
     ) == "OCR concluído nas páginas 2; não concluído nas páginas 3. Confira os avisos."
 
 def test_relatorio_pdf_exibe_memoria_mensal_da_media(monkeypatch, tmp_path: Path) -> None:
-    import fitz
+    import pymupdf
     import gerador_pdf
 
     db = Database(tmp_path / "memoria.sqlite3")
@@ -697,7 +697,7 @@ def test_relatorio_pdf_exibe_memoria_mensal_da_media(monkeypatch, tmp_path: Path
         db, client_id, tmp_path / "relatorio-memoria.pdf"
     )
 
-    with fitz.open(output) as pdf:
+    with pymupdf.open(output) as pdf:
         content = "\n".join(page.get_text() for page in pdf)
     assert "2020-01" in content
     assert "2020-02" in content
@@ -950,7 +950,7 @@ def test_migracao_e_cadastro_preservam_especie_e_data_do_fato_gerador(tmp_path: 
     assert db.get_client(client_id)["tipo_beneficio"] == "APOSENTADORIA_INCAPACIDADE_PERMANENTE"
 
 def test_relatorio_pdf_exibe_status_do_divisor_minimo_108(tmp_path: Path) -> None:
-    import fitz
+    import pymupdf
     from database import Database
     from gerador_pdf import gerar_relatorio_previdenciario
 
@@ -978,7 +978,7 @@ def test_relatorio_pdf_exibe_status_do_divisor_minimo_108(tmp_path: Path) -> Non
 
     output = tmp_path / "relatorio-divisor108.pdf"
     gerar_relatorio_previdenciario(db, client_id, output)
-    with fitz.open(output) as document:
+    with pymupdf.open(output) as document:
         content = "\n".join(page.get_text() for page in document)
 
     assert "Divisor mínimo de 108 meses: APLICAVEL" in content
@@ -1158,7 +1158,7 @@ def test_integracao_nao_usa_der_como_dib_na_trilha_historica_60(tmp_path: Path) 
     assert result["rmi_disponivel"] is False
 
 def test_pdf_exibe_trilha_do_divisor_historico_60_com_dib_separada(tmp_path: Path) -> None:
-    import fitz
+    import pymupdf
     from database import Database
     from gerador_pdf import gerar_relatorio_previdenciario
 
@@ -1187,7 +1187,7 @@ def test_pdf_exibe_trilha_do_divisor_historico_60_com_dib_separada(tmp_path: Pat
 
     output = tmp_path / "relatorio-historico60-dib.pdf"
     gerar_relatorio_previdenciario(db, client_id, output)
-    with fitz.open(output) as document:
+    with pymupdf.open(output) as document:
         content = "\n".join(page.get_text() for page in document)
 
     assert "Divisor histórico de 60%" in content
@@ -1316,7 +1316,7 @@ def test_auditoria_divisor60_nao_promove_remuneracao_com_vinculo_pendente(tmp_pa
 
 
 def test_pdf_mostra_auditoria_parcial_das_competencias_do_divisor60(tmp_path: Path) -> None:
-    import fitz
+    import pymupdf
     from gerador_pdf import gerar_relatorio_previdenciario
 
     db = Database(tmp_path / "pdf-auditoria-divisor60.sqlite3")
@@ -1352,7 +1352,7 @@ def test_pdf_mostra_auditoria_parcial_das_competencias_do_divisor60(tmp_path: Pa
 
     output = tmp_path / "pdf-auditoria-divisor60.pdf"
     gerar_relatorio_previdenciario(db, client_id, output)
-    with fitz.open(output) as document:
+    with pymupdf.open(output) as document:
         content = "\n".join(page.get_text() for page in document)
 
     assert "Auditoria documental parcial de competências" in content
@@ -1362,7 +1362,7 @@ def test_pdf_mostra_auditoria_parcial_das_competencias_do_divisor60(tmp_path: Pa
 
 
 def test_relatorio_pdf_comparacao_cenarios_mostra_dados_e_premissas(tmp_path: Path) -> None:
-    import fitz
+    import pymupdf
     from gerador_pdf import gerar_relatorio_comparacao_cenarios
 
     comparison = {
@@ -1411,7 +1411,7 @@ def test_relatorio_pdf_comparacao_cenarios_mostra_dados_e_premissas(tmp_path: Pa
     output = tmp_path / "comparacao-cenarios.pdf"
     saved = gerar_relatorio_comparacao_cenarios(comparison, output, "Cliente Teste")
     assert saved.exists()
-    with fitz.open(saved) as document:
+    with pymupdf.open(saved) as document:
         content = " ".join(" ".join(page.get_text().split()) for page in document)
 
     assert "Relatório comparativo de cenários previdenciários" in content
@@ -1675,7 +1675,7 @@ def test_detalhe_de_importacao_mostra_datas_invalidas_e_campo_afetado() -> None:
 
 
 def test_pdf_inclui_triagem_documental_especial_rural_professor_e_pcd(tmp_path: Path) -> None:
-    import fitz
+    import pymupdf
     from gerador_pdf import gerar_relatorio_previdenciario
 
     db = Database(tmp_path / "pdf-triagem-modalidades.sqlite3")
@@ -1713,7 +1713,7 @@ def test_pdf_inclui_triagem_documental_especial_rural_professor_e_pcd(tmp_path: 
     output = tmp_path / "triagem-modalidades.pdf"
     gerar_relatorio_previdenciario(db, client_id, output)
     assert output.exists()
-    with fitz.open(output) as document:
+    with pymupdf.open(output) as document:
         text = " ".join(" ".join(page.get_text().split()) for page in document)
 
     assert "Triagem documental" in text

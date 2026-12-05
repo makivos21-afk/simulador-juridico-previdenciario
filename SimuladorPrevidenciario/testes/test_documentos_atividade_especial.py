@@ -159,7 +159,7 @@ def test_excluir_vinculo_remove_registros_documentais_e_preserva_auditoria(tmp_p
 
 
 def test_pdf_lista_documentos_tecnicos_sem_reconhecer_atividade_especial(tmp_path):
-    import fitz
+    import pymupdf
     from gerador_pdf import gerar_relatorio_previdenciario
 
     db = Database(tmp_path / "pdf-documentos-especiais.sqlite3")
@@ -192,7 +192,7 @@ def test_pdf_lista_documentos_tecnicos_sem_reconhecer_atividade_especial(tmp_pat
     destination = tmp_path / "relatorio-documentos-especiais.pdf"
     gerar_relatorio_previdenciario(db, client_id, destination)
 
-    with fitz.open(destination) as document:
+    with pymupdf.open(destination) as document:
         content = "\n".join(page.get_text() for page in document)
 
     assert "Documentos técnicos registrados" in content
