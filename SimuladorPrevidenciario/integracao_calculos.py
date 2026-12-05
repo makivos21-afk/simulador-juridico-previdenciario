@@ -1057,10 +1057,33 @@ def analisar_cliente(
     modo_automatico: bool = False,
     incluir_base_projecao: bool = False,
     snapshot_cnis: dict[str, Any] | None = None,
+    snapshot_segurado: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     client = database.get_client(client_id)
     if not client:
         raise LookupError("Cliente não encontrado.")
+    if snapshot_segurado is not None:
+        if not isinstance(snapshot_segurado, dict):
+            raise TypeError("A fotografia do segurado deve ser um objeto.")
+        allowed_profile_fields = {
+            "data_nascimento", "sexo", "der", "dib", "pbc_marco", "pbc_data",
+            "tipo_beneficio", "data_fato_gerador",
+        }
+        unknown_profile_fields = set(snapshot_segurado) - allowed_profile_fields
+        if unknown_profile_fields:
+            raise ValueError("A fotografia do segurado contém campos não permitidos.")
+        frozen_profile = dict(client)
+        for field in allowed_profile_fields:
+            if field in snapshot_segurado:
+                frozen_profile[field] = snapshot_segurado[field]
+        if frozen_profile.get("data_nascimento"):
+            date.fromisoformat(str(frozen_profile["data_nascimento"]))
+        if frozen_profile.get("sexo") not in {"M", "F", "NAO_INFORMADO"}:
+            raise ValueError("Sexo inválido na fotografia do segurado.")
+        for field in ("der", "dib", "pbc_data", "data_fato_gerador"):
+            if frozen_profile.get(field):
+                date.fromisoformat(str(frozen_profile[field]))
+        client = frozen_profile
     if client["sexo"] not in {"M", "F"}:
         raise ValueError("Informe o sexo cadastrado como M ou F antes de avaliar regras que dependem desse dado.")
 
@@ -1140,10 +1163,23 @@ def analisar_cliente(
             if int(item.get("cliente_id") or 0) != int(client_id):
                 raise ValueError("O snapshot contém registro associado a outro cliente.")
         cenario_metadata = snapshot_cnis.get("cenario")
-        warnings.append(
-            "CENÁRIO HIPOTÉTICO DO ADVOGADO: esta prévia utiliza cópias em memória com "
-            "hipóteses documentadas. O CNIS original e o banco de dados não foram alterados."
-        )
+        if isinstance(cenario_metadata, dict) and cenario_metadata.get("origem") == "ESTUDO_INDEPENDENTE":
+            warnings.append(
+                "ESTUDO INDEPENDENTE: esta prévia utiliza a fotografia congelada de perfil, "
+                "vínculos, remunerações e documentos capturada ao criar o estudo. O cadastro "
+                "e o CNIS originais não foram alterados."
+            )
+            warnings.append(
+                "BASES DE REFERÊNCIA: salário mínimo, teto RGPS, fatores MPS e regras locais "
+                "são consultados na base do aplicativo no momento da execução. Esses conjuntos "
+                "não fazem parte do hash da fotografia pessoal e devem ser identificados no "
+                "relatório para reprodutibilidade integral."
+            )
+        else:
+            warnings.append(
+                "CENÁRIO HIPOTÉTICO DO ADVOGADO: esta prévia utiliza cópias em memória com "
+                "hipóteses documentadas. O CNIS original e o banco de dados não foram alterados."
+            )
 
     with database.connection() as conn:
         if snapshot_cnis is None:
@@ -1153,14 +1189,27 @@ def analisar_cliente(
             all_salaries = [dict(r) for r in conn.execute(
                 "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id", (client_id,)
             ).fetchall()]
-        special_document_rows = [dict(r) for r in conn.execute(
-            """SELECT d.*, v.id AS link_id
-               FROM documentos_atividade_especial d
-               JOIN vinculos v ON v.id=d.vinculo_id
-               WHERE v.cliente_id=?
-               ORDER BY v.data_inicio, v.id, d.periodo_inicio, d.id""",
-            (client_id,),
-        ).fetchall()]
+        if snapshot_cnis is not None and "documentos_atividade_especial" in snapshot_cnis:
+            special_document_rows = [
+                dict(item) for item in snapshot_cnis["documentos_atividade_especial"]
+            ]
+            allowed_link_ids = {int(item["id"]) for item in all_links if item.get("id") is not None}
+            for document in special_document_rows:
+                link_id = document.get("link_id") or document.get("vinculo_id")
+                if link_id is None or int(link_id) not in allowed_link_ids:
+                    raise ValueError(
+                        "A fotografia contém documento técnico sem vínculo correspondente."
+                    )
+                document["link_id"] = int(link_id)
+        else:
+            special_document_rows = [dict(r) for r in conn.execute(
+                """SELECT d.*, v.id AS link_id
+                   FROM documentos_atividade_especial d
+                   JOIN vinculos v ON v.id=d.vinculo_id
+                   WHERE v.cliente_id=?
+                   ORDER BY v.data_inicio, v.id, d.periodo_inicio, d.id""",
+                (client_id,),
+            ).fetchall()]
         minimum_rows = conn.execute("SELECT competencia, valor_centavos FROM salario_minimo").fetchall()
         ceiling_rows = conn.execute("SELECT competencia, valor_centavos FROM teto_rgps").fetchall()
         correction_rows = conn.execute(

@@ -57,7 +57,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 DATA_ACESSO = "2026-12-01"
 
 
@@ -534,6 +534,30 @@ CREATE TABLE IF NOT EXISTS calculos (
     criado_em           TEXT NOT NULL,
     FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS estudos_calculo (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id          INTEGER,
+    titulo              TEXT NOT NULL,
+    tipo_calculo        TEXT NOT NULL DEFAULT 'CONCESSAO_RGPS'
+                        CHECK (tipo_calculo IN ('CONCESSAO_RGPS', 'PLANEJAMENTO', 'REVISAO', 'ESTUDO_AVULSO')),
+    status              TEXT NOT NULL DEFAULT 'RASCUNHO'
+                        CHECK (status IN ('RASCUNHO', 'EM_ANALISE', 'CONCLUIDO', 'ARQUIVADO')),
+    data_referencia     TEXT NOT NULL,
+    der                 TEXT,
+    versao_motor        TEXT NOT NULL,
+    parametros_json     TEXT NOT NULL,
+    snapshot_json       TEXT NOT NULL,
+    resultado_json      TEXT,
+    snapshot_sha256     TEXT NOT NULL,
+    criado_em           TEXT NOT NULL,
+    atualizado_em       TEXT NOT NULL,
+    FOREIGN KEY (cliente_id) REFERENCES clientes(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_estudos_calculo_cliente
+    ON estudos_calculo(cliente_id, atualizado_em DESC);
+CREATE INDEX IF NOT EXISTS idx_estudos_calculo_status
+    ON estudos_calculo(status, atualizado_em DESC);
 
 CREATE TABLE IF NOT EXISTS configuracoes (
     chave               TEXT PRIMARY KEY,
@@ -1528,6 +1552,299 @@ class Database:
             )
             if cursor.rowcount == 0:
                 raise LookupError("Planejamento não encontrado para este cliente.")
+
+    @staticmethod
+    def _encode_json_object(value: Any, label: str) -> str:
+        if not isinstance(value, dict):
+            raise ValueError(f"{label} deve ser um objeto.")
+        try:
+            return json.dumps(
+                value,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} contém valores não serializáveis em JSON.") from exc
+
+    @staticmethod
+    def _decode_calculation_study(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+        item = dict(row)
+        parameters_raw = str(item.pop("parametros_json"))
+        snapshot_raw = str(item.pop("snapshot_json"))
+        result_raw = item.pop("resultado_json")
+        item["parametros"] = json.loads(parameters_raw)
+        item["snapshot"] = json.loads(snapshot_raw)
+        item["resultado"] = json.loads(result_raw) if result_raw else None
+        expected = hashlib.sha256(
+            (parameters_raw + "\n" + snapshot_raw).encode("utf-8")
+        ).hexdigest()
+        item["snapshot_integrity_ok"] = expected == str(item.get("snapshot_sha256") or "")
+        return item
+
+    def capture_calculation_snapshot(self, client_id: int) -> dict[str, Any]:
+        """Captura perfil previdenciário, vínculos, salários e documentos sem CPF.
+
+        A fotografia é independente dos registros de origem: edições posteriores
+        no cadastro não reescrevem o estudo salvo.
+        """
+        with self.connection() as conn:
+            client = conn.execute(
+                """SELECT id, data_nascimento, sexo, der, dib, pbc_marco, pbc_data,
+                          tipo_beneficio, data_fato_gerador
+                   FROM clientes WHERE id=?""",
+                (int(client_id),),
+            ).fetchone()
+            if not client:
+                raise LookupError("Cliente não encontrado para capturar a fotografia do cálculo.")
+            links = [dict(row) for row in conn.execute(
+                "SELECT * FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id",
+                (int(client_id),),
+            ).fetchall()]
+            remunerations = [dict(row) for row in conn.execute(
+                "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id",
+                (int(client_id),),
+            ).fetchall()]
+            special_documents = [dict(row) for row in conn.execute(
+                """SELECT d.*, v.id AS link_id, v.id AS vinculo_id_origem
+                   FROM documentos_atividade_especial d
+                   JOIN vinculos v ON v.id=d.vinculo_id
+                   WHERE v.cliente_id=?
+                   ORDER BY v.data_inicio, v.id, d.periodo_inicio, d.id""",
+                (int(client_id),),
+            ).fetchall()]
+        return {
+            "formato_snapshot": 1,
+            "origem": "CADASTRO_LOCAL",
+            "cliente_id": int(client_id),
+            "capturado_em": self._now(),
+            "segurado": {
+                "data_nascimento": client["data_nascimento"],
+                "sexo": client["sexo"],
+                "der": client["der"],
+                "dib": client["dib"],
+                "pbc_marco": client["pbc_marco"],
+                "pbc_data": client["pbc_data"],
+                "tipo_beneficio": client["tipo_beneficio"],
+                "data_fato_gerador": client["data_fato_gerador"],
+            },
+            "vinculos": links,
+            "remuneracoes": remunerations,
+            "documentos_atividade_especial": special_documents,
+        }
+
+    def create_calculation_study(
+        self,
+        *,
+        titulo: str,
+        data_referencia: str,
+        versao_motor: str,
+        parametros: dict[str, Any],
+        snapshot: dict[str, Any],
+        cliente_id: Optional[int] = None,
+        der: Optional[str] = None,
+        tipo_calculo: str = "CONCESSAO_RGPS",
+    ) -> int:
+        """Cria um estudo com fotografia própria, associado ou não a um cliente."""
+        title = str(titulo or "").strip()
+        version = str(versao_motor or "").strip()
+        kind = str(tipo_calculo or "CONCESSAO_RGPS").strip().upper()
+        if not title:
+            raise ValueError("Informe o título do estudo.")
+        if len(title) > 160:
+            raise ValueError("O título do estudo deve ter no máximo 160 caracteres.")
+        if not version:
+            raise ValueError("A versão do motor de cálculo é obrigatória.")
+        if kind not in {"CONCESSAO_RGPS", "PLANEJAMENTO", "REVISAO", "ESTUDO_AVULSO"}:
+            raise ValueError("Tipo de estudo inválido.")
+        if int(cliente_id or 0) < 0:
+            raise ValueError("Identificador de cliente inválido.")
+        client_id = int(cliente_id) if cliente_id is not None else None
+        reference = self._date_iso(data_referencia, "Data de referência")
+        der_iso = self._date_iso(der, "DER") if der else None
+        parameters_payload = self._encode_json_object(parametros, "Parâmetros do estudo")
+        snapshot_payload = self._encode_json_object(snapshot, "Fotografia de dados")
+        if int(snapshot.get("formato_snapshot") or 0) != 1:
+            raise ValueError("Formato de fotografia não suportado.")
+        if not isinstance(snapshot.get("segurado"), dict):
+            raise ValueError("A fotografia precisa conter os dados previdenciários do segurado.")
+        if not isinstance(snapshot.get("vinculos"), list) or not isinstance(snapshot.get("remuneracoes"), list):
+            raise ValueError("A fotografia precisa conter listas de vínculos e remunerações.")
+        snapshot_client_id = snapshot.get("cliente_id")
+        if client_id is None and snapshot_client_id is not None:
+            raise ValueError("Estudo avulso não pode conter identificador de cliente.")
+        if client_id is not None:
+            if snapshot_client_id is not None and int(snapshot_client_id) != client_id:
+                raise ValueError("A fotografia pertence a outro cliente.")
+        if client_id is not None:
+            with self.connection() as conn:
+                exists = conn.execute(
+                    "SELECT 1 FROM clientes WHERE id=?", (client_id,)
+                ).fetchone()
+                if not exists:
+                    raise LookupError("Cliente não encontrado para associar ao estudo.")
+
+        fingerprint = hashlib.sha256(
+            (parameters_payload + "\n" + snapshot_payload).encode("utf-8")
+        ).hexdigest()
+        now = self._now()
+        with self.connection() as conn:
+            cursor = conn.execute(
+                """INSERT INTO estudos_calculo
+                   (cliente_id, titulo, tipo_calculo, status, data_referencia, der,
+                    versao_motor, parametros_json, snapshot_json, resultado_json,
+                    snapshot_sha256, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, 'RASCUNHO', ?, ?, ?, ?, ?, NULL, ?, ?, ?)""",
+                (
+                    client_id, title, kind, reference, der_iso, version,
+                    parameters_payload, snapshot_payload, fingerprint, now, now,
+                ),
+            )
+            study_id = int(cursor.lastrowid)
+            conn.execute(
+                """INSERT INTO historico_alteracoes
+                   (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                   VALUES ('estudos_calculo', ?, 'CRIACAO_ESTUDO', NULL, ?, ?, 'USUARIO_INTERFACE')""",
+                (
+                    study_id,
+                    json.dumps({
+                        "cliente_id": client_id,
+                        "titulo": title,
+                        "tipo_calculo": kind,
+                        "snapshot_sha256": fingerprint,
+                    }, ensure_ascii=False, sort_keys=True),
+                    now,
+                ),
+            )
+            return study_id
+
+    def get_calculation_study(self, study_id: int) -> dict[str, Any]:
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM estudos_calculo WHERE id=?", (int(study_id),)
+            ).fetchone()
+        if not row:
+            raise LookupError("Estudo de cálculo não encontrado.")
+        return self._decode_calculation_study(row)
+
+    def list_calculation_studies(
+        self,
+        cliente_id: Optional[int] = None,
+        *,
+        incluir_arquivados: bool = True,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        parameters: list[Any] = []
+        if cliente_id is not None:
+            clauses.append("cliente_id=?")
+            parameters.append(int(cliente_id))
+        if not incluir_arquivados:
+            clauses.append("status <> 'ARQUIVADO'")
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with self.connection() as conn:
+            rows = conn.execute(
+                f"""SELECT * FROM estudos_calculo{where}
+                    ORDER BY atualizado_em DESC, id DESC""",
+                parameters,
+            ).fetchall()
+        return [self._decode_calculation_study(row) for row in rows]
+
+    def update_calculation_study(
+        self,
+        study_id: int,
+        *,
+        titulo: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> None:
+        """Atualiza metadados sem permitir sobrescrever a fotografia original."""
+        updates: dict[str, Any] = {}
+        if titulo is not None:
+            value = str(titulo).strip()
+            if not value or len(value) > 160:
+                raise ValueError("O título deve conter de 1 a 160 caracteres.")
+            updates["titulo"] = value
+        allowed_statuses = {"RASCUNHO", "EM_ANALISE", "CONCLUIDO", "ARQUIVADO"}
+        if status is not None:
+            value = str(status).strip().upper()
+            if value not in allowed_statuses:
+                raise ValueError("Situação do estudo inválida.")
+            updates["status"] = value
+        if not updates:
+            return
+        updates["atualizado_em"] = self._now()
+        with self.connection() as conn:
+            before_row = conn.execute(
+                "SELECT * FROM estudos_calculo WHERE id=?", (int(study_id),)
+            ).fetchone()
+            if not before_row:
+                raise LookupError("Estudo de cálculo não encontrado.")
+            before = dict(before_row)
+            assignments = ", ".join(f"{field}=?" for field in updates)
+            conn.execute(
+                f"UPDATE estudos_calculo SET {assignments} WHERE id=?",
+                (*updates.values(), int(study_id)),
+            )
+            after_row = conn.execute(
+                "SELECT * FROM estudos_calculo WHERE id=?", (int(study_id),)
+            ).fetchone()
+            conn.execute(
+                """INSERT INTO historico_alteracoes
+                   (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                   VALUES ('estudos_calculo', ?, 'ATUALIZACAO_METADADOS', ?, ?, ?, 'USUARIO_INTERFACE')""",
+                (
+                    int(study_id),
+                    json.dumps(before, ensure_ascii=False, sort_keys=True),
+                    json.dumps(dict(after_row), ensure_ascii=False, sort_keys=True),
+                    updates["atualizado_em"],
+                ),
+            )
+
+    def save_calculation_study_result(
+        self,
+        study_id: int,
+        resultado: dict[str, Any],
+        *,
+        status: str = "CONCLUIDO",
+    ) -> None:
+        """Registra o resultado de uma execução sem alterar os dados de entrada congelados."""
+        if status not in {"EM_ANALISE", "CONCLUIDO"}:
+            raise ValueError("Status de resultado inválido.")
+        result_payload = self._encode_json_object(resultado, "Resultado do estudo")
+        now = self._now()
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM estudos_calculo WHERE id=?", (int(study_id),)
+            ).fetchone()
+            if not row:
+                raise LookupError("Estudo de cálculo não encontrado.")
+            conn.execute(
+                """UPDATE estudos_calculo
+                   SET resultado_json=?, status=?, atualizado_em=? WHERE id=?""",
+                (result_payload, status, now, int(study_id)),
+            )
+
+    def delete_calculation_study(self, study_id: int) -> None:
+        """Exclui apenas o estudo selecionado; nunca exclui cadastro ou documentos."""
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM estudos_calculo WHERE id=?", (int(study_id),)
+            ).fetchone()
+            if not row:
+                raise LookupError("Estudo de cálculo não encontrado.")
+            now = self._now()
+            conn.execute(
+                """INSERT INTO historico_alteracoes
+                   (tabela, registro_id, acao, antes_json, depois_json, alterado_em, usuario)
+                   VALUES ('estudos_calculo', ?, 'EXCLUSAO_ESTUDO', ?, NULL, ?, 'USUARIO_INTERFACE')""",
+                (
+                    int(study_id),
+                    json.dumps(dict(row), ensure_ascii=False, sort_keys=True),
+                    now,
+                ),
+            )
+            conn.execute("DELETE FROM estudos_calculo WHERE id=?", (int(study_id),))
+
 
     # ------------------------------------------------------------------
     # Consultas às tabelas oficiais/amostrais
