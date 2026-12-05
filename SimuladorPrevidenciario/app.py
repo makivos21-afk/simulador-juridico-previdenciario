@@ -4022,7 +4022,7 @@ class PrevidenciarioApp:
             if not selection:
                 messagebox.showinfo(
                     "Selecione um estudo",
-                    "Escolha um estudo vinculado a um cliente para executar a prévia.",
+                    "Escolha um estudo para executar a prévia.",
                     parent=window,
                 )
                 return
