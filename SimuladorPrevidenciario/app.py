@@ -4022,7 +4022,7 @@ class PrevidenciarioApp:
             if not selection:
                 messagebox.showinfo(
                     "Selecione um estudo",
-                    "Escolha um estudo vinculado a um cliente para executar a prévia.",
+                    "Escolha um estudo com fotografia íntegra para executar a prévia.",
                     parent=window,
                 )
                 return
@@ -4039,22 +4039,19 @@ class PrevidenciarioApp:
                 )
                 return
             client_id = item.get("cliente_id")
-            if client_id is None:
-                messagebox.showinfo(
-                    "Estudo avulso",
-                    "O estudo avulso já permite editar vínculos e remunerações sem criar cliente fictício. "
-                    "A execução ainda depende da etapa de desacoplar o motor de cálculo da chave "
-                    "obrigatória de cliente; nenhum cadastro provisório será criado para contornar isso.",
-                    parent=window,
-                )
-                return
-
             snapshot = item["snapshot"]
             frozen_profile = snapshot.get("segurado") or {}
+            frozen_links = [dict(row) for row in snapshot.get("vinculos") or []]
+            frozen_salaries = [dict(row) for row in snapshot.get("remuneracoes") or []]
+            # Um estudo sem cadastro (inclusive após desvinculação por exclusão
+            # do cliente) não transporta chaves pessoais para o motor.
+            if client_id is None:
+                for row in frozen_links + frozen_salaries:
+                    row["cliente_id"] = None
             frozen_cnis = {
-                "cliente_id": int(client_id),
-                "vinculos": list(snapshot.get("vinculos") or []),
-                "remuneracoes": list(snapshot.get("remuneracoes") or []),
+                "cliente_id": int(client_id) if client_id is not None else None,
+                "vinculos": frozen_links,
+                "remuneracoes": frozen_salaries,
                 "documentos_atividade_especial": list(
                     snapshot.get("documentos_atividade_especial") or []
                 ),
@@ -4068,7 +4065,7 @@ class PrevidenciarioApp:
             try:
                 result = analisar_cliente(
                     self.db,
-                    int(client_id),
+                    int(client_id) if client_id is not None else None,
                     str(item["data_referencia"]),
                     modo_automatico=True,
                     snapshot_cnis=frozen_cnis,
@@ -4092,13 +4089,22 @@ class PrevidenciarioApp:
                 )
                 return
 
-            self._set_client(int(client_id))
+            if client_id is not None:
+                self._set_client(int(client_id))
             window.destroy()
-            self._render_calculation_result(result, client_id=int(client_id))
+            self._render_calculation_result(
+                result,
+                client_id=int(client_id) if client_id is not None else None,
+            )
+            source_note = (
+                "O resultado usa a fotografia congelada, sem consultar alterações posteriores do cadastro."
+                if client_id is not None
+                else "O resultado usa somente a fotografia avulsa; nenhum cadastro fictício foi criado."
+            )
             messagebox.showinfo(
                 "Prévia do estudo salva",
-                f"A prévia preliminar do estudo #{study_id} foi executada usando a fotografia "
-                "congelada, não as remunerações atuais do cadastro.\n\n"
+                f"A prévia preliminar do estudo #{study_id} foi executada.\n\n"
+                f"{source_note}\n\n"
                 "O resultado permanece em análise. A RMI não é liberada por este fluxo e "
                 "depende da homologação específica da modalidade.",
                 parent=self.root,
