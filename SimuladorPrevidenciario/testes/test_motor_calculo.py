@@ -10,7 +10,7 @@ def test_concomitancia_nao_duplica():
 def test_conversao_especial_so_ate_reforma():
     p=[Periodo('2010-01-01','2020-01-01','ESPECIAL',25)]
     d=dias_contribuicao(p,'2020-01-01',True,'M')
-    esperado=int(((date(2019,11,12)-date(2010,1,1)).days+1)*1.4)+(date(2020,1,1)-date(2019,11,13)).days+1
+    esperado=int(((date(2019,11,13)-date(2010,1,1)).days+1)*1.4)+(date(2020,1,1)-date(2019,11,14)).days+1
     assert d==esperado
 
 def test_media_80_porcento():
@@ -877,13 +877,13 @@ def test_dois_vinculos_especiais_concomitantes_nao_multiplicam_duas_vezes():
     assert dias_contribuicao(periodos, "2010-01-10", True, "F") == 12
 
 
-def test_conversao_especial_termina_na_reforma_mesmo_com_vinculo_concomitante():
+def test_conversao_especial_inclui_13_novembro_e_bloqueia_a_partir_de_14():
     periodos = [
-        Periodo("2019-11-10", "2019-11-15", "ESPECIAL", 25),
-        Periodo("2019-11-10", "2019-11-15", "COMUM"),
+        Periodo("2019-11-11", "2019-11-15", "ESPECIAL", 25),
+        Periodo("2019-11-11", "2019-11-15", "COMUM"),
     ]
-    # 10, 11 e 12/11 são convertidos; 13 a 15/11 contam uma vez, sem conversão.
-    assert dias_contribuicao(periodos, "2019-11-15", True, "M") == 7
+    # 11, 12 e 13/11 são convertidos; 14 e 15/11 contam uma vez, sem conversão.
+    assert dias_contribuicao(periodos, "2019-11-15", True, "M") == 6
 
 
 def test_conversao_especial_exige_sexo_valido():
