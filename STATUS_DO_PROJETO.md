@@ -73,7 +73,7 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 
 ## Estudos de cálculo independentes — nova etapa
 
-- Banco SQLite recebeu a tabela estudos_calculo (schema 13), com estudos vinculados a um segurado ou avulsos.
+- Banco SQLite recebeu a tabela estudos_calculo (schema 14), com estudos vinculados a um segurado ou avulsos.
 - Cada estudo preserva parâmetros, data de referência, DER, versão do motor e fotografia própria dos dados previdenciários.
 - A fotografia do cliente inclui perfil previdenciário, vínculos, remunerações e documentos de atividade especial, sem duplicar CPF no snapshot.
 - A fotografia e os parâmetros recebem SHA-256; a leitura informa se os dados armazenados permanecem íntegros.
@@ -81,15 +81,17 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - Estudos podem ser arquivados e têm histórico de metadados e exclusão.
 - A interface permite criar estudo vinculado ou avulso, listar, inspecionar e excluir somente o estudo selecionado.
 - Estudos vinculados podem executar prévia preliminar a partir do perfil, vínculos, remunerações e documentos técnicos congelados; o resultado é salvo no próprio estudo como EM_ANALISE.
-- **Limite desta etapa:** o editor de períodos/salários dentro de estudos avulsos, o versionamento integral das bases oficiais por fotografia e a RMI homologada ainda serão entregas posteriores. Não tratar um estudo recém-criado como cálculo concluído.
+- Estudos avulsos agora executam prévia preliminar diretamente da fotografia pessoal, sem criar cliente fictício; a prévia permanece em análise e não libera RMI.
+- Bases oficiais (salário mínimo, teto, fatores MPS, INPC e regras) ainda são consultadas do banco local e precisam de versionamento para reprodução integral.
+- Categorias sem regra homologada permanecem sinalizadas e não são convertidas automaticamente em tempo reconhecido.
 
 
-## Editor versionado dos estudos — etapa em desenvolvimento
+## Editor versionado dos estudos — integrado à main (schema 14)
 
 - Migração de banco planejada para schema 14, com tabela de versões imutáveis das entradas de cada estudo.
 - Editor de vínculos/períodos e editor de remunerações dentro do estudo; datas civis no formato brasileiro e competências em AAAA-MM.
 - Cada alteração salva uma nova versão, registra o motivo e recalcula SHA-256; alterações concorrentes ou fotografia adulterada bloqueiam o salvamento.
 - A alteração das entradas invalida o resultado anterior, evitando exibir cálculo baseado em premissas antigas.
 - A edição é isolada da base de clientes: as tabelas originais de CNIS, vínculos, remunerações e documentos não são atualizadas.
-- Estudos avulsos podem ser estruturados sem cadastro definitivo, mas a execução do motor sem cliente permanente permanece pendente.
+- Estudos avulsos podem ser estruturados, editados e executar prévia preliminar sem cadastro definitivo; RMI homologada e reprodução integral das bases oficiais seguem pendentes.
 - **Esta etapa ainda depende de revisão e CI antes da integração à main e da publicação de novo instalador.**
