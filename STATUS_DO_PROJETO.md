@@ -71,7 +71,7 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - Esta entrega é a estrutura inicial da reconstrução. Não transforma os módulos parciais ou planejados em cálculos homologados.
 
 
-## Estudos de cálculo independentes — nova etapa
+## Estudos de cálculo independentes — schema 14
 
 - Banco SQLite recebeu a tabela estudos_calculo (schema 14), com estudos vinculados a um segurado ou avulsos.
 - Cada estudo preserva parâmetros, data de referência, DER, versão do motor e fotografia própria dos dados previdenciários.
@@ -88,10 +88,10 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 
 ## Editor versionado dos estudos — integrado à main (schema 14)
 
-- Migração de banco planejada para schema 14, com tabela de versões imutáveis das entradas de cada estudo.
+- Schema 14 com tabela de versões imutáveis das entradas de cada estudo; estudos anteriores recebem versão inicial na migração.
 - Editor de vínculos/períodos e editor de remunerações dentro do estudo; datas civis no formato brasileiro e competências em AAAA-MM.
 - Cada alteração salva uma nova versão, registra o motivo e recalcula SHA-256; alterações concorrentes ou fotografia adulterada bloqueiam o salvamento.
 - A alteração das entradas invalida o resultado anterior, evitando exibir cálculo baseado em premissas antigas.
 - A edição é isolada da base de clientes: as tabelas originais de CNIS, vínculos, remunerações e documentos não são atualizadas.
 - Estudos avulsos podem ser estruturados, editados e executar prévia preliminar sem cadastro definitivo; RMI homologada e reprodução integral das bases oficiais seguem pendentes.
-- **Esta etapa ainda depende de revisão e CI antes da integração à main e da publicação de novo instalador.**
+- A execução avulsa sem cadastro permanente está implementada neste fluxo e depende da aprovação dos testes de integração e do pacote Windows antes da publicação.
