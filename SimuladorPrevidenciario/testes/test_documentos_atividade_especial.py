@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from database import Database
+from database import Database, SCHEMA_VERSION
 
 
 def _create_link(db: Database, client_id: int, *, include_in_calculation: int = 0) -> int:
@@ -38,7 +38,7 @@ def test_migracao_documental_especial_e_idempotente_sem_perder_vinculos(tmp_path
     with db.connection() as conn:
         schema = conn.execute("SELECT valor FROM app_meta WHERE chave='schema_version'").fetchone()
         link_before = dict(conn.execute("SELECT * FROM vinculos WHERE id=?", (link_id,)).fetchone())
-    assert schema["valor"] == "12"
+    assert schema["valor"] == str(SCHEMA_VERSION) == "13"
 
     db.initialize(seed=False)
     with db.connection() as conn:

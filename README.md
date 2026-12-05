@@ -19,6 +19,7 @@ A extração automática não inventa salários nem transforma indicador desconh
 
 ### Cálculos e planejamento
 - Análise preliminar de idade, tempo, carência e regras urbanas gerais implementadas, com requisitos atendidos, faltantes e alertas.
+- Estudos de cálculo independentes, vinculados ou avulsos, com fotografia própria de vínculos/remunerações, parâmetros e verificação SHA-256; o estudo não é alterado quando o CNIS original é revisado.
 - Comparação de cenários e histórico de planejamentos com versões imutáveis.
 - Projeção futura mês a mês com opções de contribuição de **5%, 11% e 20%**, sujeitas às declarações e restrições do respectivo enquadramento. Os modos reduzidos não devem ser escolhidos sem confirmar os requisitos legais do contribuinte.
 - Estimativa do custo de contribuição e comparador por datas e resultados projetados, sem gravar contribuições futuras no CNIS real.

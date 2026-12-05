@@ -3649,7 +3649,9 @@ class PrevidenciarioApp:
         ).pack(anchor="w", pady=(4, 12))
         toolbar = tk.Frame(page, bg=BG)
         toolbar.pack(fill="x", pady=(0, 12))
-        ttk.Button(toolbar, text="Calcular automaticamente", command=self._run_calculation_preview).pack(side="left")
+        ttk.Button(toolbar, text="Novo estudo independente", command=self._create_calculation_study).pack(side="left")
+        ttk.Button(toolbar, text="Estudos salvos", command=self._show_calculation_studies).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Calcular automaticamente", command=self._run_calculation_preview).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Analisar CNIS sem cadastro", command=self._preview_cnis_before_registration).pack(side="left", padx=(8, 0))
         self.cnis_register_pending_button = ttk.Button(
             toolbar,
@@ -3734,6 +3736,424 @@ class PrevidenciarioApp:
                 "e só depois cadastrar a pessoa, sem gravar os dados no banco principal durante a prévia.",
             )
             self.calc_warnings.configure(state="disabled")
+
+    def _create_calculation_study(self) -> None:
+        """Cria um estudo próprio, ligado ao cliente ou iniciado sem cadastro."""
+        use_selected_client = False
+        if self.selected_client_id and self.selected_client:
+            choice = messagebox.askyesnocancel(
+                "Novo estudo previdenciário",
+                f"Usar uma fotografia dos dados atuais de {self.selected_client['nome']}?\n\n"
+                "SIM — criar estudo vinculado ao cliente, copiando vínculos, salários e documentos "
+                "para uma fotografia independente.\n\n"
+                "NÃO — iniciar um estudo avulso, sem associar a um cadastro.\n\n"
+                "CANCELAR — voltar.",
+                parent=self.root,
+            )
+            if choice is None:
+                return
+            use_selected_client = bool(choice)
+
+        today_iso = date.today().isoformat()
+        if use_selected_client:
+            try:
+                snapshot = self.db.capture_calculation_snapshot(int(self.selected_client_id))
+            except (LookupError, sqlite3.Error, ValueError) as exc:
+                messagebox.showerror(
+                    "Não foi possível capturar os dados",
+                    f"A fotografia do cliente não foi criada.\n\n{type(exc).__name__}: {exc}",
+                    parent=self.root,
+                )
+                return
+            client = self.selected_client or {}
+            reference = client.get("der") or today_iso
+            title = f"Concessão RGPS — {date.fromisoformat(reference).strftime('%d/%m/%Y')}"
+            parameters = {
+                "tipo_beneficio": client.get("tipo_beneficio") or "NAO_INFORMADO",
+                "pbc_marco": client.get("pbc_marco") or "DER",
+                "pbc_data": client.get("pbc_data"),
+                "modo_analise_inicial": "AUTOMATICA_COM_REVISAO",
+                "registros_cnis": "FOTOGRAFIA_INDEPENDENTE",
+            }
+            try:
+                study_id = self.db.create_calculation_study(
+                    titulo=title,
+                    cliente_id=int(self.selected_client_id),
+                    tipo_calculo="CONCESSAO_RGPS",
+                    data_referencia=reference,
+                    der=client.get("der"),
+                    versao_motor=VERSAO_MOTOR,
+                    parametros=parameters,
+                    snapshot=snapshot,
+                )
+            except (ValueError, LookupError, sqlite3.Error) as exc:
+                messagebox.showerror(
+                    "Não foi possível criar o estudo",
+                    f"Nenhum estudo foi salvo.\n\n{type(exc).__name__}: {exc}",
+                    parent=self.root,
+                )
+                return
+            messagebox.showinfo(
+                "Estudo criado",
+                f"Estudo #{study_id} criado com fotografia própria.\n\n"
+                f"Vínculos copiados: {len(snapshot['vinculos'])}\n"
+                f"Competências copiadas: {len(snapshot['remuneracoes'])}\n"
+                f"Documentos técnicos: {len(snapshot['documentos_atividade_especial'])}\n\n"
+                "Alterações futuras no CNIS do cadastro não reescrevem esta fotografia.",
+                parent=self.root,
+            )
+            self._show_calculation_studies(select_study_id=study_id)
+            return
+
+        fields = [
+            {"key": "titulo", "label": "Título do estudo", "hint": "Ex.: Planejamento inicial — segurado sem cadastro."},
+            {"key": "data_nascimento", "label": "Data de nascimento", "hint": "Formato DD/MM/AAAA."},
+            {"key": "sexo", "label": "Sexo para regras previdenciárias", "type": "combo", "values": ["F", "M", "NAO_INFORMADO"], "default": "NAO_INFORMADO"},
+            {"key": "data_referencia", "label": "Data de referência", "hint": "Data até a qual o estudo será estruturado (DD/MM/AAAA)."},
+            {"key": "der", "label": "DER (se já definida)", "hint": "Opcional. Formato DD/MM/AAAA."},
+        ]
+        initial = {
+            "titulo": f"Estudo previdenciário — {date.today().strftime('%d/%m/%Y')}",
+            "data_referencia": date.today().strftime("%d/%m/%Y"),
+            "sexo": "NAO_INFORMADO",
+        }
+        dialog = FormDialog(self.root, "Criar estudo sem cadastro", fields, initial)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+        try:
+            birth = iso_date_or_none(
+                str(dialog.result.get("data_nascimento") or ""),
+                "Data de nascimento",
+                required=True,
+            )
+            reference = iso_date_or_none(
+                str(dialog.result.get("data_referencia") or ""),
+                "Data de referência",
+                required=True,
+            )
+            der = iso_date_or_none(str(dialog.result.get("der") or ""), "DER")
+            sexo = str(dialog.result.get("sexo") or "NAO_INFORMADO").upper()
+            if sexo not in {"M", "F", "NAO_INFORMADO"}:
+                raise ValueError("Selecione M, F ou NAO_INFORMADO para o sexo.")
+            snapshot = {
+                "formato_snapshot": 1,
+                "origem": "ESTUDO_AVULSO",
+                "cliente_id": None,
+                "capturado_em": Database._now(),
+                "segurado": {
+                    "data_nascimento": birth,
+                    "sexo": sexo,
+                    "der": der,
+                    "dib": None,
+                    "pbc_marco": "DER",
+                    "pbc_data": None,
+                    "tipo_beneficio": "NAO_INFORMADO",
+                    "data_fato_gerador": None,
+                },
+                "vinculos": [],
+                "remuneracoes": [],
+                "documentos_atividade_especial": [],
+            }
+            study_id = self.db.create_calculation_study(
+                titulo=str(dialog.result.get("titulo") or ""),
+                tipo_calculo="ESTUDO_AVULSO",
+                data_referencia=str(reference),
+                der=der,
+                versao_motor=VERSAO_MOTOR,
+                parametros={
+                    "tipo_beneficio": "NAO_INFORMADO",
+                    "pbc_marco": "DER",
+                    "modo_analise_inicial": "AGUARDANDO_IMPORTACAO_OU_LANCAMENTO",
+                },
+                snapshot=snapshot,
+            )
+        except (ValueError, LookupError, sqlite3.Error) as exc:
+            messagebox.showerror(
+                "Estudo não criado",
+                f"Confira os dados informados.\n\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+        messagebox.showinfo(
+            "Estudo avulso criado",
+            f"Estudo #{study_id} criado sem CPF e sem cadastro definitivo.\n\n"
+            "A fotografia inicial contém os dados pessoais previdenciários informados, "
+            "mas ainda não contém vínculos ou salários. Importe os documentos ou lance "
+            "os períodos antes de executar qualquer cálculo.",
+            parent=self.root,
+        )
+        self._show_calculation_studies(select_study_id=study_id)
+
+    def _show_calculation_studies(self, select_study_id: Optional[int] = None) -> None:
+        """Lista estudos independentes e mostra integridade e conteúdo da fotografia."""
+        try:
+            records = self.db.list_calculation_studies()
+        except (sqlite3.Error, ValueError, json.JSONDecodeError) as exc:
+            messagebox.showerror(
+                "Não foi possível listar os estudos",
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+        window = tk.Toplevel(self.root)
+        window.title("Estudos e cálculos independentes")
+        window.geometry("1120x690")
+        window.minsize(900, 560)
+        window.configure(bg=BG)
+
+        tk.Label(
+            window, text="Estudos previdenciários",
+            bg=BG, fg=TEXT, font=("Segoe UI", 16, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 3))
+        tk.Label(
+            window,
+            text=(
+                "Cada estudo mantém sua própria fotografia dos dados. Alterações futuras no cadastro "
+                "não modificam o material já capturado; o hash permite detectar alteração indevida."
+            ),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1050, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        table_frame = tk.Frame(
+            window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1,
+        )
+        table_frame.pack(fill="both", expand=True, padx=18, pady=(0, 10))
+        columns = ("id", "titulo", "cliente", "tipo", "referencia", "status", "integridade")
+        tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=11)
+        headings = [
+            ("id", "ID", 50), ("titulo", "Título do estudo", 300),
+            ("cliente", "Vínculo com cadastro", 170), ("tipo", "Tipo", 135),
+            ("referencia", "Referência", 110), ("status", "Situação", 105),
+            ("integridade", "Fotografia", 105),
+        ]
+        for key, label, width in headings:
+            tree.heading(key, text=label)
+            tree.column(key, width=width, minwidth=55, anchor="w")
+        y_scroll = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+        x_scroll = ttk.Scrollbar(table_frame, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=y_scroll.set, xscrollcommand=x_scroll.set)
+        tree.grid(row=0, column=0, sticky="nsew", padx=(8, 0), pady=(8, 0))
+        y_scroll.grid(row=0, column=1, sticky="ns", pady=(8, 0))
+        x_scroll.grid(row=1, column=0, sticky="ew", padx=(8, 0))
+        table_frame.grid_rowconfigure(0, weight=1)
+        table_frame.grid_columnconfigure(0, weight=1)
+
+        detail = tk.Text(
+            window, height=9, wrap="word", bg=PANEL, fg=TEXT,
+            relief="solid", bd=1, font=("Segoe UI", 9),
+        )
+        detail.pack(fill="x", padx=18, pady=(0, 10))
+        by_id = {str(item["id"]): item for item in records}
+
+        def client_label(item: dict[str, Any]) -> str:
+            client_id = item.get("cliente_id")
+            if client_id is None:
+                return "Estudo avulso / desvinculado"
+            try:
+                client = self.db.get_client(int(client_id))
+            except (LookupError, sqlite3.Error, ValueError):
+                client = None
+            return str((client or {}).get("nome") or "Cadastro removido")
+
+        def refresh(select_id: Optional[int] = None) -> None:
+            tree.delete(*tree.get_children())
+            by_id.clear()
+            current = self.db.list_calculation_studies()
+            for item in current:
+                key = str(item["id"])
+                by_id[key] = item
+                integrity = "Íntegra" if item["snapshot_integrity_ok"] else "DIVERGENTE"
+                tree.insert(
+                    "", "end", iid=key,
+                    values=(
+                        item["id"], item["titulo"], client_label(item),
+                        item["tipo_calculo"],
+                        formatar_data_br(item["data_referencia"]),
+                        item["status"], integrity,
+                    ),
+                    tags=("bad",) if not item["snapshot_integrity_ok"] else (),
+                )
+            if select_id is not None and tree.exists(str(select_id)):
+                tree.selection_set(str(select_id))
+                tree.focus(str(select_id))
+                tree.see(str(select_id))
+                show_detail()
+
+        def show_detail(_event: Any = None) -> None:
+            selection = tree.selection()
+            if not selection:
+                return
+            item = by_id.get(selection[0])
+            if not item:
+                return
+            snapshot = item["snapshot"]
+            insured = snapshot.get("segurado") or {}
+            lines = [
+                f"Estudo #{item['id']} — {item['titulo']}",
+                f"Origem: {snapshot.get('origem') or 'não informada'} | Cliente vinculado: {item.get('cliente_id') or 'nenhum'}",
+                f"Data de referência: {formatar_data_br(item['data_referencia'])} | DER: {formatar_data_br(item.get('der'), 'não informada')}",
+                f"Segurado: nascimento {formatar_data_br(insured.get('data_nascimento'))} | sexo: {insured.get('sexo') or 'não informado'}",
+                f"Vínculos: {len(snapshot.get('vinculos') or [])} | Competências/salários: {len(snapshot.get('remuneracoes') or [])} | Documentos técnicos: {len(snapshot.get('documentos_atividade_especial') or [])}",
+                f"Motor registrado: {item['versao_motor']} | Situação: {item['status']} | Criado em: {item['criado_em']}",
+                f"SHA-256 da fotografia e parâmetros: {item['snapshot_sha256']}",
+                f"Integridade: {'OK' if item['snapshot_integrity_ok'] else 'FALHA — NÃO UTILIZAR ESTA FOTOGRAFIA'}",
+                "",
+                "PARÂMETROS DO ESTUDO:",
+                json.dumps(item["parametros"], ensure_ascii=False, indent=2),
+            ]
+            if item.get("resultado") is not None:
+                lines.extend(["", "ÚLTIMO RESULTADO REGISTRADO:", json.dumps(item["resultado"], ensure_ascii=False, indent=2)])
+            else:
+                lines.extend([
+                    "",
+                    "RESULTADO: ainda não existe.",
+                    "Este estudo já possui armazenamento independente e fotografia íntegra. "
+                    "A execução do motor diretamente sobre snapshots será conectada em etapa própria; "
+                    "não há cálculo ou RMI liberado por esta tela.",
+                ])
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            detail.insert("1.0", "\n".join(lines))
+            detail.configure(state="disabled")
+
+        def execute_selected() -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showinfo(
+                    "Selecione um estudo",
+                    "Escolha um estudo vinculado a um cliente para executar a prévia.",
+                    parent=window,
+                )
+                return
+            study_id = int(selection[0])
+            item = by_id.get(selection[0])
+            if not item:
+                return
+            if not item.get("snapshot_integrity_ok"):
+                messagebox.showerror(
+                    "Fotografia divergente",
+                    "O SHA-256 da fotografia não confere. O estudo foi bloqueado para evitar "
+                    "cálculo com dados alterados.",
+                    parent=window,
+                )
+                return
+            client_id = item.get("cliente_id")
+            if client_id is None:
+                messagebox.showinfo(
+                    "Estudo avulso",
+                    "Este estudo ainda não está associado a um cadastro e não possui editor interno "
+                    "de vínculos/salários. A execução de estudos avulsos será liberada depois da "
+                    "edição de períodos e remunerações dentro do próprio estudo.",
+                    parent=window,
+                )
+                return
+
+            snapshot = item["snapshot"]
+            frozen_profile = snapshot.get("segurado") or {}
+            frozen_cnis = {
+                "cliente_id": int(client_id),
+                "vinculos": list(snapshot.get("vinculos") or []),
+                "remuneracoes": list(snapshot.get("remuneracoes") or []),
+                "documentos_atividade_especial": list(
+                    snapshot.get("documentos_atividade_especial") or []
+                ),
+                "cenario": {
+                    "origem": "ESTUDO_INDEPENDENTE",
+                    "id_estudo": study_id,
+                    "titulo": item["titulo"],
+                    "snapshot_sha256": item["snapshot_sha256"],
+                },
+            }
+            try:
+                result = analisar_cliente(
+                    self.db,
+                    int(client_id),
+                    str(item["data_referencia"]),
+                    modo_automatico=True,
+                    snapshot_cnis=frozen_cnis,
+                    snapshot_segurado=frozen_profile,
+                )
+                stored_result = montar_snapshot_calculo(result)
+                stored_result["id_estudo"] = study_id
+                stored_result["hash_fotografia_entrada"] = item["snapshot_sha256"]
+                stored_result["natureza_resultado"] = "PREVIA_AUTOMATICA_INDEPENDENTE"
+                self.db.save_calculation_study_result(
+                    study_id,
+                    stored_result,
+                    status="EM_ANALISE",
+                )
+            except (ValueError, LookupError, sqlite3.Error, TypeError) as exc:
+                messagebox.showerror(
+                    "Prévia não executada",
+                    f"O estudo foi preservado e nenhum dado original foi alterado.\n\n"
+                    f"{type(exc).__name__}: {exc}",
+                    parent=window,
+                )
+                return
+
+            self._set_client(int(client_id))
+            window.destroy()
+            self._render_calculation_result(result, client_id=int(client_id))
+            messagebox.showinfo(
+                "Prévia do estudo salva",
+                f"A prévia preliminar do estudo #{study_id} foi executada usando a fotografia "
+                "congelada, não as remunerações atuais do cadastro.\n\n"
+                "O resultado permanece em análise. A RMI não é liberada por este fluxo e "
+                "depende da homologação específica da modalidade.",
+                parent=self.root,
+            )
+
+        def delete_selected() -> None:
+            selection = tree.selection()
+            if not selection:
+                messagebox.showinfo("Selecione um estudo", "Escolha o estudo que deseja excluir.", parent=window)
+                return
+            study_id = int(selection[0])
+            item = by_id.get(selection[0], {})
+            if not messagebox.askyesno(
+                "Excluir estudo",
+                f"Deseja excluir somente o estudo #{study_id} — {item.get('titulo') or ''}?\n\n"
+                "O cadastro do cliente, o CNIS e os documentos originais não serão excluídos.",
+                icon="warning",
+                parent=window,
+            ):
+                return
+            try:
+                self.db.delete_calculation_study(study_id)
+            except (LookupError, sqlite3.Error) as exc:
+                messagebox.showerror("Estudo não excluído", str(exc), parent=window)
+                return
+            detail.configure(state="normal")
+            detail.delete("1.0", "end")
+            detail.configure(state="disabled")
+            refresh()
+
+        tree.bind("<<TreeviewSelect>>", show_detail)
+        tree.bind("<Double-1>", show_detail)
+        tree.tag_configure("bad", background="#FDECEC")
+        actions = tk.Frame(window, bg=BG)
+        actions.pack(fill="x", padx=18, pady=(0, 16))
+        ttk.Button(
+            actions, text="Executar prévia do estudo",
+            command=execute_selected,
+        ).pack(side="left")
+        ttk.Button(
+            actions, text="Excluir estudo selecionado",
+            command=delete_selected,
+        ).pack(side="right")
+        ttk.Button(
+            actions, text="Fechar", command=window.destroy,
+        ).pack(side="right", padx=(0, 8))
+        refresh(select_study_id)
+        if not records:
+            detail.configure(state="normal")
+            detail.insert(
+                "1.0",
+                "Ainda não há estudos. Use 'Novo estudo independente' para iniciar "
+                "um caso vinculado a um cliente ou sem cadastro definitivo.",
+            )
+            detail.configure(state="disabled")
 
     def _simulate_cnis_correction(self) -> None:
         """Compara uma hipótese documentada sem alterar o CNIS nem o banco original."""
