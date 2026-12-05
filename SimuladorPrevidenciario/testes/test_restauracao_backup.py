@@ -192,7 +192,8 @@ def test_nao_altera_dados_atuais_quando_hash_e_invalido(tmp_path):
     _make_backup(archive)
 
     with zipfile.ZipFile(archive, "a") as changed:
-        changed.writestr("documentos/cliente_1/cnis.pdf", b"conteudo adulterado")
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            changed.writestr("documentos/cliente_1/cnis.pdf", b"conteudo adulterado")
     database = FakeDatabase(live_db)
 
     with pytest.raises(BackupValidationError):
