@@ -4089,8 +4089,9 @@ class PrevidenciarioApp:
                 )
                 return
 
-            if client_id is not None:
-                self._set_client(int(client_id))
+            # Evita deixar o cabeçalho apontando para outro segurado ao
+            # abrir o resultado de um estudo avulso/desvinculado.
+            self._set_client(int(client_id) if client_id is not None else None)
             window.destroy()
             self._render_calculation_result(
                 result,
