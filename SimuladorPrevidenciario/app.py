@@ -1346,7 +1346,7 @@ class PrevidenciarioApp:
                 f"Cliente: {self.selected_client.get('nome') if self.selected_client else client_id}\n"
                 f"CPF: {self._mask_cpf(extracted_cpf) if extracted_cpf else 'não identificado no CNIS'}\n"
                 f"PIS/PASEP/NIT: {personal.get('pis_pasep') or 'não identificado'}\n"
-                f"Data de nascimento: {formatar_data_br(personal.get('data_nascimento'), 'não identificada')}\\n"
+                f"Data de nascimento: {formatar_data_br(personal.get('data_nascimento'), 'não identificada')}\n"
                 f"Vínculos importados: {saved['vinculos_inseridos']}\n"
                 f"Competências importadas: {saved['remuneracoes_inseridas']}\n"
                 f"Campos pessoais a conferir: {', '.join(suggestion.get('campos_pessoais_a_conferir', [])) or 'nenhum'}\n\n"
