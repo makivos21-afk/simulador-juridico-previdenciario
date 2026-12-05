@@ -985,8 +985,8 @@ class PrevidenciarioApp:
         if self.selected_client:
             c = self.selected_client
             facts = [
-                ("Nome", c["nome"]), ("CPF", self._mask_cpf(c["cpf"])), ("Nascimento", c["data_nascimento"]),
-                ("Sexo cadastrado", c["sexo"]), ("DER", c.get("der") or "Não informada"),
+                ("Nome", c["nome"]), ("CPF", self._mask_cpf(c["cpf"])), ("Nascimento", formatar_data_br(c["data_nascimento"])),
+                ("Sexo cadastrado", c["sexo"]), ("DER", formatar_data_br(c.get("der"), "Não informada")),
             ]
             for label, value in facts:
                 line = tk.Frame(left, bg=PANEL)
@@ -1346,7 +1346,7 @@ class PrevidenciarioApp:
                 f"Cliente: {self.selected_client.get('nome') if self.selected_client else client_id}\n"
                 f"CPF: {self._mask_cpf(extracted_cpf) if extracted_cpf else 'não identificado no CNIS'}\n"
                 f"PIS/PASEP/NIT: {personal.get('pis_pasep') or 'não identificado'}\n"
-                f"Data de nascimento: {personal.get('data_nascimento') or 'não identificada'}\n"
+                f"Data de nascimento: {formatar_data_br(personal.get('data_nascimento'), 'não identificada')}\\n"
                 f"Vínculos importados: {saved['vinculos_inseridos']}\n"
                 f"Competências importadas: {saved['remuneracoes_inseridas']}\n"
                 f"Campos pessoais a conferir: {', '.join(suggestion.get('campos_pessoais_a_conferir', [])) or 'nenhum'}\n\n"
@@ -3476,7 +3476,7 @@ class PrevidenciarioApp:
             employer = str(row.get("empregador") or row.get("categoria") or "Vínculo")
             label = (
                 f"VÍNCULO #{row['id']} — {employer} "
-                f"({row.get('data_inicio') or 'sem início'} a {row.get('data_fim') or 'em aberto'})"
+                f"({formatar_data_br(row.get('data_inicio'), 'sem início')} a {formatar_data_br(row.get('data_fim'), 'em aberto')})"
             )
             target_options.append(label)
             target_map[label] = {"alvo_tipo": "VINCULO", "alvo_id": int(row["id"])}
@@ -4131,7 +4131,7 @@ class PrevidenciarioApp:
                 "O cenário considera plano normal de 20%."
             ),
             f"Base inicial: {money(result['salario_contribuicao_inicial_centavos'])}; crescimento real anual: {result['crescimento_real_anual_percentual']}%.",
-            f"Período projetado: {result['data_inicio_contribuicao_projetada']} a {result['data_fim_projecao']}.",
+            f"Período projetado: {formatar_data_br(result['data_inicio_contribuicao_projetada'])} a {formatar_data_br(result['data_fim_projecao'])}.",
             f"Competências históricas aproveitadas: {result['competencias_historicas_utilizadas']}; competências futuras hipotéticas: {result['competencias_futuras_simuladas']}.",
             f"Desembolsos futuros no horizonte: {money(result['custo_total_contribuicoes_futuras_centavos_no_horizonte'])}. Investimento contributivo histórico não estimado por ausência de registro completo de pagamentos.",
             "Legenda: verde = primeira data mais rápida; azul = maior renda estimada; amarelo = menor recuperação simples.",
@@ -4609,7 +4609,7 @@ class PrevidenciarioApp:
             age = snapshot.get("idade") or [None, None, None]
             lines = [
                 f"Versão: {item['nome_calculo']}",
-                f"Data de referência: {item['data_referencia']} | DER: {item['der'] or 'não informada'}",
+                f"Data de referência: {formatar_data_br(item['data_referencia'])} | DER: {formatar_data_br(item['der'], 'não informada')}",
                 f"Motor: {item['versao_motor']} | Salvo em: {item['criado_em']}",
                 f"Tempo: {snapshot.get('tempo_dias', 0)} dias ({snapshot.get('tempo_anos_decimal', '0')} anos)",
                 f"Idade: {age[0]}a {age[1]}m {age[2]}d | Carência: {snapshot.get('carencia_meses', 0)} meses",
@@ -4788,7 +4788,7 @@ class PrevidenciarioApp:
                 + (
                     "Vínculos facultativos concomitantes: "
                     + ", ".join(
-                        f"ID {entry.get('vinculo_id')} ({entry.get('data_inicio')} a {entry.get('data_fim')})"
+                        f"ID {entry.get('vinculo_id')} ({formatar_data_br(entry.get('data_inicio'))} a {formatar_data_br(entry.get('data_fim'))})"
                         for entry in item.get("vinculos_facultativos_concomitantes", [])
                     )
                     + "\n"
@@ -4813,7 +4813,7 @@ class PrevidenciarioApp:
         if periods:
             period_text = "\n".join(
                 f"Vínculo {item.get('vinculo_id')}: {', '.join(item.get('classificacoes', []))} — "
-                f"{item.get('data_inicio') or 'sem início'} a {item.get('data_fim') or 'em aberto'} "
+                f"{formatar_data_br(item.get('data_inicio'), 'sem início')} a {formatar_data_br(item.get('data_fim'), 'em aberto')} "
                 f"({item.get('status_revisao') or 'sem revisão'})."
                 for item in periods
             )
@@ -4897,7 +4897,7 @@ class PrevidenciarioApp:
             for period in non_urban[:8]:
                 lines.append(
                     f"Vínculo #{period.get('vinculo_id', '—')} — {period.get('categoria') or 'categoria não informada'} "
-                    f"({period.get('data_inicio') or 'início não informado'} a {period.get('data_fim') or 'em aberto'}): "
+                    f"({formatar_data_br(period.get('data_inicio'), 'início não informado')} a {formatar_data_br(period.get('data_fim'), 'em aberto')}): "
                     f"{period.get('status_triagem', 'pendente')}."
                 )
                 for triage in period.get("triagens_modalidade", []):
@@ -4943,14 +4943,14 @@ class PrevidenciarioApp:
             "DIVISOR MÍNIMO DE 108 MESES",
             f"Status: {divisor_info.get('status', 'NÃO AVALIADO')}",
             f"Espécie: {divisor_info.get('tipo_beneficio', '—')}",
-            f"Fato gerador: {divisor_info.get('data_fato_gerador') or 'não informado'}",
+            f"Fato gerador: {formatar_data_br(divisor_info.get('data_fato_gerador'), 'não informado')}",
             f"Divisor mínimo: {divisor_info.get('divisor_minimo_meses') or 'não aplicável/não confirmado'}",
             str(divisor_info.get('observacao') or ""),
             f"Fundamento: {divisor_info.get('fundamento') or '—'}",
             "",
             "DIVISOR HISTÓRICO DE 60% — LEI 9.876/1999",
             f"Status: {historico_60.get('status', 'NÃO AVALIADO')}",
-            f"DIB considerada: {historico_60.get('data_dib') or 'não informada'}",
+            f"DIB considerada: {formatar_data_br(historico_60.get('data_dib'), 'não informada')}",
             f"Período julho/1994 até DIB: {historico_60.get('periodo_decorrido_meses') or '—'} meses",
             f"60% teórico do período: {historico_60.get('piso_teorico_60_porcento_meses') or '—'} meses",
             f"Divisor final: {historico_60.get('divisor_final_meses') or 'não definido'}",
