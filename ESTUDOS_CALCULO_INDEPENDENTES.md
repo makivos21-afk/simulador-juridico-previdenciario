@@ -32,8 +32,8 @@ A tabela estudos_calculo registra:
 
 ## Limite funcional da primeira entrega
 
-A etapa oferece criação, captura, listagem, verificação de integridade, mudança de título/situação e exclusão protegida. Ainda não oferece editor interno de vínculos e remunerações nem executa o motor de cálculo sobre o snapshot congelado. A interface deixa essa limitação explícita para não confundir persistência de estudo com cálculo previdenciário concluído.
+A etapa oferece criação, captura, listagem, verificação de integridade, mudança de título/situação, exclusão protegida e prévia preliminar para estudos vinculados. A prévia usa o perfil e as listas de vínculos/remunerações/documentos congeladas, e grava o resultado no próprio estudo como EM_ANALISE. Estudos avulsos ainda não podem ser executados porque não existe editor interno de períodos e salários. A RMI definitiva continua bloqueada.
 
 ## Próximo passo técnico
 
-Criar um executor que receba somente o snapshot e os parâmetros do estudo, além de pacotes de bases oficiais versionados e identificados por hash. O executor deverá produzir memória reproduzível sem reler o CNIS atual e sem alterar o cadastro de origem.
+Criar editor de períodos/remunerações para estudos avulsos e versionar também as bases oficiais utilizadas por cada execução. A próxima evolução deverá identificar hashes e coberturas das séries de teto, salário mínimo, fatores MPS e regras jurídicas, além de permitir reproduzir a memória sem consultar versões posteriores.
