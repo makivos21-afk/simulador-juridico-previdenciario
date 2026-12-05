@@ -85,7 +85,7 @@ MODULES: tuple[ModuleDefinition, ...] = (
         "planejamento", "CONCESSÃO E PLANEJAMENTO", "Planejamento previdenciário",
         "Projeções de contribuições, datas futuras, valores estimados e comparação de cenários.",
         "PARCIAL", "calculos", 3,
-        ("Cenários editáveis e independentes", "Projeção mensal de contribuições futuras",
+        ("Cenários editáveis e independentes", "Estudos com fotografia isolada do histórico contributivo e parâmetros próprios", "Projeção mensal de contribuições futuras",
          "Comparação por DIB, RMI, custo e retorno do investimento",
          "Relatório para apresentar ao segurado"),
         ("Projeções não alteram o CNIS original", "Hipóteses ficam separadas dos fatos comprovados",
