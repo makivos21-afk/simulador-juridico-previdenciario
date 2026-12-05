@@ -1954,8 +1954,8 @@ class PrevidenciarioApp:
         def refresh() -> None:
             tree.delete(*tree.get_children())
             for document in self.db.list_special_documents(client_id, vinculo_id):
-                start = document.get("periodo_inicio") or "—"
-                end = document.get("periodo_fim") or "—"
+                start = formatar_data_br(document.get("periodo_inicio"))
+                end = formatar_data_br(document.get("periodo_fim"))
                 status = document.get("status_conferencia") or "PENDENTE"
                 tag = "checked" if status == "METADADOS_CONFERIDOS" else "divergence" if status == "DIVERGENCIA" else "pending"
                 tree.insert(
@@ -1973,9 +1973,9 @@ class PrevidenciarioApp:
              "values": ["PPP", "LTCAT", "FORMULARIO_ANTIGO", "LAUDO_JUDICIAL", "PGR", "PPRA", "OUTRO"]},
             {"key": "identificacao", "label": "Identificação / número"},
             {"key": "emissor", "label": "Empresa / emissor"},
-            {"key": "data_emissao", "label": "Data de emissão", "hint": "Opcional. Formato AAAA-MM-DD."},
-            {"key": "periodo_inicio", "label": "Início do período analisado", "hint": "Opcional. Formato AAAA-MM-DD."},
-            {"key": "periodo_fim", "label": "Fim do período analisado", "hint": "Opcional. Formato AAAA-MM-DD."},
+            {"key": "data_emissao", "label": "Data de emissão", "hint": "Opcional. Formato DD/MM/AAAA."},
+            {"key": "periodo_inicio", "label": "Início do período analisado", "hint": "Opcional. Formato DD/MM/AAAA."},
+            {"key": "periodo_fim", "label": "Fim do período analisado", "hint": "Opcional. Formato DD/MM/AAAA."},
             {"key": "agente_nocivo", "label": "Agente nocivo indicado"},
             {"key": "criterio_avaliacao", "label": "Critério de avaliação", "type": "combo",
              "values": ["NAO_INFORMADO", "QUANTITATIVO", "QUALITATIVO"]},
@@ -1999,9 +1999,21 @@ class PrevidenciarioApp:
             defaults.setdefault("criterio_avaliacao", "NAO_INFORMADO")
             defaults.setdefault("exposicao_habitual_permanente", "NAO_INFORMADO")
             defaults.setdefault("status_conferencia", "PENDENTE")
+            for date_key in ("data_emissao", "periodo_inicio", "periodo_fim"):
+                if defaults.get(date_key):
+                    defaults[date_key] = formatar_data_br(defaults[date_key], "")
             dialog = FormDialog(window, "Dados técnicos do documento", fields, defaults)
             window.wait_window(dialog)
-            return dialog.result
+            if not dialog.result:
+                return None
+            result = dict(dialog.result)
+            for date_key, label in (
+                ("data_emissao", "Data de emissão"),
+                ("periodo_inicio", "Início do período"),
+                ("periodo_fim", "Fim do período"),
+            ):
+                result[date_key] = iso_date_or_none(str(result.get(date_key) or ""), label)
+            return result
 
         def add_document() -> None:
             data = document_form()
@@ -2308,7 +2320,7 @@ class PrevidenciarioApp:
             {"key": "competencia", "label": "Competência", "hint": "Formato AAAA-MM."},
             {"key": "vinculo_opcao", "label": "Vínculo associado", "type": "combo", "values": options,
              "hint": "Associe manualmente somente após conferir a origem desta competência."},
-            {"key": "data_pagamento", "label": "Data de pagamento", "hint": "Formato AAAA-MM-DD, se disponível."},
+            {"key": "data_pagamento", "label": "Data de pagamento", "hint": "Formato brasileiro DD/MM/AAAA, se disponível."},
             {"key": "valor_contribuicao", "label": "Valor da contribuição", "hint": "Ex.: 165,00"},
             {"key": "aliquota_percentual", "label": "Alíquota (%)", "hint": "Ex.: 5, 11 ou 20. A alíquota válida depende da categoria e da competência."},
             {"key": "categoria_contribuicao", "label": "Categoria do recolhimento", "type": "combo", "values": ["", "CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "MEI", "EMPREGADO", "DOMESTICO", "AVULSO", "SEGURADO_ESPECIAL", "NAO_IDENTIFICADA"]},
@@ -2320,6 +2332,8 @@ class PrevidenciarioApp:
             {"key": "observacoes", "label": "Observações", "type": "text"},
         ]
         form_initial = dict(initial or {"tipo_lancamento": "REMUNERACAO"})
+        if form_initial.get("data_pagamento"):
+            form_initial["data_pagamento"] = formatar_data_br(form_initial["data_pagamento"], "")
         form_initial["vinculo_opcao"] = selected_option
         dialog = FormDialog(self.root, "Editar competência" if initial else "Adicionar competência", fields, form_initial)
         self.root.wait_window(dialog)
@@ -3074,7 +3088,7 @@ class PrevidenciarioApp:
             {"key": "orgao", "label": "Órgão oficial"},
             {"key": "titulo_fonte", "label": "Título da publicação"},
             {"key": "url_fonte", "label": "URL oficial HTTPS"},
-            {"key": "data_publicacao", "label": "Data publicação (opcional)"},
+            {"key": "data_publicacao", "label": "Data publicação (opcional)", "hint": "Formato DD/MM/AAAA."},
             {"key": "fundamento_legal", "label": "Fundamento legal (opcional)"},
         ]
         dialog = FormDialog(self.root, "Identificação e procedência da tabela", fields)
@@ -3083,6 +3097,10 @@ class PrevidenciarioApp:
             return
 
         metadata = dict(dialog.result)
+        metadata["data_publicacao"] = iso_date_or_none(
+            str(metadata.get("data_publicacao") or ""),
+            "Data de publicação",
+        )
         metadata["oficial"] = True  # o importador também exige domínio gov.br
         try:
             result = importar_tabela_csv(self.db, path, **metadata)
@@ -3742,11 +3760,11 @@ class PrevidenciarioApp:
             messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de comparar cenários.", parent=self.root)
             return
         fields = [
-            {"key": "data_1", "label": "Data do cenário 1", "hint": "Formato AAAA-MM-DD"},
-            {"key": "data_2", "label": "Data do cenário 2", "hint": "Formato AAAA-MM-DD"},
-            {"key": "data_3", "label": "Data do cenário 3 (opcional)", "hint": "Deixe em branco para comparar duas datas."},
-            {"key": "data_4", "label": "Data do cenário 4 (opcional)", "hint": "Máximo de cinco cenários."},
-            {"key": "data_5", "label": "Data do cenário 5 (opcional)", "hint": "Máximo de cinco cenários."},
+            {"key": "data_1", "label": "Data do cenário 1", "hint": "Formato DD/MM/AAAA"},
+            {"key": "data_2", "label": "Data do cenário 2", "hint": "Formato DD/MM/AAAA"},
+            {"key": "data_3", "label": "Data do cenário 3 (opcional)", "hint": "DD/MM/AAAA. Deixe em branco para comparar duas datas."},
+            {"key": "data_4", "label": "Data do cenário 4 (opcional)", "hint": "DD/MM/AAAA. Máximo de cinco cenários."},
+            {"key": "data_5", "label": "Data do cenário 5 (opcional)", "hint": "DD/MM/AAAA. Máximo de cinco cenários."},
         ]
         dialog = FormDialog(self.root, "Comparar datas de aposentadoria", fields)
         self.root.wait_window(dialog)
@@ -3758,6 +3776,10 @@ class PrevidenciarioApp:
         ]
         dates = [value for value in dates if value]
         try:
+            dates = [
+                str(iso_date_or_none(value, f"Data do cenário {index}", required=True))
+                for index, value in enumerate(dates, start=1)
+            ]
             result = comparar_cenarios_por_data(self.db, int(self.selected_client_id), dates)
         except (ValueError, LookupError, sqlite3.Error) as exc:
             messagebox.showerror("Não foi possível comparar", str(exc), parent=self.root)
