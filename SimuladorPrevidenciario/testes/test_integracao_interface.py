@@ -1916,3 +1916,18 @@ def test_janela_inicial_preserva_tamanho_desejado_em_monitor_grande():
     geometry = calcular_geometria_inicial(1920, 1080)
     assert geometry[:2] == (1320, 820)
     assert geometry[2:4] == (300, 130)
+
+def test_janela_auxiliar_cabe_em_monitor_de_resolucao_menor():
+    width, height, x, y, min_width, min_height = calcular_geometria_inicial(
+        1024,
+        768,
+        largura_desejada=1120,
+        altura_desejada=690,
+        largura_minima=900,
+        altura_minima=560,
+    )
+    assert (width, height) == (976, 672)
+    assert x + width <= 1024
+    assert y + height <= 768
+    assert min_width <= width
+    assert min_height <= height
