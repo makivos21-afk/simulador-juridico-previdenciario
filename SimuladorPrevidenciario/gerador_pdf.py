@@ -1083,7 +1083,7 @@ def gerar_relatorio_auditoria_cnis(
     def safe(value: Any, fallback: str = "—") -> str:
         if value is None or value == "":
             return fallback
-        return escape(str(value)).replace("\\n", "<br/>")
+        return escape(str(value)).replace("\n", "<br/>")
 
     generated = datetime.now().astimezone().strftime("%d/%m/%Y às %H:%M %Z")
     severity_labels = (
