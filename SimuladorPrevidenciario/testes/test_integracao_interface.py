@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, cnis_import_preview_text, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text
+from app import month_or_raise, money, cnis_import_preview_text, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text, iso_date_or_none, formatar_data_br
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1752,10 +1752,10 @@ def test_previa_da_importacao_exibe_salario_contribuicao_valor_pago_e_indicadore
     assert "IREM-INDPEND (1), PEXT (1)" in preview
     assert "Contribuição: R$ 300,00" in preview
     assert "Salário: R$ 1.500,00" in preview
-    assert "Pagamento: 1990-02-15" in preview
+    assert "Pagamento: 15/02/1990" in preview
     assert "EMPRESA TESTE" in preview
     assert "CNPJ: 12.345.678/0001-95" in preview
-    assert "Período: 1990-01-01 a 1995-12-31" in preview
+    assert "Período: 01/01/1990 a 31/12/1995" in preview
     assert "Categoria: EMPREGADO" in preview
     assert "dígitos verificadores não são validados" in preview
 
@@ -1861,3 +1861,31 @@ def test_previa_distingue_prec_menor_min_antes_e_depois_da_reforma() -> None:
     assert "competência anterior a 11/2019" in preview
     assert "competência a partir de 11/2019" in preview
     assert "PREC-MENOR-MIN" in preview
+
+
+def test_datas_brasileiras_sao_aceitas_e_normalizadas_para_iso() -> None:
+    assert iso_date_or_none("23/04/1965", "Data de nascimento", required=True) == "1965-04-23"
+    assert iso_date_or_none("1965-04-23", "Data de nascimento", required=True) == "1965-04-23"
+    assert iso_date_or_none("", "DER") is None
+    assert formatar_data_br("1965-04-23") == "23/04/1965"
+    assert formatar_data_br("23/04/1965") == "23/04/1965"
+    assert formatar_data_br(None) == "—"
+
+
+def test_data_brasileira_invalida_e_rejeitada() -> None:
+    with pytest.raises(ValueError, match="DD/MM/AAAA"):
+        iso_date_or_none("31/02/1965", "Data de nascimento", required=True)
+    with pytest.raises(ValueError, match="DD/MM/AAAA"):
+        iso_date_or_none("1965/04/23", "Data de nascimento", required=True)
+
+
+def test_previa_cnis_exibe_datas_com_formato_brasileiro() -> None:
+    result = _cnis()
+    result.vinculos[0].data_inicio = "1990-01-01"
+    result.vinculos[0].data_fim = "1995-12-31"
+    result.remuneracoes[0].data_pagamento = "1990-02-15"
+
+    preview = cnis_import_preview_text(result)
+
+    assert "Período: 01/01/1990 a 31/12/1995" in preview
+    assert "Pagamento: 15/02/1990" in preview
