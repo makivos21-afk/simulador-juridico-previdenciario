@@ -1163,10 +1163,23 @@ def analisar_cliente(
             if int(item.get("cliente_id") or 0) != int(client_id):
                 raise ValueError("O snapshot contém registro associado a outro cliente.")
         cenario_metadata = snapshot_cnis.get("cenario")
-        warnings.append(
-            "CENÁRIO HIPOTÉTICO DO ADVOGADO: esta prévia utiliza cópias em memória com "
-            "hipóteses documentadas. O CNIS original e o banco de dados não foram alterados."
-        )
+        if isinstance(cenario_metadata, dict) and cenario_metadata.get("origem") == "ESTUDO_INDEPENDENTE":
+            warnings.append(
+                "ESTUDO INDEPENDENTE: esta prévia utiliza a fotografia congelada de perfil, "
+                "vínculos, remunerações e documentos capturada ao criar o estudo. O cadastro "
+                "e o CNIS originais não foram alterados."
+            )
+            warnings.append(
+                "BASES DE REFERÊNCIA: salário mínimo, teto RGPS, fatores MPS e regras locais "
+                "são consultados na base do aplicativo no momento da execução. Esses conjuntos "
+                "não fazem parte do hash da fotografia pessoal e devem ser identificados no "
+                "relatório para reprodutibilidade integral."
+            )
+        else:
+            warnings.append(
+                "CENÁRIO HIPOTÉTICO DO ADVOGADO: esta prévia utiliza cópias em memória com "
+                "hipóteses documentadas. O CNIS original e o banco de dados não foram alterados."
+            )
 
     with database.connection() as conn:
         if snapshot_cnis is None:
