@@ -45,7 +45,7 @@ A tabela `estudos_calculo_versoes` preserva cada versão das entradas:
 ## Execução e limites atuais
 
 - Estudos vinculados podem executar uma prévia automática preliminar usando perfil, vínculos, remunerações e documentos congelados.
-- Estudos avulsos já podem receber vínculos e remunerações no próprio estudo, mas a execução automática ainda não está liberada. O integrador atual exige uma chave de cliente para consultar dados do perfil; a próxima etapa deverá desacoplar o motor e as consultas de referência dessa chave, sem criar cliente fictício.
+- Estudos avulsos podem receber vínculos e remunerações e executar prévia preliminar diretamente da fotografia versionada, sem cliente ou cadastro fictício. A fotografia pessoal fornece perfil, períodos, remunerações e documentos; as bases oficiais de referência continuam sendo consultadas no banco local.
 - A prévia urbana geral atual trata COMUM e RECOLHIMENTO. Outras categorias ficam registradas e sinalizadas para regras próprias; não são automaticamente reconhecidas como tempo.
 - Salário ausente, competência ilegível, baixa confiança, indicadores impeditivos e registros pendentes continuam bloqueados conforme as regras do motor.
 - Bases oficiais (salário mínimo, teto, fatores MPS, INPC e regras) ainda são consultadas da base local do aplicativo durante a execução. Elas não estão integralmente congeladas no hash do estudo; por isso a reprodução jurídica/matemática perfeita entre versões do aplicativo ainda depende do versionamento dessas bases.
@@ -53,7 +53,7 @@ A tabela `estudos_calculo_versoes` preserva cada versão das entradas:
 
 ## Próximas etapas
 
-1. Desacoplar a execução do motor do identificador de cliente e liberar estudos avulsos sem cadastro fictício.
-2. Versionar os conjuntos oficiais utilizados por cada cálculo, com fonte, período de cobertura e checksum.
-3. Expandir e homologar regras de aposentadoria, benefícios e RMI por modalidade.
-4. Gerar memória de cálculo reproduzível que detalhe os vínculos e as competências efetivamente usados, excluídos ou bloqueados.
+1. Versionar as bases oficiais utilizadas por cada execução, com fonte, período de cobertura, data de atualização e checksum.
+2. Expandir e homologar regras de aposentadoria, benefícios e RMI por modalidade.
+3. Gerar memória de cálculo reproduzível que detalhe vínculos e competências efetivamente usados, excluídos ou bloqueados.
+
