@@ -4039,20 +4039,10 @@ class PrevidenciarioApp:
                 )
                 return
             client_id = item.get("cliente_id")
-            if client_id is None:
-                messagebox.showinfo(
-                    "Estudo avulso",
-                    "O estudo avulso já permite editar vínculos e remunerações sem criar cliente fictício. "
-                    "A execução ainda depende da etapa de desacoplar o motor de cálculo da chave "
-                    "obrigatória de cliente; nenhum cadastro provisório será criado para contornar isso.",
-                    parent=window,
-                )
-                return
-
             snapshot = item["snapshot"]
             frozen_profile = snapshot.get("segurado") or {}
             frozen_cnis = {
-                "cliente_id": int(client_id),
+                "cliente_id": int(client_id) if client_id is not None else None,
                 "vinculos": list(snapshot.get("vinculos") or []),
                 "remuneracoes": list(snapshot.get("remuneracoes") or []),
                 "documentos_atividade_especial": list(
@@ -4068,7 +4058,7 @@ class PrevidenciarioApp:
             try:
                 result = analisar_cliente(
                     self.db,
-                    int(client_id),
+                    int(client_id) if client_id is not None else None,
                     str(item["data_referencia"]),
                     modo_automatico=True,
                     snapshot_cnis=frozen_cnis,
@@ -4092,9 +4082,13 @@ class PrevidenciarioApp:
                 )
                 return
 
-            self._set_client(int(client_id))
+            if client_id is not None:
+                self._set_client(int(client_id))
             window.destroy()
-            self._render_calculation_result(result, client_id=int(client_id))
+            self._render_calculation_result(
+                result,
+                client_id=int(client_id) if client_id is not None else None,
+            )
             messagebox.showinfo(
                 "Prévia do estudo salva",
                 f"A prévia preliminar do estudo #{study_id} foi executada usando a fotografia "
