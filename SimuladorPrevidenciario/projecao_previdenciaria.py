@@ -212,6 +212,7 @@ def simular_projecao(
             str(item.get("categoria") or "COMUM"),
             item.get("especial_grau"), bool(item.get("contar", True)),
             str(item.get("observacao") or ""),
+            bool(item.get("especial_conversao_confirmada", False)),
         )
         for item in periodos_historicos
     ]
@@ -265,6 +266,7 @@ def simular_projecao(
         pbc_media_habilitada=True,
         piso_beneficio_centavos=minimum_current,
         teto_beneficio_centavos=ceiling_current,
+        converter_especial=True,
     )
     for rule in current_rules:
         if rule.elegivel and regra_permitida_na_modalidade(rule):
@@ -347,6 +349,7 @@ def simular_projecao(
             pbc_media_habilitada=True,
             piso_beneficio_centavos=minimum_current,
             teto_beneficio_centavos=ceiling_current,
+            converter_especial=True,
         )
         for rule in rules:
             if not rule.elegivel or not regra_permitida_na_modalidade(rule):
