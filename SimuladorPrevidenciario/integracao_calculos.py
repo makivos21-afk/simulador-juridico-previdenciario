@@ -1713,6 +1713,11 @@ def analisar_cliente(
             carencia_meses=months,
             carencia_ate_reforma_meses=special_carency_at_reform,
             carencia_meses_por_ano=special_carency_by_year,
+            # Não concluir ausência de carência enquanto houver salários/competências
+            # pendentes, sem valor ou bloqueados que possam alterar a contagem.
+            carencia_tem_pendencias=bool(
+                pending_salaries or automatic_salaries_blocked or missing_salary_values
+            ),
         )
     except (TypeError, ValueError) as exc:
         special_retirement = {
