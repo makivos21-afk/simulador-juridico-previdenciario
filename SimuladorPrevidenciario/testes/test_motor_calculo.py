@@ -1321,7 +1321,7 @@ def test_direito_adquirido_nao_usa_tempo_posterior_a_der_historica():
     salarios = _salarios_historicos()
 
     resultados = avaliar_regras(
-        pessoa, periodos, salarios, "2018-12-24",
+        pessoa, periodos, salarios, "2018-12-23",
     )
     regra = next(
         item for item in resultados
@@ -1329,4 +1329,4 @@ def test_direito_adquirido_nao_usa_tempo_posterior_a_der_historica():
     )
 
     assert regra.elegivel is False
-    assert any("Tempo apurado até 24/12/2018" in aviso for aviso in regra.observacoes)
+    assert any("Tempo apurado até 23/12/2018" in aviso for aviso in regra.observacoes)
