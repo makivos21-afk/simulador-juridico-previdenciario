@@ -1,6 +1,6 @@
 """Motor previdenciário RGPS — núcleo de regras e cálculos.
 
-Versão 0.4.0. Datas em ISO (AAAA-MM-DD), valores monetários em centavos.
+Versão 0.5.1. Datas em ISO (AAAA-MM-DD), valores monetários em centavos.
 Este módulo é ferramenta de simulação: não substitui análise documental,
 reconhecimento administrativo/judicial nem cálculo oficial do INSS.
 """
@@ -12,8 +12,17 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional, Iterable
 import json
 
-VERSAO_MOTOR = "0.5.0"
+VERSAO_MOTOR = "0.5.1"
+DIAS_POR_ANO_RGPS = Decimal("365")
 REFORMA = date(2019, 11, 13)
+DATA_LIMITE_ART142 = date(1991, 7, 24)
+TABELA_CARENCIA_ART142 = {
+    1991: 60, 1992: 60, 1993: 66, 1994: 72, 1995: 78,
+    1996: 90, 1997: 96, 1998: 102, 1999: 108, 2000: 114,
+    2001: 120, 2002: 126, 2003: 132, 2004: 138, 2005: 144,
+    2006: 150, 2007: 156, 2008: 162, 2009: 168, 2010: 174,
+    2011: 180,
+}
 DATA_LIMITE_CONVERSAO_ESPECIAL = date(2019, 11, 13)
 FATORES_CONVERSAO_ESPECIAL = {
     # Art. 70, § 5º, do Decreto 3.048/1999: conversão para 30 anos (mulher)
@@ -801,13 +810,13 @@ def memoria_media_beneficio(
 def coeficiente_ec103(tempo_dias: int, sexo: str) -> Decimal:
     """Coeficiente do art. 26, § 2º, da EC 103/2019.
 
-    O texto constitucional não estabelece teto de 100% para o coeficiente
-    dos casos ali enumerados (incluídas as regras dos arts. 15, 16, 18 e 19).
-    O resultado final do benefício continua limitado ao teto do RGPS na DIB.
+    O tempo do RGPS é convertido em anos de 365 dias, conforme o art. 207,
+    parágrafo único, da IN PRES/INSS 128/2022. O coeficiente não recebe teto
+    interno de 100%; o valor final do benefício respeita o teto RGPS da DIB.
     Para mulheres filiadas ao RGPS, o § 5º aplica o excedente sobre 15 anos;
     para homens, o § 2º usa 20 anos.
     """
-    anos = Decimal(tempo_dias) / Decimal("365.2425")
+    anos = Decimal(tempo_dias) / DIAS_POR_ANO_RGPS
     excedente = max(
         Decimal(0),
         anos - (Decimal(15) if sexo == "F" else Decimal(20)),
@@ -838,7 +847,7 @@ def tempo_para_fator_previdenciario(
     if not isinstance(professor_exclusivo, bool):
         raise ValueError("A confirmação de magistério exclusivo deve ser booleana.")
 
-    tempo_anos = Decimal(tempo_dias) / Decimal("365.2425")
+    tempo_anos = Decimal(tempo_dias) / DIAS_POR_ANO_RGPS
     if professor_exclusivo:
         acrescimo = Decimal("10") if sexo_limpo == "F" else Decimal("5")
     else:
@@ -881,13 +890,23 @@ def fator_previdenciario_rgps(
     )
 
 
-def _years_days(dias:int)->Decimal: return Decimal(dias)/Decimal("365.2425")
+def _years_days(dias: int) -> Decimal:
+    """Converte dias em anos de 365 dias, padrão de contagem do RGPS."""
+    if isinstance(dias, bool) or not isinstance(dias, int) or dias < 0:
+        raise ValueError("A quantidade de dias deve ser um inteiro não negativo.")
+    return Decimal(dias) / DIAS_POR_ANO_RGPS
+
+
 def idade_decimal(nascimento: str, na_data: str) -> Decimal:
-    """Idade cronológica em fração de anos, sem truncar anos completos."""
+    """Converte idade cronológica em dias para fração de anos de 365 dias.
+
+    Na pontuação constitucional, idade e tempo são computados em dias. A
+    idade completa em anos/meses/dias para exibição continua em `idade_em`.
+    """
     dias = (_d(na_data) - _d(nascimento)).days
     if dias < 0:
         raise ValueError("A data de referência não pode ser anterior ao nascimento.")
-    return Decimal(dias) / Decimal("365.2425")
+    return Decimal(dias) / DIAS_POR_ANO_RGPS
 
 
 def _meets_minimum_age(nascimento: str, na_data: str, idade_minima: Decimal) -> bool:
@@ -906,6 +925,179 @@ def _meets_minimum_age(nascimento: str, na_data: str, idade_minima: Decimal) -> 
     month = (birth.month - 1 + months) % 12 + 1
     day = min(birth.day, calendar.monthrange(year, month)[1])
     return reference >= date(year, month, day)
+
+
+
+def avaliar_carencia_direito_adquirido(
+    *,
+    nascimento: str,
+    primeira_filiacao: str | None,
+    periodos: list[Periodo],
+    salarios: list[Salario],
+    salario_minimo_por_competencia: dict[str, int] | None,
+    data_corte: str = "2019-11-12",
+    tempo_minimo_anos: Decimal | None = None,
+    idade_minima_anos: Decimal | None = None,
+    converter_especial: bool = False,
+    sexo: str = "M",
+    carencia_tem_pendencias: bool = False,
+) -> dict[str, Any]:
+    """Apura carência exigida no direito adquirido, inclusive a tabela do art. 142.
+
+    A tabela progressiva é aplicada somente a quem tinha inscrição até
+    24/07/1991. O ano considerado é aquele em que os demais requisitos da
+    regra e a carência progressiva foram implementados conjuntamente.
+    Para 2019, a contagem de carência permanece conservadora até 10/2019,
+    separada do corte de tempo e idade em 12/11/2019.
+    """
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
+    if not isinstance(converter_especial, bool):
+        raise ValueError("A opção de conversão especial deve ser booleana.")
+    sexo_limpo = str(sexo or "").upper()
+    if sexo_limpo not in {"M", "F"}:
+        raise ValueError("Sexo deve ser M ou F para avaliar direito adquirido.")
+    if tempo_minimo_anos is None and idade_minima_anos is None:
+        raise ValueError("Informe tempo mínimo ou idade mínima para avaliar a carência.")
+    for label, value in (
+        ("Tempo mínimo", tempo_minimo_anos),
+        ("Idade mínima", idade_minima_anos),
+    ):
+        if value is not None and (not isinstance(value, Decimal) or not value.is_finite() or value < 0):
+            raise ValueError(f"{label} inválido.")
+    cutoff = _d(data_corte)
+    first = _d(primeira_filiacao) if primeira_filiacao else None
+    minimums = salario_minimo_por_competencia or {}
+
+    def competence_cutoff(year_end: date) -> date:
+        # O direito adquirido na Reforma é conferido até 12/11; a contagem
+        # conservadora de carência para novembro/2019 encerra em outubro.
+        if year_end.year == 2019 and year_end.month >= 11:
+            return date(2019, 10, 31)
+        return year_end
+
+    final_carence_date = competence_cutoff(cutoff)
+    final_available = carencia_meses(salarios, minimums, final_carence_date.isoformat())
+    if first is None:
+        return {
+            "status": "PENDENTE_PRIMEIRA_FILIACAO",
+            "elegivel": None,
+            "art142_aplicavel": None,
+            "carencia_meses": final_available,
+            "carencia_minima_meses": 180,
+            "ano_requisitos_cumpridos": None,
+            "data_referencia_carencia": final_carence_date.isoformat(),
+            "motivo": "A primeira filiação não foi confirmada; não é possível definir a regra de carência do direito adquirido.",
+        }
+    if first > cutoff:
+        return {
+            "status": "NAO_SE_APLICA_DIREITO_ADQUIRIDO",
+            "elegivel": False,
+            "art142_aplicavel": False,
+            "carencia_meses": final_available,
+            "carencia_minima_meses": 180,
+            "ano_requisitos_cumpridos": None,
+            "data_referencia_carencia": final_carence_date.isoformat(),
+            "motivo": "A primeira filiação ocorreu após o corte do direito adquirido.",
+        }
+
+    use_art142 = first <= DATA_LIMITE_ART142
+    if not use_art142:
+        satisfied = final_available >= 180
+        pending = not satisfied and carencia_tem_pendencias
+        return {
+            "status": (
+                "DIREITO_ADQUIRIDO_CARENCIA_180" if satisfied
+                else "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS" if pending
+                else "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA"
+            ),
+            "elegivel": True if satisfied else None if pending else False,
+            "art142_aplicavel": False,
+            "carencia_meses": final_available,
+            "carencia_minima_meses": 180,
+            "ano_requisitos_cumpridos": cutoff.year if satisfied else None,
+            "data_referencia_carencia": final_carence_date.isoformat(),
+            "motivo": (
+                "Foram identificadas 180 competências de carência até o corte."
+                if satisfied else
+                "Há registros pendentes que podem alterar a carência; a conclusão permanece suspensa."
+                if pending else
+                "Para filiação posterior a 24/07/1991, não foi comprovada a carência de 180 competências até a Reforma."
+            ),
+        }
+
+    last_candidate: dict[str, Any] | None = None
+    for year in range(1991, cutoff.year + 1):
+        year_end = min(date(year, 12, 31), cutoff)
+        carence_end = competence_cutoff(year_end)
+        days = dias_contribuicao(
+            periodos, year_end.isoformat(),
+            converter_especial=converter_especial, sexo=sexo_limpo,
+        )
+        time_ok = (
+            tempo_minimo_anos is None
+            or _years_days(days) >= tempo_minimo_anos
+        )
+        age_ok = (
+            idade_minima_anos is None
+            or _meets_minimum_age(nascimento, year_end.isoformat(), idade_minima_anos)
+        )
+        if not time_ok or not age_ok:
+            continue
+        required = TABELA_CARENCIA_ART142.get(year, 180)
+        available = carencia_meses(salarios, minimums, carence_end.isoformat())
+        last_candidate = {
+            "year": year,
+            "days": days,
+            "available": available,
+            "required": required,
+            "carence_end": carence_end,
+        }
+        if available >= required:
+            return {
+                "status": "DIREITO_ADQUIRIDO_ART142",
+                "elegivel": True,
+                "art142_aplicavel": True,
+                "carencia_meses": available,
+                "carencia_minima_meses": required,
+                "ano_requisitos_cumpridos": year,
+                "data_referencia_carencia": carence_end.isoformat(),
+                "tempo_dias_no_ano": days,
+                "motivo": (
+                    f"Tempo/idade e carência progressiva de {required} competências "
+                    f"cumpridos em {year}, nos termos do art. 142 da Lei 8.213/1991."
+                ),
+            }
+
+    if last_candidate is None:
+        return {
+            "status": "REQUISITOS_DE_TEMPO_OU_IDADE_NAO_CUMPRIDOS_ATE_REFORMA",
+            "elegivel": False,
+            "art142_aplicavel": True,
+            "carencia_meses": final_available,
+            "carencia_minima_meses": TABELA_CARENCIA_ART142.get(cutoff.year, 180),
+            "ano_requisitos_cumpridos": None,
+            "data_referencia_carencia": final_carence_date.isoformat(),
+            "motivo": "Os requisitos de idade ou tempo da regra não foram implementados até o corte do direito adquirido.",
+        }
+
+    pending = carencia_tem_pendencias
+    return {
+        "status": "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS" if pending else "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA",
+        "elegivel": None if pending else False,
+        "art142_aplicavel": True,
+        "carencia_meses": int(last_candidate["available"]),
+        "carencia_minima_meses": int(last_candidate["required"]),
+        "ano_requisitos_cumpridos": int(last_candidate["year"]),
+        "data_referencia_carencia": last_candidate["carence_end"].isoformat(),
+        "motivo": (
+            "Há competências ou salários pendentes que podem alterar a carência progressiva. "
+            "Revise o CNIS antes de concluir que o requisito não foi cumprido."
+            if pending else
+            f"No ano de {last_candidate['year']} foram apuradas {last_candidate['available']} "
+            f"competências; a tabela do art. 142 exigia {last_candidate['required']}."
+        ),
+    }
 
 
 def _points_requirement(sexo: str, ano: int) -> Decimal:
@@ -941,7 +1133,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                    pbc_media_habilitada: bool=True,
                    piso_beneficio_centavos: Optional[int]=None,
                    teto_beneficio_centavos: Optional[int]=None,
-                   converter_especial: bool=False) -> list[ResultadoRegra]:
+                   converter_especial: bool=False,
+                   carencia_tem_pendencias: bool=False) -> list[ResultadoRegra]:
     """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
 
     A elegibilidade é uma triagem baseada nos dados fornecidos. A RMI permanece
@@ -976,6 +1169,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         piso_beneficio is not None
         and teto_beneficio is not None
     )
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
     sexo = segurado.sexo.upper()
     if sexo not in {"M", "F"}:
         raise ValueError("Sexo deve ser M ou F para avaliar as regras gerais.")
@@ -1145,8 +1340,43 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         ))
 
     tmin = Decimal(30 if sexo == "F" else 35)
-    # Direito adquirido: condições e filiação comprovadas até 12/11/2019.
-    tc_ok = filiado_ate_reforma and tempo_pre >= tmin and car_pre >= 180
+    # Direito adquirido: a carência do art. 142 depende do ano em que
+    # tempo/idade e carência foram implementados em conjunto para filiados
+    # até 24/07/1991; para as demais filiações, exige-se 180 competências.
+    carencia_direito_tempo = avaliar_carencia_direito_adquirido(
+        nascimento=segurado.nascimento,
+        primeira_filiacao=segurado.primeira_filiacao,
+        periodos=periodos,
+        salarios=salarios,
+        salario_minimo_por_competencia=minimo,
+        data_corte=corte_reforma,
+        tempo_minimo_anos=tmin,
+        converter_especial=converter_especial,
+        sexo=sexo,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+    )
+    carencia_direito_idade = avaliar_carencia_direito_adquirido(
+        nascimento=segurado.nascimento,
+        primeira_filiacao=segurado.primeira_filiacao,
+        periodos=periodos,
+        salarios=salarios,
+        salario_minimo_por_competencia=minimo,
+        data_corte=corte_reforma,
+        idade_minima_anos=Decimal(60 if sexo == "F" else 65),
+        converter_especial=converter_especial,
+        sexo=sexo,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+    )
+    tc_ok = (
+        filiado_ate_reforma
+        and tempo_pre >= tmin
+        and carencia_direito_tempo["elegivel"] is True
+    )
+    carencia_tempo_obs = [
+        "Carência — " + str(carencia_direito_tempo["motivo"])
+        + f" Mínimo: {carencia_direito_tempo['carencia_minima_meses']} competências; "
+        + f"ano de implementação: {carencia_direito_tempo['ano_requisitos_cumpridos'] or 'não comprovado'}."
+    ]
     add(
         "Direito adquirido — tempo de contribuição",
         tc_ok,
@@ -1156,7 +1386,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         [
             f"Tempo apurado até 12/11/2019: {tempo_pre:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
             "A aplicação do fator previdenciário e da regra de pontos 85/95 exige análise específica; RMI não liberada nesta versão.",
-        ] + filiacao_transitoria_obs,
+        ] + carencia_tempo_obs + filiacao_transitoria_obs,
         rmi_enabled=False,
     )
 
@@ -1164,8 +1394,13 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     idade_adquirida_ok = (
         filiado_ate_reforma
         and _meets_minimum_age(segurado.nascimento, corte_reforma, idade_ant)
-        and car_pre >= 180
+        and carencia_direito_idade["elegivel"] is True
     )
+    carencia_idade_obs = [
+        "Carência — " + str(carencia_direito_idade["motivo"])
+        + f" Mínimo: {carencia_direito_idade['carencia_minima_meses']} competências; "
+        + f"ano de implementação: {carencia_direito_idade['ano_requisitos_cumpridos'] or 'não comprovado'}."
+    ]
     add(
         "Direito adquirido — aposentadoria por idade",
         idade_adquirida_ok,
@@ -1175,7 +1410,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         [
             f"Idade em 12/11/2019: {idade_reforma:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
             "Coeficiente e cálculo histórico não são exibidos sem validação integral da média e do histórico contributivo.",
-        ] + filiacao_transitoria_obs,
+        ] + carencia_idade_obs + filiacao_transitoria_obs,
         rmi_enabled=False,
     )
 
