@@ -212,6 +212,59 @@ def test_carencia_soma_salarios_concomitantes_e_conta_competencia_unica():
     assert carencia_meses(salarios, minimos, "2020-12-31") == 2
 
 
+def test_carencia_empregado_domestico_e_avulso_pre_reforma_abaixo_minimo_contam():
+    for categoria in ("EMPREGADO", "EMPREGADO_DOMESTICO", "TRABALHADOR_AVULSO"):
+        salario = Salario(
+            "2010-01", 50000,
+            tipo_filiado=categoria,
+            inicio_vinculo="2000-02-01",
+        )
+        assert carencia_meses(
+            [salario], {"2010-01": 100000}, "2010-01-31"
+        ) == 1
+
+
+def test_carencia_ci_abaixo_do_minimo_nao_conta_nem_com_validacao():
+    salario = Salario(
+        "2010-01", 90000,
+        tipo_filiado="CONTRIBUINTE_INDIVIDUAL",
+        carencia_confirmada=True,
+    )
+    assert carencia_meses([salario], {"2010-01": 100000}, "2010-01-31") == 0
+
+
+def test_carencia_ci_minimo_exige_confirmacao_separada_e_nao_confunde_salario_revisado():
+    salario = Salario(
+        "2010-01", 150000,
+        indice_correcao=Decimal("1"),
+        tipo_filiado="CONTRIBUINTE_INDIVIDUAL",
+        carencia_confirmada=False,
+    )
+    assert carencia_meses([salario], {"2010-01": 100000}, "2010-01-31") == 0
+    assert media_beneficio([salario], "2010-01-31") == 150000
+    salario.carencia_confirmada = True
+    assert carencia_meses([salario], {"2010-01": 100000}, "2010-01-31") == 1
+
+
+def test_carencia_empregado_iniciado_apos_reforma_exige_minimo():
+    salario = Salario(
+        "2019-11", 90000,
+        tipo_filiado="EMPREGADO",
+        inicio_vinculo="2019-11-14",
+    )
+    assert carencia_meses([salario], {"2019-11": 100000}, "2019-11-30") == 0
+
+
+def test_carencia_categoria_nao_identificada_fica_pendente_sem_contagem():
+    resultado = analisar_carencia_meses(
+        [Salario("2010-01", 200000, tipo_filiado="NAO_IDENTIFICADA")],
+        {"2010-01": 100000},
+        "2010-01-31",
+    )
+    assert resultado["meses"] == 0
+    assert resultado["competencias_pendentes"][0]["competencia"] == "2010-01"
+
+
 def test_media_agrega_concomitantes_e_aplica_teto_por_competencia():
     salarios = [
         Salario("2020-01", 10000),
