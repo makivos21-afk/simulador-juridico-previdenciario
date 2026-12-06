@@ -25,6 +25,7 @@ from motor_calculo import (
     avaliar_divisor_historico_60,
     carencia_meses,
     analisar_carencia_meses,
+    analisar_tempo_contribuicao,
     dias_contribuicao,
     fim_mes_anterior,
     idade_em,
@@ -1747,9 +1748,30 @@ def analisar_cliente(
         )
     segurado = Segurado(client["data_nascimento"], client["sexo"], confirmed_first_affiliation)
     age = idade_em(client["data_nascimento"], referencia)
-    days_without_special_conversion = dias_contribuicao(periods, referencia)
-    days = dias_contribuicao(periods, referencia, True, client["sexo"])
+    tempo_comum = analisar_tempo_contribuicao(
+        periods, salaries, minimums, referencia,
+        converter_especial=False, sexo=client["sexo"],
+    )
+    tempo_com_conversao = analisar_tempo_contribuicao(
+        periods, salaries, minimums, referencia,
+        converter_especial=True, sexo=client["sexo"],
+    )
+    days_without_special_conversion = int(tempo_comum["dias"])
+    days = int(tempo_com_conversao["dias"])
     days_added_by_special_conversion = days - days_without_special_conversion
+    tempo_competencias_pendentes = list(
+        tempo_com_conversao["competencias_pendentes_pos_reforma"]
+    )
+    tempo_has_pending = bool(tempo_competencias_pendentes)
+    if tempo_has_pending:
+        exemplos_tempo = ", ".join(
+            item["competencia"] for item in tempo_competencias_pendentes[:8]
+        )
+        warnings.append(
+            f"{len(tempo_competencias_pendentes)} competência(s) pós-EC103 não foram contadas como tempo "
+            f"porque faltou comprovação de remuneração igual ao mínimo ({exemplos_tempo}). "
+            "Analise complementação, agrupamento ou utilização de excedente; não há ajuste automático."
+        )
     carencia_analysis = analisar_carencia_meses(salaries, minimums, referencia)
     months = int(carencia_analysis["meses"])
     carencia_category_pending = list(carencia_analysis["competencias_pendentes"])
@@ -1780,7 +1802,7 @@ def analisar_cliente(
     carencia_has_pending = bool(
         pending_salaries or automatic_salaries_blocked or automatic_links_blocked
         or missing_salary_values or salaries_outside_link_period
-        or carencia_category_pending or carencia_gap_findings
+        or carencia_category_pending or carencia_gap_findings or tempo_has_pending
     )
     special_periods: list[PeriodoEspecial] = []
     invalid_special_periods = 0
@@ -2047,6 +2069,10 @@ def analisar_cliente(
         "idade": age,
         "tempo_dias": days,
         "tempo_dias_sem_conversao_especial": days_without_special_conversion,
+        "tempo_dias_pre_reforma": tempo_com_conversao["dias_pre_reforma"],
+        "tempo_dias_pos_reforma": tempo_com_conversao["dias_pos_reforma"],
+        "tempo_competencias_pos_reforma_validas": tempo_com_conversao["competencias_validas_pos_reforma"],
+        "tempo_competencias_pos_reforma_pendentes": tempo_competencias_pendentes,
         "dias_acrescidos_conversao_especial": days_added_by_special_conversion,
         "vinculos_especiais_com_conversao_confirmada": special_conversion_selected,
         "vinculos_especiais_sem_conversao_confirmada": special_conversion_unconfirmed,
