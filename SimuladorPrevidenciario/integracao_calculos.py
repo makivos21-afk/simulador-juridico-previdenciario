@@ -945,6 +945,10 @@ def _auto_cnis_indicators_allow_preview(
 def _audit_finding_blocks_preview(finding: dict[str, Any]) -> bool:
     """Aplica o bloqueio por escopo; para indicadores, respeita o catálogo."""
     code = str(finding.get("codigo") or "").upper()
+    if code == "POSSIVEL_REMUNERACAO_DUPLICADA":
+        # Não some duas vezes um possível lançamento repetido na prévia.
+        # O bloqueio é restrito à competência salarial, não ao vínculo.
+        return True
     if code.startswith("INDICADOR_CNIS_"):
         indicator = str(finding.get("indicador") or "")
         metadata = interpretar_indicador_cnis(
@@ -1282,8 +1286,22 @@ def analisar_cliente(
     audit_blocked_link_ids: set[int] = set()
     audit_blocked_salary_ids: set[int] = set()
     audit_blocked_sequences: set[int] = set()
+    audit_blocked_salary_competences: set[tuple[int, str]] = set()
+    audit_blocked_salary_sequence_competences: set[tuple[int, str]] = set()
     for finding in cnis_audit:
         if not _audit_finding_blocks_preview(finding):
+            continue
+        finding_code = str(finding.get("codigo") or "")
+        if finding_code == "POSSIVEL_REMUNERACAO_DUPLICADA":
+            competence = str(finding.get("competencia") or "")
+            if competence and finding.get("vinculo_id") is not None:
+                audit_blocked_salary_competences.add(
+                    (int(finding["vinculo_id"]), competence)
+                )
+            elif competence and finding.get("sequencia_cnis") is not None:
+                audit_blocked_salary_sequence_competences.add(
+                    (int(finding["sequencia_cnis"]), competence)
+                )
             continue
         if finding.get("remuneracao_id") is not None:
             audit_blocked_salary_ids.add(int(finding["remuneracao_id"]))
@@ -1549,10 +1567,20 @@ def analisar_cliente(
     for row in all_salaries:
         salary_link_id = int(row["vinculo_id"]) if row.get("vinculo_id") is not None else None
         salary_sequence = _cnis_sequence(row)
+        salary_competence = str(row.get("competencia") or "")
         audit_blocked = modo_automatico and (
             int(row.get("id") or 0) in audit_blocked_salary_ids
             or (salary_link_id is not None and salary_link_id in audit_blocked_link_ids)
             or (salary_sequence is not None and salary_sequence in audit_blocked_sequences)
+            or (
+                salary_link_id is not None
+                and (salary_link_id, salary_competence) in audit_blocked_salary_competences
+            )
+            or (
+                salary_sequence is not None
+                and (salary_sequence, salary_competence)
+                in audit_blocked_salary_sequence_competences
+            )
         )
         if audit_blocked:
             if not row.get("descartar") and _json_observation(row).get("documento_cnis_id"):
