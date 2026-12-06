@@ -54,8 +54,8 @@ A tabela `estudos_calculo_versoes` preserva cada versão das entradas:
 - Salário ausente, competência ilegível, baixa confiança, indicadores impeditivos e registros pendentes continuam bloqueados conforme as regras do motor.
 - Bases oficiais (salário mínimo, teto, fatores MPS, INPC e regras) ainda são consultadas da base local do aplicativo durante a execução. Elas não estão integralmente congeladas no hash do estudo; por isso a reprodução jurídica/matemática perfeita entre versões do aplicativo ainda depende do versionamento dessas bases.
 - A RMI definitiva permanece bloqueada até homologação jurídica, matemática e documental por modalidade.
-- A conversão especial confirmada ao tempo comum foi integrada pelo PR [#37](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/37), com schema 15, fatores legais, limite de 13/11/2019, preservação em snapshots e projeções.
-- O módulo autônomo de aposentadoria especial foi integrado à `main` pelo PR [#38](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/38), com schema 16 e opção independente de confirmação profissional. A Release anterior ainda utiliza schema 15 até a publicação do instalador atualizado.
+- A conversão especial confirmada ao tempo comum foi integrada pelo PR [#37](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/37), preservada na migração para schema 16, com fatores legais, limite de 13/11/2019 e persistência em snapshots e projeções.
+- O módulo autônomo de aposentadoria especial foi integrado à `main` pelo PR [#38](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/38), com schema 16 e opção independente de confirmação profissional. A versão publicada `v0.9.13-dev-73409b1` já incorpora essa migração.
 - O módulo separa direito adquirido (até 12/11/2019), transição do art. 21 da EC 103/2019 e regra permanente do art. 19. Antes de aplicar o art. 66 do Decreto 3.048/1999, verifica se algum grau atingiu isoladamente seu tempo mínimo; se vários graus o atingirem, bloqueia a escolha automática e apresenta as hipóteses para revisão.
 - Se nenhum grau atingir o tempo mínimo individual, o art. 66 permite a conversão entre graus conforme a atividade preponderante. Períodos concomitantes do mesmo grau são unificados; sobreposição de graus diferentes e empate na preponderância bloqueiam o cálculo automático.
 - A pontuação do art. 21 usa idade e tempo total de contribuição em dias, incluindo tempos comum e especial, sem fator de conversão especial-em-comum.
@@ -68,7 +68,7 @@ A tabela `estudos_calculo_versoes` preserva cada versão das entradas:
 - Integrado à branch principal em 06/12/2026, com schema 16.
 - A confirmação profissional de atividade especial permanece independente da conversão especial-em-comum e é preservada na fotografia versionada e no hash SHA-256.
 - A análise contempla direito adquirido, transição do art. 21 e regra permanente preliminar do art. 19; não calcula RMI e não substitui o reconhecimento administrativo/judicial.
-- A suíte Python passou com 493 testes e o smoke test do instalador Windows passou no fluxo do PR. A publicação do instalador da `main` segue a execução [47676067605](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067605).
+- A suíte Python passou com 493 testes; o instalador Windows compilou, atualizou instalação anterior, preservou o banco SQLite de teste e passou pela desinstalação. A Release `v0.9.13-dev-73409b1` foi publicada: https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-73409b1.
 
 ## Próximas etapas
 
