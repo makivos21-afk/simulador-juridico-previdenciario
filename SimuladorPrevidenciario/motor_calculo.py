@@ -210,6 +210,143 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
 
     return int(total_dias)
 
+def analisar_tempo_contribuicao(
+    periodos: Iterable[Periodo],
+    salarios: Iterable[Salario],
+    salario_minimo_por_competencia: dict[str, int],
+    ate: str,
+    converter_especial: bool = False,
+    sexo: str = "M",
+) -> dict[str, Any]:
+    """Apura o tempo RGPS sem presumir competências pós-EC103 abaixo do mínimo.
+
+    Até 12/11/2019, mantém a contagem de data a data e as conversões
+    expressamente confirmadas. A partir da competência 11/2019, conta cada
+    competência uma única vez, como 30 dias, desde que a soma dos salários
+    de contribuição válidos alcance o mínimo mensal (IN 128/2022, arts. 145,
+    206-209 e 207, parágrafo único). Competências sem salário válido, com
+    salário abaixo do mínimo ou sem piso oficial ficam pendentes e não
+    aumentam o tempo confirmado. Complementação, agrupamento e utilização
+    de excedente não são simulados automaticamente nesta etapa.
+    """
+    limite = _d(ate)
+    sexo_limpo = str(sexo or "").upper()
+    if sexo_limpo not in {"M", "F"}:
+        raise ValueError("Sexo deve ser M ou F para apurar tempo de contribuição.")
+    corte_pre_reforma = REFORMA - timedelta(days=1)
+    competencia_limite = limite.strftime("%Y-%m")
+
+    periodos = list(periodos)
+    salarios = list(salarios)
+
+    # A parte anterior à Reforma continua sendo contada de data a data.
+    dias_pre = 0
+    if limite <= corte_pre_reforma:
+        dias_pre = dias_contribuicao(
+            periodos, limite.isoformat(), converter_especial, sexo_limpo
+        )
+    else:
+        periodos_pre: list[Periodo] = []
+        for periodo in periodos:
+            if not periodo.contar:
+                continue
+            inicio = _d(periodo.inicio)
+            if inicio > corte_pre_reforma:
+                continue
+            fim_original = _d(periodo.fim) if periodo.fim else corte_pre_reforma
+            fim = min(fim_original, corte_pre_reforma)
+            if fim < inicio:
+                continue
+            periodos_pre.append(Periodo(
+                inicio.isoformat(),
+                fim.isoformat(),
+                periodo.categoria,
+                periodo.especial_grau,
+                periodo.contar,
+                periodo.observacao,
+                periodo.especial_conversao_confirmada,
+            ))
+        dias_pre = dias_contribuicao(
+            periodos_pre,
+            corte_pre_reforma.isoformat(),
+            converter_especial,
+            sexo_limpo,
+        )
+
+    # Pós-Reforma, uma competência vale 30 dias, mesmo em mês parcial,
+    # desde que haja atividade abrangida e remuneração mensal igual ao mínimo.
+    competencias_candidatas: set[str] = set()
+    inicio_pos_reforma = REFORMA
+    for periodo in periodos:
+        if not periodo.contar:
+            continue
+        inicio_original = _d(periodo.inicio)
+        fim_original = _d(periodo.fim) if periodo.fim else limite
+        inicio = max(inicio_original, inicio_pos_reforma)
+        fim = min(fim_original, limite)
+        if inicio > fim:
+            continue
+        competencia_atual = date(inicio.year, inicio.month, 1)
+        ultima_competencia = date(fim.year, fim.month, 1)
+        while competencia_atual <= ultima_competencia:
+            competencias_candidatas.add(competencia_atual.strftime("%Y-%m"))
+            if competencia_atual.month == 12:
+                competencia_atual = date(competencia_atual.year + 1, 1, 1)
+            else:
+                competencia_atual = date(
+                    competencia_atual.year, competencia_atual.month + 1, 1
+                )
+
+    totais_por_competencia: dict[str, int] = {}
+    for salario in salarios:
+        competencia = str(salario.competencia or "")
+        valor = int(salario.valor_centavos)
+        if (
+            salario.valido
+            and not salario.descartar
+            and valor > 0
+            and "2019-11" <= competencia <= competencia_limite
+        ):
+            totais_por_competencia[competencia] = (
+                totais_por_competencia.get(competencia, 0) + valor
+            )
+
+    competencias_validas: list[str] = []
+    competencias_pendentes: list[dict[str, str]] = []
+    for competencia in sorted(competencias_candidatas):
+        total = totais_por_competencia.get(competencia, 0)
+        minimo = salario_minimo_por_competencia.get(competencia)
+        if minimo is None:
+            motivo = "salário mínimo oficial da competência não cadastrado"
+        elif total <= 0:
+            motivo = "não há remuneração positiva revisada para a competência"
+        elif total < int(minimo):
+            motivo = (
+                f"somatório salarial abaixo do mínimo ({total} < {int(minimo)} centavos); "
+                "analisar complementação, agrupamento ou utilização"
+            )
+        else:
+            competencias_validas.append(competencia)
+            continue
+        competencias_pendentes.append({
+            "competencia": competencia,
+            "motivo": motivo,
+            "salarios_centavos": str(total),
+            "minimo_centavos": str(minimo) if minimo is not None else "",
+        })
+
+    dias_pos = 30 * len(competencias_validas)
+    return {
+        "dias": dias_pre + dias_pos,
+        "dias_pre_reforma": dias_pre,
+        "dias_pos_reforma": dias_pos,
+        "competencias_candidatas_pos_reforma": sorted(competencias_candidatas),
+        "competencias_validas_pos_reforma": competencias_validas,
+        "competencias_pendentes_pos_reforma": competencias_pendentes,
+        "tem_pendencias": bool(competencias_pendentes),
+    }
+
+
 def _normalizar_categoria_carencia(value: Optional[str]) -> Optional[str]:
     raw = str(value or "").strip().upper()
     if not raw:
@@ -1319,7 +1456,11 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
 
     idade, _, _ = idade_em(segurado.nascimento, der)
     idade_exata = idade_decimal(segurado.nascimento, der)
-    dias = dias_contribuicao(periodos, der, converter_especial, sexo)
+    tempo_apurado = analisar_tempo_contribuicao(
+        periodos, salarios, minimo, der,
+        converter_especial=converter_especial, sexo=sexo,
+    )
+    dias = int(tempo_apurado["dias"])
     anos = _years_days(dias)
     points = idade_exata + anos
 
@@ -1656,6 +1797,22 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         for r in out:
             if "fator previdenciário" in " ".join(r.observacoes).lower():
                 r.observacoes.append("Fator não calculado: falta tábua IBGE integral para a idade exata e a data de referência.")
+    if tempo_apurado["tem_pendencias"]:
+        pending_months = [
+            item["competencia"]
+            for item in tempo_apurado["competencias_pendentes_pos_reforma"]
+        ]
+        note = (
+            "TEMPO PÓS-EC103 PENDENTE — competências mensais sem salário mínimo "
+            "comprovado não foram convertidas em 30 dias. Analise complementação, "
+            "agrupamento, utilização de excedente e os registros do CNIS: "
+            + ", ".join(pending_months[:8])
+            + ("…" if len(pending_months) > 8 else "")
+            + ". A contagem atual é um limite inferior e não constitui negativa definitiva."
+        )
+        for r in out:
+            if not r.elegivel:
+                r.observacoes.append(note)
     if carencia_tem_pendencias and car < 180:
         note = (
             f"CARÊNCIA PENDENTE — a base revisada contém {car} competência(s) computável(is), "
