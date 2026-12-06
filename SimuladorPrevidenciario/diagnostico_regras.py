@@ -65,7 +65,10 @@ def _auditar_carencia_documental(
     abaixo_minimo = sorted({
         item["competencia"]
         for item in pendentes
-        if any("abaixo do mínimo" in motivo for motivo in item["motivos"])
+        if any(
+            "abaixo do mínimo" in motivo or "abaixo do salário mínimo" in motivo
+            for motivo in item["motivos"]
+        )
     })
     sem_minimo = sorted({
         item["competencia"]
