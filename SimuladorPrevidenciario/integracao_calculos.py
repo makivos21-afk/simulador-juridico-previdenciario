@@ -1692,6 +1692,15 @@ def analisar_cliente(
     special_carency_at_reform = carencia_meses(
         salaries, minimums, special_carency_cutoff
     )
+    special_cutoff_date = date.fromisoformat(special_carency_cutoff)
+    special_carency_by_year = {
+        str(year): carencia_meses(
+            salaries,
+            minimums,
+            min(date(year, 12, 31), special_cutoff_date).isoformat(),
+        )
+        for year in range(1991, special_cutoff_date.year + 1)
+    }
     try:
         special_retirement = analisar_aposentadoria_especial(
             special_periods,
@@ -1703,6 +1712,7 @@ def analisar_cliente(
             tempo_contribuicao_dias=days_without_special_conversion,
             carencia_meses=months,
             carencia_ate_reforma_meses=special_carency_at_reform,
+            carencia_meses_por_ano=special_carency_by_year,
         )
     except (TypeError, ValueError) as exc:
         special_retirement = {
