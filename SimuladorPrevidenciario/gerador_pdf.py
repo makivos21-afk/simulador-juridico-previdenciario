@@ -25,6 +25,7 @@ from reportlab.platypus import (
 from database import Database
 from auditoria_cnis import auditar_cnis_cliente
 from integracao_calculos import PBC_MARCO_LABELS, analisar_cliente
+from motor_calculo import _years_days
 
 NAVY = colors.HexColor("#14233F")
 BLUE = colors.HexColor("#2463A6")
@@ -386,7 +387,7 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
         rule_rows.append([
             _p(escape(rule.regra), styles["table"]),
             _p(status, styles["table"]),
-            _p(f"{_fmt_decimal(rule.tempo_dias / 365.2425)} a", styles["table"]),
+            _p(f"{_fmt_decimal(_years_days(rule.tempo_dias))} a", styles["table"]),
             _p(f"{rule.idade_anos} a", styles["table"]),
             _p(_fmt_decimal(rule.pontos), styles["table"]),
         ])
