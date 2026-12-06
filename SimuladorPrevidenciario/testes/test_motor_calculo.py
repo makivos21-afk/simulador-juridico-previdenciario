@@ -993,3 +993,52 @@ def test_art142_com_competencias_pendentes_nao_produz_negativa_definitiva():
     assert not regra.elegivel
     assert any("PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS" in texto for texto in regra.observacoes)
 
+
+
+def test_otimizador_preserva_descartes_manuais_preexistentes():
+    manual = Salario("1994-07", 50_000, descartar=True)
+    salarios = [
+        manual,
+        Salario("1994-08", 100_000),
+        Salario("1994-09", 200_000),
+        Salario("1994-10", 300_000),
+        Salario("1994-11", 400_000),
+    ]
+    resultado = otimizar_descarte(
+        salarios, "1994-11-30", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 60
+    )
+    assert manual.descartar is True
+    assert "1994-07" not in resultado["descartes"]
+    assert resultado["media_otimizada"] >= resultado["media_original"]
+
+
+def test_otimizador_descarta_concomitantes_como_uma_competencia():
+    salarios = [
+        Salario("1994-07", 30_000),
+        Salario("1994-07", 30_000),
+        Salario("1994-08", 100_000),
+        Salario("1994-09", 200_000),
+        Salario("1994-10", 300_000),
+    ]
+    resultado = otimizar_descarte(
+        salarios, "1994-10-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30
+    )
+    assert len(resultado["descartes"]) <= 1
+    if "1994-07" in resultado["descartes"]:
+        assert all(item.descartar for item in salarios[:2])
+        assert resultado["quantidade_competencias_descartadas"] == 1
+
+
+def test_otimizador_nao_altera_estado_quando_nao_ha_margem():
+    salarios = [
+        Salario("1994-07", 50_000, descartar=True),
+        Salario("1994-08", 100_000),
+    ]
+    estado = [item.descartar for item in salarios]
+    resultado = otimizar_descarte(
+        salarios, "1994-08-31", tempo_dias=100, tempo_minimo_dias=100
+    )
+    assert [item.descartar for item in salarios] == estado
+    assert resultado["descartes"] == []
+
+
