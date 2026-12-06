@@ -1762,9 +1762,25 @@ def analisar_cliente(
             f"por categoria, mínimo ou tempestividade ainda não confirmados ({examples}). "
             "A remuneração revisada permanece disponível para a média, sem ser presumida como carência."
         )
+    included_link_ids_for_carency = selected_link_ids | automatic_link_ids
+    carencia_gap_findings = [
+        dict(finding)
+        for finding in cnis_audit
+        if finding.get("codigo") == "LACUNA_COMPETENCIAS_REMUNERACAO"
+        and finding.get("vinculo_id") is not None
+        and int(finding["vinculo_id"]) in included_link_ids_for_carency
+    ]
+    if carencia_gap_findings:
+        warnings.append(
+            f"{len(carencia_gap_findings)} lacuna(s) de remuneração foram identificadas "
+            "entre competências com salário no(s) vínculo(s) incluído(s). "
+            "As competências sem lançamento não foram contadas nem presumidas como ausência definitiva; "
+            "confira CNIS, afastamentos e documentos."
+        )
     carencia_has_pending = bool(
         pending_salaries or automatic_salaries_blocked or automatic_links_blocked
-        or missing_salary_values or salaries_outside_link_period or carencia_category_pending
+        or missing_salary_values or salaries_outside_link_period
+        or carencia_category_pending or carencia_gap_findings
     )
     special_periods: list[PeriodoEspecial] = []
     invalid_special_periods = 0
@@ -1902,16 +1918,12 @@ def analisar_cliente(
         piso_beneficio_centavos=piso_beneficio,
         teto_beneficio_centavos=teto_beneficio,
         converter_especial=True,
-        carencia_tem_pendencias=bool(
-            pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
-        ),
+        carencia_tem_pendencias=carencia_has_pending,
     )
     diagnostico_requisitos = diagnosticar_requisitos_regras(
         segurado, periods, salaries, referencia, minimums, annual_rule, rules,
         converter_especial=True,
-        carencia_tem_pendencias=bool(
-            pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
-        ),
+        carencia_tem_pendencias=carencia_has_pending,
     )
     # Não deixar um valor interno do motor escapar para a prévia/histórico.
     # Cada regra mantém seus requisitos, média técnica e observações, mas a RMI
@@ -2077,6 +2089,7 @@ def analisar_cliente(
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
         "carencia_tem_pendencias": carencia_has_pending,
         "carencia_competencias_pendentes_categoria": carencia_category_pending,
+        "carencia_lacunas_cnis_pendentes": carencia_gap_findings,
     }
     if cenario_metadata:
         resultado["cenario_acerto"] = {
@@ -2097,6 +2110,7 @@ def analisar_cliente(
             "sexo": client["sexo"],
             "carencia_tem_pendencias": carencia_has_pending,
             "carencia_competencias_pendentes_categoria": carencia_category_pending,
+        "carencia_lacunas_cnis_pendentes": carencia_gap_findings,
             "primeira_filiacao_confirmada": confirmed_first_affiliation,
             "periodos": [
                 {
