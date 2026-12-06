@@ -1808,10 +1808,46 @@ def analisar_cliente(
             "As competências sem lançamento não foram contadas nem presumidas como ausência definitiva; "
             "confira CNIS, afastamentos e documentos."
         )
+    salary_link_ids = {
+        int(row["vinculo_id"])
+        for row in all_salaries
+        if row.get("vinculo_id") is not None
+    }
+    carencia_vinculos_sem_remuneracoes = []
+    for link_id in sorted(included_link_ids_for_carency):
+        if link_id in salary_link_ids:
+            continue
+        linked = links_by_id_for_preview.get(link_id) or {}
+        try:
+            link_start = date.fromisoformat(str(linked.get("data_inicio") or ""))
+            link_end = (
+                date.fromisoformat(str(linked.get("data_fim")))
+                if linked.get("data_fim") else None
+            )
+        except (TypeError, ValueError):
+            continue
+        if link_start > date.fromisoformat(referencia):
+            continue
+        if link_end is not None and link_end < link_start:
+            continue
+        carencia_vinculos_sem_remuneracoes.append({
+            "vinculo_id": link_id,
+            "data_inicio": link_start.isoformat(),
+            "data_fim": link_end.isoformat() if link_end else None,
+            "tipo_filiado": linked.get("tipo_filiado"),
+            "categoria": linked.get("categoria"),
+        })
+    if carencia_vinculos_sem_remuneracoes:
+        warnings.append(
+            f"{len(carencia_vinculos_sem_remuneracoes)} vínculo(s) selecionado(s) e revisado(s) "
+            "não possuem lançamentos de remuneração associados. Nenhuma competência foi presumida; "
+            "a carência permanece pendente de conferência do CNIS, CTPS, holerites ou outros documentos."
+        )
     carencia_has_pending = bool(
         pending_salaries or automatic_salaries_blocked or automatic_links_blocked
         or missing_salary_values or salaries_outside_link_period
-        or carencia_category_pending or carencia_gap_findings or tempo_has_pending
+        or carencia_category_pending or carencia_gap_findings
+        or carencia_vinculos_sem_remuneracoes or tempo_has_pending
     )
     special_periods: list[PeriodoEspecial] = []
     invalid_special_periods = 0
@@ -2126,6 +2162,7 @@ def analisar_cliente(
         "carencia_tem_pendencias": carencia_has_pending,
         "carencia_competencias_pendentes_categoria": carencia_category_pending,
         "carencia_lacunas_cnis_pendentes": carencia_gap_findings,
+        "carencia_vinculos_sem_remuneracoes": carencia_vinculos_sem_remuneracoes,
     }
     if cenario_metadata:
         resultado["cenario_acerto"] = {

@@ -1163,3 +1163,50 @@ def test_integracao_usa_competencias_integrais_pos_reforma_com_piso_e_bloqueia_a
         "2019-11", "2020-01"
     ]
     assert result["carencia_tem_pendencias"] is True
+
+
+def test_carencia_nao_declara_negativa_definitiva_quando_vinculo_revisado_nao_tem_remuneracoes(tmp_path: Path) -> None:
+    db = Database(tmp_path / "vinculo-sem-remuneracoes.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com vínculo sem remunerações",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2000-01-01', '2010-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["carencia_meses"] == 0
+    assert result["carencia_tem_pendencias"] is True
+    assert result["carencia_vinculos_sem_remuneracoes"] == [{
+        "vinculo_id": link_id,
+        "data_inicio": "2000-01-01",
+        "data_fim": "2010-12-31",
+        "tipo_filiado": "EMPREGADO",
+        "categoria": "COMUM",
+    }]
+    assert any("não possuem lançamentos de remuneração associados" in warning
+               for warning in result["avisos"])
+    points_rule = next(
+        rule for rule in result["diagnostico_requisitos"]["regras"]
+        if rule["regra"].startswith("Transição — pontos")
+    )
+    carencia_req = next(
+        item for item in points_rule["requisitos"]
+        if item["codigo"] == "CARENCIA"
+    )
+    assert carencia_req["status"] == "DADO_NAO_CONFIRMADO"
+    assert points_rule["status"] == "DADOS_INSUFICIENTES"
