@@ -5489,6 +5489,26 @@ class PrevidenciarioApp:
                     special_retirement_messages.append(
                         f"{title}: {item.get('status', 'PENDENTE')} — {item.get('motivo', '')}"
                     )
+                    if item.get("carencia_meses") is not None:
+                        minimum = item.get("carencia_minima_meses")
+                        carency_label = (
+                            f"{item.get('carencia_meses')}/{minimum} contribuição(ões)"
+                            if minimum is not None
+                            else f"{item.get('carencia_meses')} contribuição(ões)"
+                        )
+                        if item.get("ano_requisitos_cumpridos"):
+                            carency_label += (
+                                f"; requisitos completados em {item.get('ano_requisitos_cumpridos')}"
+                            )
+                        special_retirement_messages.append(
+                            f"  Carência da hipótese: {carency_label}."
+                        )
+            individual_options = special_time.get("opcoes_individuais") or []
+            for option in individual_options:
+                special_retirement_messages.append(
+                    f"Enquadramento individual possível para revisão: grau {option.get('grau')} anos, "
+                    f"{option.get('dias')} dia(s) de {option.get('dias_minimos')} exigidos."
+                )
             special_retirement_messages.append(
                 "A RMI da aposentadoria especial não é calculada nesta etapa."
             )
