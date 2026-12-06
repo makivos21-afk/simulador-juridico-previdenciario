@@ -381,13 +381,13 @@ def diagnosticar_requisitos_regras(
         montar(f"Transição — pontos ({referencia.year})", [
             tempo_req("Tempo total", tempo_anos, tempo_minimo),
             pontos_req(pontos_minimos),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
         montar(f"Transição — idade mínima progressiva ({referencia.year})", [
             tempo_req("Tempo total", tempo_anos, tempo_minimo),
             idade_req(idade_progressiva, referencia),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
     ]
@@ -415,26 +415,26 @@ def diagnosticar_requisitos_regras(
             regra_janela,
             tempo_req("Tempo com pedágio de 50%", tempo_anos,
                       tempo_minimo + faltante_na_reforma * Decimal("0.5")),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
         montar("Transição — pedágio de 100%", [
             tempo_req("Tempo total com pedágio de 100%", tempo_anos,
                       tempo_minimo + faltante_na_reforma),
             idade_req(Decimal(57 if sexo == "F" else 60), referencia),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
         montar(f"Transição — aposentadoria por idade (art. 18, {referencia.year})", [
             idade_req(idade_art18, referencia),
             tempo_req("Tempo de contribuição", tempo_anos, Decimal(15)),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
         montar("Regra permanente — aposentadoria urbana por idade (art. 19)", [
             idade_req(Decimal(62 if sexo == "F" else 65), referencia),
             tempo_req("Tempo de contribuição", tempo_anos, Decimal(15 if sexo == "F" else 20)),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             filiacao_req(False),
         ]),
     ]
@@ -460,8 +460,10 @@ def diagnosticar_requisitos_regras(
         "auditoria_carencia": auditoria_carencia,
         "auditoria_carencia_direito_adquirido": auditoria_carencia_pre,
         "observacao": (
-            "Diagnóstico calculado somente com vínculos e remunerações validados. "
-            "Não projeta contribuições futuras; data de idade mínima não é data "
-            "de aposentadoria. A RMI continua sujeita à homologação independente."
+            "Diagnóstico calculado com os registros efetivamente considerados pela prévia, "
+            "incluindo importações automáticas que passaram pelos bloqueios de segurança e dados revisados. "
+            "Categorias e competências pendentes ficam identificadas como dados não confirmados. "
+            "Não projeta contribuições futuras; data de idade mínima não é data de aposentadoria. "
+            "A RMI continua sujeita à homologação independente."
         ),
     }
