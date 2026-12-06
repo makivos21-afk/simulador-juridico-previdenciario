@@ -1698,7 +1698,9 @@ def analisar_cliente(
             nascimento=client["data_nascimento"],
             primeira_filiacao=confirmed_first_affiliation,
             data_base=referencia,
-            tempo_contribuicao_dias=days,
+            # Art. 21: a pontuação considera todo o tempo comum e especial,
+            # mas sem multiplicadores de conversão especial-em-comum.
+            tempo_contribuicao_dias=days_without_special_conversion,
             carencia_meses=months,
             carencia_ate_reforma_meses=special_carency_at_reform,
         )
