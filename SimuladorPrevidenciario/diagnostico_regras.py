@@ -111,6 +111,7 @@ def diagnosticar_requisitos_regras(
     salario_minimo_por_competencia: Optional[dict[str, int]],
     regra_anual: Optional[dict[str, Any]],
     resultados: list[ResultadoRegra],
+    converter_especial: bool=False,
 ) -> dict[str, Any]:
     """Retorna apurado, exigido e faltante para cada regra urbana já avaliada."""
     referencia = _d(data_referencia)
@@ -121,7 +122,7 @@ def diagnosticar_requisitos_regras(
 
     minimos = salario_minimo_por_competencia or {}
     corte_reforma = REFORMA - timedelta(days=1)
-    tempo_dias = dias_contribuicao(periodos, data_referencia, False, sexo)
+    tempo_dias = dias_contribuicao(periodos, data_referencia, converter_especial, sexo)
     tempo_anos = _years_days(tempo_dias)
     idade = idade_em(segurado.nascimento, data_referencia)
     idade_anos = idade_decimal(segurado.nascimento, data_referencia)
@@ -135,11 +136,12 @@ def diagnosticar_requisitos_regras(
             p.especial_grau,
             p.contar,
             p.observacao,
+            p.especial_conversao_confirmada,
         )
         for p in periodos
         if _d(p.inicio) <= corte_reforma
     ]
-    tempo_pre_dias = dias_contribuicao(anteriores, corte_reforma.isoformat(), False, sexo)
+    tempo_pre_dias = dias_contribuicao(anteriores, corte_reforma.isoformat(), converter_especial, sexo)
     tempo_pre = _years_days(tempo_pre_dias)
     carencia = carencia_meses(salarios, minimos, data_referencia)
     carencia_pre = carencia_meses(salarios, minimos, "2019-10-31")
