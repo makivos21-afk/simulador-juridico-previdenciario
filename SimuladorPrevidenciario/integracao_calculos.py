@@ -1312,6 +1312,7 @@ def analisar_cliente(
 
     first_dates: list[str] = []
     confirmed_first_dates: list[str] = []
+    audit_blocked_first_dates: list[str] = []
     selected_link_ids: set[int] = set()
     periods: list[Periodo] = []
     excluded_links = 0
@@ -1333,6 +1334,18 @@ def analisar_cliente(
         if audit_blocked:
             if _json_observation(row).get("documento_cnis_id"):
                 automatic_links_blocked += 1
+            # Um vínculo bloqueado por auditoria continua sendo uma pista de
+            # histórico anterior. Não pode desaparecer e fazer um vínculo
+            # posterior parecer a primeira filiação confirmada.
+            blocked_start = row.get("data_inicio")
+            if blocked_start and str(row.get("categoria") or "").upper() != "BENEFICIO":
+                try:
+                    normalized_blocked_start = date.fromisoformat(str(blocked_start)).isoformat()
+                except (TypeError, ValueError):
+                    pass
+                else:
+                    first_dates.append(normalized_blocked_start)
+                    audit_blocked_first_dates.append(normalized_blocked_start)
             continue
         is_imported_pending = (
             modo_automatico
@@ -1463,11 +1476,16 @@ def analisar_cliente(
     # Competência salarial, mesmo revisada, não comprova a data da primeira
     # filiação. Competências anteriores ao primeiro vínculo são indícios de
     # histórico anterior ainda não reconciliado e também bloqueiam a confirmação.
+    blocked_earlier_first_affiliation = bool(
+        earliest_confirmed_link
+        and any(item < earliest_confirmed_link for item in audit_blocked_first_dates)
+    )
     if (
         first_affiliation
         and earliest_confirmed_link
         and earliest_confirmed_link == first_affiliation
         and not salary_competencies_before_first_link
+        and not blocked_earlier_first_affiliation
     ):
         confirmed_first_affiliation = earliest_confirmed_link
     else:
@@ -1480,6 +1498,14 @@ def analisar_cliente(
         and r.get("competencia")
         for r in all_salaries
     )
+    if blocked_earlier_first_affiliation:
+        blocked_examples = ", ".join(sorted(set(audit_blocked_first_dates))[:6])
+        warnings.append(
+            "Há vínculo CNIS mais antigo com data inicial "
+            + blocked_examples
+            + " bloqueado por baixa confiança, indicador ou inconsistência. "
+            "Esse registro impede confirmar automaticamente a primeira filiação até revisão documental."
+        )
     if first_affiliation:
         warnings.append(f"Primeira filiação extraída dos registros: {first_affiliation}. Confira se o CNIS/documentos anteriores estão completos.")
         if not confirmed_first_affiliation:
