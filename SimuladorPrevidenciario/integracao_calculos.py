@@ -1658,12 +1658,22 @@ def analisar_cliente(
             invalid_special_periods += 1
             continue
         special_id = int(special_row.get("id") or 0)
+        special_sequence = _cnis_sequence(special_row)
+        selected_for_special_review = (
+            bool(special_row.get("incluir_calculo")) or special_id in automatic_link_ids
+        )
+        if not selected_for_special_review:
+            continue
         recognition_confirmed = (
             bool(special_row.get("especial_reconhecimento_confirmado"))
             and str(special_row.get("status_revisao") or "") == "REVISADO"
             and bool(special_row.get("incluir_calculo"))
             and special_id not in audit_blocked_link_ids
             and special_id not in automatic_link_ids
+            and not (
+                special_sequence is not None
+                and special_sequence in audit_blocked_sequences
+            )
         )
         special_periods.append(PeriodoEspecial(
             special_start.isoformat(),
