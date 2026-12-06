@@ -259,6 +259,7 @@ def analisar_carencia_meses(
     individuais = {"CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "SEGURADO_ESPECIAL_FACULTATIVO"}
     totais_por_competencia: dict[str, int] = {}
     elegiveis_sem_minimo: set[str] = set()
+    legado_pre_reforma: set[str] = set()
     pendencias: dict[str, set[str]] = {}
 
     def pendente(competencia: str, motivo: str) -> None:
@@ -278,9 +279,15 @@ def analisar_carencia_meses(
         # mantém a regra anterior. A integração do produto não usa esse caminho:
         # ela converte ausência de categoria em NAO_IDENTIFICADA e deixa pendente.
         if categoria is None:
-            totais_por_competencia[competencia] = (
-                totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
-            )
+            if competencia <= competencia_pre_reforma:
+                # Compatibilidade para o motor puro e cenários antigos que não
+                # recebem categoria. A integração do aplicativo nunca usa esse
+                # caminho: registros reais sem categoria são NAO_IDENTIFICADA.
+                legado_pre_reforma.add(competencia)
+            else:
+                totais_por_competencia[competencia] = (
+                    totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
+                )
             continue
 
         if categoria in empregados and competencia <= competencia_pre_reforma:
@@ -316,7 +323,7 @@ def analisar_carencia_meses(
             f"categoria previdenciária não confirmada para carência ({categoria})",
         )
 
-    meses_validos = set(elegiveis_sem_minimo)
+    meses_validos = set(elegiveis_sem_minimo) | set(legado_pre_reforma)
     for competencia, total_centavos in totais_por_competencia.items():
         minimo = salario_minimo_por_competencia.get(competencia)
         if competencia > competencia_pre_reforma:
@@ -326,9 +333,10 @@ def analisar_carencia_meses(
                 else:
                     pendente(competencia, "somatório mensal abaixo do salário mínimo")
                 continue
-        elif competencia in elegiveis_sem_minimo:
+        elif competencia in elegiveis_sem_minimo or competencia in legado_pre_reforma:
             # O empregado com atividade anterior a 14/11/2019 conta até 11/2019,
-            # ainda que o salário esteja abaixo do mínimo (§ 8º).
+            # ainda que o salário esteja abaixo do mínimo (§ 8º). O legado sem
+            # categoria preserva a regra conservadora anterior do motor puro.
             continue
         else:
             # CI/facultativo exigem o mínimo mesmo nas competências antigas (§ 9º).
