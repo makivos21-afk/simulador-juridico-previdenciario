@@ -49,6 +49,12 @@ class Salario:
     descartar: bool = False
     valido: bool = True
     observacao: str = ""
+    # A categoria legal é mantida separada da categoria genérica do vínculo.
+    # None preserva compatibilidade de chamadas antigas do motor; a integração
+    # com o CNIS sempre fornece categoria explícita, inclusive NAO_IDENTIFICADA.
+    tipo_filiado: Optional[str] = None
+    inicio_vinculo: Optional[str] = None
+    carencia_confirmada: bool = False
 
 @dataclass
 class Segurado:
@@ -204,37 +210,160 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
 
     return int(total_dias)
 
+def _normalizar_categoria_carencia(value: Optional[str]) -> Optional[str]:
+    raw = str(value or "").strip().upper()
+    if not raw:
+        return None
+    aliases = {
+        "DOMESTICO": "EMPREGADO_DOMESTICO",
+        "EMPREGADO DOMESTICO": "EMPREGADO_DOMESTICO",
+        "AVULSO": "TRABALHADOR_AVULSO",
+        "EMPREGADO": "EMPREGADO",
+        "TRABALHADOR AVULSO": "TRABALHADOR_AVULSO",
+        "CONTRIBUINTE INDIVIDUAL": "CONTRIBUINTE_INDIVIDUAL",
+        "MEI": "CONTRIBUINTE_INDIVIDUAL",
+        "MICROEMPREENDEDOR INDIVIDUAL": "CONTRIBUINTE_INDIVIDUAL",
+        "FACULTATIVO": "FACULTATIVO",
+    }
+    return aliases.get(raw, raw.replace(" ", "_"))
+
+
+def analisar_carencia_meses(
+    salarios: Iterable[Salario],
+    salario_minimo_por_competencia: dict[str, int],
+    ate: str,
+) -> dict[str, Any]:
+    """Apura carência por competência sem confundir salário válido com carência válida.
+
+    IN PRES/INSS 128/2022, art. 189, §§ 7º a 9º:
+    - empregado, doméstico e avulso com atividade iniciada antes de 14/11/2019
+      podem contar competências até 11/2019 mesmo abaixo do mínimo;
+    - contribuinte individual, facultativo e segurado especial que recolhe
+      facultativamente dependem do mínimo também antes da Reforma;
+    - desde 14/11/2019, o mínimo mensal é exigido para todas as categorias.
+    
+    Para CI/facultativo, carencia_confirmada é uma validação profissional
+    separada da revisão do valor, que pressupõe conferência do primeiro
+    recolhimento tempestivo e da regularidade exigida pelo art. 27, II, da
+    Lei 8.213/1991. Salários não elegíveis à carência continuam disponíveis
+    para a média quando foram revisados.
+    """
+    limite = str(ate or "").strip()
+    if len(limite) < 7:
+        raise ValueError("Data limite de carência inválida.")
+    limite_competencia = limite[:7]
+    ate_date = date.fromisoformat(limite if len(limite) == 10 else limite + "-01")
+    competencia_pre_reforma = "2019-11"
+    inicio_reforma = date(2019, 11, 14)
+    empregados = {"EMPREGADO", "EMPREGADO_DOMESTICO", "TRABALHADOR_AVULSO"}
+    individuais = {"CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO"}
+    totais_por_competencia: dict[str, int] = {}
+    elegiveis_sem_minimo: set[str] = set()
+    categorias_conhecidas: set[str] = set()
+    pendencias: dict[str, set[str]] = {}
+
+    def pendente(competencia: str, motivo: str) -> None:
+        pendencias.setdefault(competencia, set()).add(motivo)
+
+    for salario in salarios:
+        competencia = str(salario.competencia or "")
+        if (
+            not salario.valido
+            or salario.descartar
+            or competencia > limite_competencia
+            or int(salario.valor_centavos) <= 0
+        ):
+            continue
+        categoria = _normalizar_categoria_carencia(salario.tipo_filiado)
+        if categoria:
+            categorias_conhecidas.add(categoria)
+
+        # Compatibilidade do motor puro: uma chamada antiga sem categoria
+        # mantém a regra anterior. A integração do produto não usa esse caminho:
+        # ela converte ausência de categoria em NAO_IDENTIFICADA e deixa pendente.
+        if categoria is None:
+            totais_por_competencia[competencia] = (
+                totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
+            )
+            continue
+
+        if categoria in empregados and competencia <= competencia_pre_reforma:
+            try:
+                inicio = date.fromisoformat(str(salario.inicio_vinculo or ""))
+            except (TypeError, ValueError):
+                pendente(competencia, "início do vínculo não identificado para aplicar a regra anterior à Reforma")
+                continue
+            if inicio >= inicio_reforma or competencia < inicio.strftime("%Y-%m"):
+                # Início da atividade em/apos 14/11/2019 não tem a exceção do § 8º.
+                totais_por_competencia[competencia] = (
+                    totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
+                )
+            else:
+                elegiveis_sem_minimo.add(competencia)
+            continue
+
+        if categoria in individuais:
+            if not salario.carencia_confirmada:
+                pendente(
+                    competencia,
+                    "CI/facultativo sem confirmação específica do primeiro recolhimento tempestivo e da regularidade para carência",
+                )
+                continue
+            totais_por_competencia[competencia] = (
+                totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
+            )
+            continue
+
+        # Categoria não identificada ou modalidade não abrangida pelo motor urbano.
+        pendente(
+            competencia,
+            f"categoria previdenciária não confirmada para carência ({categoria})",
+        )
+
+    meses_validos = set(elegiveis_sem_minimo)
+    for competencia, total_centavos in totais_por_competencia.items():
+        minimo = salario_minimo_por_competencia.get(competencia)
+        if competencia > competencia_pre_reforma:
+            if minimo is None or total_centavos < int(minimo):
+                if minimo is None:
+                    pendente(competencia, "salário mínimo oficial da competência não cadastrado")
+                else:
+                    pendente(competencia, "somatório mensal abaixo do salário mínimo")
+                continue
+        elif competencia in elegiveis_sem_minimo:
+            # O empregado com atividade anterior a 14/11/2019 conta até 11/2019,
+            # ainda que o salário esteja abaixo do mínimo (§ 8º).
+            continue
+        else:
+            # CI/facultativo exigem o mínimo mesmo nas competências antigas (§ 9º).
+            if minimo is None or total_centavos < int(minimo):
+                if minimo is None:
+                    pendente(competencia, "salário mínimo oficial da competência não cadastrado")
+                else:
+                    pendente(competencia, "contribuição de CI/facultativo abaixo do mínimo")
+                continue
+        meses_validos.add(competencia)
+
+    return {
+        "meses": len(meses_validos),
+        "competencias_validas": sorted(meses_validos),
+        "competencias_pendentes": [
+            {"competencia": competencia, "motivos": sorted(motivos)}
+            for competencia, motivos in sorted(pendencias.items())
+            if competencia not in meses_validos
+        ],
+    }
+
+
 def carencia_meses(
     salarios: Iterable[Salario],
     salario_minimo_por_competencia: dict[str, int],
     ate: str,
 ) -> int:
-    """Conta competências únicas, somando antes os salários concomitantes do mês.
-
-    Desde a competência 11/2019, a soma mensal precisa atingir o mínimo
-    informado. A ausência do salário mínimo daquele mês mantém a competência
-    fora da contagem conservadora.
-    """
-    totais: dict[str, int] = {}
-    for salario in salarios:
-        competencia = salario.competencia
-        if (
-            not salario.valido
-            or salario.descartar
-            or competencia > ate[:7]
-            or int(salario.valor_centavos) <= 0
-        ):
-            continue
-        totais[competencia] = totais.get(competencia, 0) + int(salario.valor_centavos)
-
-    meses_validos: set[str] = set()
-    for competencia, total_centavos in totais.items():
-        if competencia >= "2019-11":
-            minimo = salario_minimo_por_competencia.get(competencia)
-            if minimo is None or total_centavos < int(minimo):
-                continue
-        meses_validos.add(competencia)
-    return len(meses_validos)
+    """Retorna competências únicas legalmente qualificáveis para carência."""
+    return int(analisar_carencia_meses(
+        salarios, salario_minimo_por_competencia, ate
+    )["meses"])
 
 
 def somar_salarios_concomitantes(
