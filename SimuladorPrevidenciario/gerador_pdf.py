@@ -436,10 +436,15 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
                     _p(escape(str(item.get("status") or "PENDENTE")), styles["table"]),
                     _p(escape(str(item.get("motivo") or "")), styles["table"]),
                 ])
+        grade_used = (
+            special_time.get("grau_enquadramento")
+            or special_time.get("grau_preponderante")
+        )
         special_time_summary = (
             f"Apuração do tempo: {special_time.get('status', 'PENDENTE')}. "
+            f"Método: {special_time.get('metodo_apuracao') or 'não definido'}. "
             f"Dias especiais equivalentes: {special_time.get('dias_equivalentes') if special_time.get('dias_equivalentes') is not None else 'não apurados'}. "
-            f"Grau preponderante: {special_time.get('grau_preponderante') or 'não definido'}. "
+            f"Grau aplicado: {grade_used or 'não definido'}. "
             f"Dias aguardando revisão: {special_time.get('dias_pendentes_revisao', 0)}."
         )
         special_rows.append([
