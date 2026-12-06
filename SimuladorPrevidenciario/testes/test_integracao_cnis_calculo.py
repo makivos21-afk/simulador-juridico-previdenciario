@@ -961,3 +961,58 @@ def test_integracao_bloqueia_salario_fora_do_vinculo_sem_excluir_o_tempo(tmp_pat
     assert result["remuneracoes_fora_do_periodo_vinculo"] == 1
     assert result["carencia_tem_pendencias"] is True
     assert any("competência fora do período do vínculo" in aviso for aviso in result["avisos"])
+
+
+def test_conflito_de_salarios_bloqueia_apenas_competencia_e_preserva_tempo_e_outros_meses(tmp_path: Path) -> None:
+    db = Database(tmp_path / "cnis-salarios-conflitantes.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com salários conflitantes",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2020-01-01', '2026-12-01',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for value in (200000, 250000):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, '2020-01', ?, 'PENDENTE_CONFERENCIA',
+                           0, 0, ?, ?, ?)""",
+                (
+                    client_id, link_id, value,
+                    '{"documento_cnis_id":93,"confianca_extracao":"ALTA","indicadores":[]}',
+                    now, now,
+                ),
+            )
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '2020-02', 200000, 'REVISADO', 0, 0, ?, ?)""",
+            (client_id, link_id, now, now),
+        )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True,
+    )
+
+    assert result["tempo_dias"] > 0
+    assert result["remuneracoes_cnis_bloqueadas"] == 2
+    assert result["remuneracoes_revisadas"] == 1
+    assert result["carencia_tem_pendencias"] is True
