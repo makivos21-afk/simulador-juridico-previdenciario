@@ -984,6 +984,11 @@ def auditar_registros_cnis(
                 "Possível registro duplicado",
                 "Existem lançamentos idênticos para o mesmo vínculo, competência e tipo. Conferir o PDF original; o sistema não apagou nem somou registros por conta própria.",
                 link_id=link_id,
+                sequence=(
+                    int(association_value)
+                    if association_kind == "SEQUENCIA"
+                    else None
+                ),
                 competence=competence,
             ))
 
