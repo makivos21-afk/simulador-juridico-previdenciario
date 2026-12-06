@@ -1686,7 +1686,12 @@ def analisar_cliente(
         warnings.append(
             f"{invalid_special_periods} vínculo(s) especiais têm grau ou datas inválidos e ficaram fora do motor autônomo de aposentadoria especial."
         )
-    special_carency_at_reform = carencia_meses(salaries, minimums, "2019-11-12")
+    special_carency_cutoff = min(
+        date.fromisoformat(referencia), date(2019, 11, 12)
+    ).isoformat()
+    special_carency_at_reform = carencia_meses(
+        salaries, minimums, special_carency_cutoff
+    )
     try:
         special_retirement = analisar_aposentadoria_especial(
             special_periods,
