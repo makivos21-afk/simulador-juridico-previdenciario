@@ -700,10 +700,10 @@ def test_previa_expoe_carencia_pendente_para_projecao_sem_promover_dados(tmp_pat
                (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
                 status_revisao, confianca_extracao, observacoes, criado_em, atualizado_em)
                VALUES (?, 'COMUM', '2000-01-01', NULL, 0, 'PENDENTE_CONFERENCIA',
-                       'ALTA', ?, ?, ?)""",
+                       'BAIXA', ?, ?, ?)""",
             (
                 client_id,
-                '{"documento_cnis_id":77,"confianca_extracao":"ALTA","indicadores":[]}',
+                '{"documento_cnis_id":77,"confianca_extracao":"BAIXA","indicadores":[]}',
                 now, now,
             ),
         )
@@ -716,7 +716,7 @@ def test_previa_expoe_carencia_pendente_para_projecao_sem_promover_dados(tmp_pat
                        0, 0, ?, ?, ?)""",
             (
                 client_id, link_id,
-                '{"documento_cnis_id":77,"confianca_extracao":"ALTA","indicadores":[]}',
+                '{"documento_cnis_id":77,"confianca_extracao":"BAIXA","indicadores":[]}',
                 now, now,
             ),
         )
@@ -737,7 +737,68 @@ def test_previa_expoe_carencia_pendente_para_projecao_sem_promover_dados(tmp_pat
             (client_id,),
         ).fetchone()
     assert tuple(link_row) == (0, "PENDENTE_CONFERENCIA")
-    assert salary_row["status_validacao"] == "PENDENTE_CONFERENCIA"
+    assert salary_row["status_validacao"] == "PENDENTE_CONFERENCIA
+
+def test_vinculo_cnis_mais_antigo_bloqueado_impede_confirmar_primeira_filiacao(tmp_path: Path) -> None:
+    db = Database(tmp_path / "primeira-filiacao-bloqueada.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com vínculo antigo bloqueado",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, confianca_extracao, observacoes, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', '1980-01-01', '1990-12-31', 0,
+                       'PENDENTE_CONFERENCIA', 'BAIXA', ?, ?, ?)""",
+            (
+                client_id,
+                '{"documento_cnis_id":91,"confianca_extracao":"BAIXA","indicadores":[]}',
+                now, now,
+            ),
+        )
+        reviewed = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', '2020-01-01', '2026-12-01', 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        reviewed_link_id = int(reviewed.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '2020-01', 200000, 'REVISADO', 0, 0, ?, ?)""",
+            (client_id, reviewed_link_id, now, now),
+        )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True,
+    )
+
+    assert result["primeira_filiacao"] == "1980-01-01"
+    assert result["primeira_filiacao_confirmada"] is None
+    assert result["vinculos_cnis_bloqueados"] == 1
+    assert any("vínculo CNIS mais antigo" in warning and "bloqueado" in warning
+               for warning in result["avisos"])
+    transition = next(
+        item for item in result["regras"]
+        if item.regra == "Transição — pontos (2026)"
+    )
+    assert transition.elegivel is False
+    assert any("Não foi confirmada filiação ao RGPS" in warning
+               for warning in transition.observacoes)
+"
 
 
 def test_tempo_anos_decimal_integracao_usa_365_dias(tmp_path: Path) -> None:
