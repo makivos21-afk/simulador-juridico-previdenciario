@@ -16,6 +16,8 @@ VERSAO_MOTOR = "0.5.0"
 REFORMA = date(2019, 11, 13)
 DATA_LIMITE_CONVERSAO_ESPECIAL = date(2019, 11, 13)
 FATORES_CONVERSAO_ESPECIAL = {
+    # Art. 70, § 5º, do Decreto 3.048/1999: conversão para 30 anos (mulher)
+    # e 35 anos (homem), conforme o tempo especial de referência.
     "M": {15: Decimal("2.33"), 20: Decimal("1.75"), 25: Decimal("1.40")},
     "F": {15: Decimal("2.00"), 20: Decimal("1.50"), 25: Decimal("1.20")},
 }
