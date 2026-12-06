@@ -329,6 +329,15 @@ def _avaliar_direito_adquirido(
         and final_min_days is not None
         and final_time["dias_equivalentes"] >= final_min_days
     )
+    if not final_exposure_met and final_time.get("dias_pendentes_revisao", 0):
+        return _resultado_regra(
+            status="PENDENTE_REVISAO_ESPECIAL",
+            elegivel=None,
+            motivo="Os períodos especiais reconhecidos ainda não completam o tempo mínimo, mas há outros períodos aguardando revisão profissional que podem alterar a apuração.",
+            dias_especiais=final_time.get("dias_equivalentes"),
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
     if not final_exposure_met:
         return _resultado_regra(
             status="REQUISITO_TEMPO_ESPECIAL_NAO_CUMPRIDO_ATE_REFORMA",
@@ -431,6 +440,8 @@ def _avaliar_direito_adquirido(
             else None
         )
         if year_min_days is None or year_time["dias_equivalentes"] < year_min_days:
+            if year_time.get("dias_pendentes_revisao", 0):
+                pending_year_status = "PENDENTE_REVISAO_ESPECIAL"
             continue
 
         required = TABELA_CARENCIA_ART142.get(year, CARÊNCIA_ESPECIAL)
@@ -619,6 +630,15 @@ def analisar_aposentadoria_especial(
             dias_minimos=required_days,
             carencia=carencia_meses,
         )
+    elif not exposure_met and historical.get("dias_pendentes_revisao", 0):
+        transition = _resultado_regra(
+            status="PENDENTE_REVISAO_ESPECIAL",
+            elegivel=None,
+            motivo="O tempo especial reconhecido ainda é insuficiente, mas existem outros períodos especiais aguardando revisão que podem completar o requisito.",
+            dias_especiais=historical.get("dias_equivalentes"),
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
     elif not exposure_met:
         transition = _resultado_regra(
             status="TEMPO_ESPECIAL_NAO_CUMPRIDO",
@@ -708,6 +728,15 @@ def analisar_aposentadoria_especial(
             status=historical["status"],
             elegivel=None,
             motivo="O tempo de exposição especial está pendente de classificação segura.",
+            dias_especiais=historical.get("dias_equivalentes"),
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif not exposure_met and historical.get("dias_pendentes_revisao", 0):
+        post_reform = _resultado_regra(
+            status="PENDENTE_REVISAO_ESPECIAL",
+            elegivel=None,
+            motivo="O tempo especial reconhecido ainda é insuficiente, mas existem outros períodos especiais aguardando revisão que podem completar o requisito.",
             dias_especiais=historical.get("dias_equivalentes"),
             dias_minimos=required_days,
             carencia=carencia_meses,
