@@ -1864,6 +1864,20 @@ class Database:
             link["categoria"] = category
             if link.get("incluir_calculo") not in (0, 1, False, True):
                 raise ValueError(f"Vínculo {index}: indicador de inclusão inválido.")
+            conversion_selected = link.get("especial_conversao_confirmada", 0)
+            if conversion_selected not in (0, 1, False, True):
+                raise ValueError(f"Vínculo {index}: opção de conversão especial inválida.")
+            conversion_selected = int(bool(conversion_selected))
+            if conversion_selected:
+                if category != "ESPECIAL":
+                    raise ValueError(
+                        f"Vínculo {index}: a conversão só pode ser selecionada em categoria ESPECIAL."
+                    )
+                if link.get("especial_grau") not in (15, 20, 25, "15", "20", "25"):
+                    raise ValueError(
+                        f"Vínculo {index}: informe o grau especial de 15, 20 ou 25 anos antes de converter."
+                    )
+            link["especial_conversao_confirmada"] = conversion_selected
 
         salary_ids: set[int] = set()
         for index, salary in enumerate(remunerations, start=1):
