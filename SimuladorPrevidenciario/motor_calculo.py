@@ -224,6 +224,7 @@ def _normalizar_categoria_carencia(value: Optional[str]) -> Optional[str]:
         "MEI": "CONTRIBUINTE_INDIVIDUAL",
         "MICROEMPREENDEDOR INDIVIDUAL": "CONTRIBUINTE_INDIVIDUAL",
         "FACULTATIVO": "FACULTATIVO",
+        "SEGURADO_ESPECIAL FACULTATIVO": "SEGURADO_ESPECIAL_FACULTATIVO",
     }
     return aliases.get(raw, raw.replace(" ", "_"))
 
@@ -252,14 +253,12 @@ def analisar_carencia_meses(
     if len(limite) < 7:
         raise ValueError("Data limite de carência inválida.")
     limite_competencia = limite[:7]
-    ate_date = date.fromisoformat(limite if len(limite) == 10 else limite + "-01")
     competencia_pre_reforma = "2019-11"
     inicio_reforma = date(2019, 11, 14)
     empregados = {"EMPREGADO", "EMPREGADO_DOMESTICO", "TRABALHADOR_AVULSO"}
-    individuais = {"CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO"}
+    individuais = {"CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "SEGURADO_ESPECIAL_FACULTATIVO"}
     totais_por_competencia: dict[str, int] = {}
     elegiveis_sem_minimo: set[str] = set()
-    categorias_conhecidas: set[str] = set()
     pendencias: dict[str, set[str]] = {}
 
     def pendente(competencia: str, motivo: str) -> None:
@@ -275,9 +274,6 @@ def analisar_carencia_meses(
         ):
             continue
         categoria = _normalizar_categoria_carencia(salario.tipo_filiado)
-        if categoria:
-            categorias_conhecidas.add(categoria)
-
         # Compatibilidade do motor puro: uma chamada antiga sem categoria
         # mantém a regra anterior. A integração do produto não usa esse caminho:
         # ela converte ausência de categoria em NAO_IDENTIFICADA e deixa pendente.
