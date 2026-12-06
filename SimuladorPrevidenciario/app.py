@@ -5459,6 +5459,26 @@ class PrevidenciarioApp:
             special_retirement_messages.append(
                 f"Apuração do tempo especial: {special_time.get('status', 'PENDENTE')}."
             )
+            grade_used = (
+                special_time.get("grau_enquadramento")
+                or special_time.get("grau_preponderante")
+            )
+            if grade_used:
+                special_retirement_messages.append(
+                    f"Grau considerado: {grade_used} anos; método: "
+                    f"{special_time.get('metodo_apuracao') or 'não informado'}."
+                )
+            if special_time.get("dias_equivalentes") is not None:
+                special_retirement_messages.append(
+                    f"Dias especiais equivalentes: {special_time.get('dias_equivalentes')}."
+                )
+            qualified_grades = special_time.get("graus_individuais_qualificados") or []
+            if len(qualified_grades) > 1:
+                special_retirement_messages.append(
+                    "Tempos mínimos individuais atingidos nos graus: "
+                    + ", ".join(str(value) for value in qualified_grades)
+                    + "."
+                )
             for title, key in (
                 ("Direito adquirido até 12/11/2019", "direito_adquirido"),
                 ("Transição do art. 21", "regra_transicao_art21"),
