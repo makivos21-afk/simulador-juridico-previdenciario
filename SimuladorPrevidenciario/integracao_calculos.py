@@ -29,7 +29,8 @@ from motor_calculo import (
 )
 
 CATEGORIAS_URBANAS_GERAIS = {"COMUM", "RECOLHIMENTO"}
-CATEGORIAS_ESPECIAIS_NAO_CALCULADAS = {"ESPECIAL", "RURAL", "BENEFICIO", "PCD", "MAGISTERIO"}
+CATEGORIAS_TEMPO_CONTRIBUICAO = CATEGORIAS_URBANAS_GERAIS | {"ESPECIAL"}
+CATEGORIAS_ESPECIAIS_NAO_CALCULADAS = {"RURAL", "BENEFICIO", "PCD", "MAGISTERIO"}
 
 # A integração com o cadastro permanece deliberadamente sem emissão de RMI até
 # homologação jurídica, matemática e documental por modalidade. O motor pode
@@ -1314,6 +1315,9 @@ def analisar_cliente(
     excluded_links = 0
     pending_links = 0
     skipped_special = 0
+    special_conversion_selected = 0
+    special_conversion_unconfirmed = 0
+    special_conversion_missing_grade = 0
     invalid_periods = 0
     automatic_link_ids: set[int] = set()
     automatic_links_blocked = 0
@@ -1361,7 +1365,7 @@ def analisar_cliente(
             pending_links += 1
             continue
         category = (row.get("categoria") or "COMUM").upper()
-        if category not in CATEGORIAS_URBANAS_GERAIS:
+        if category not in CATEGORIAS_TEMPO_CONTRIBUICAO:
             if category in CATEGORIAS_ESPECIAIS_NAO_CALCULADAS or category != "COMUM":
                 skipped_special += 1
             continue
@@ -1373,14 +1377,57 @@ def analisar_cliente(
         except (TypeError, ValueError, KeyError):
             invalid_periods += 1
             continue
+
+        special_grade = row.get("especial_grau")
+        try:
+            special_grade = int(special_grade) if special_grade not in (None, "") else None
+        except (TypeError, ValueError):
+            special_grade = None
+        conversion_confirmed = (
+            category == "ESPECIAL"
+            and bool(row.get("especial_conversao_confirmada"))
+            and special_grade in {15, 20, 25}
+        )
+        if category == "ESPECIAL":
+            if conversion_confirmed:
+                special_conversion_selected += 1
+            else:
+                special_conversion_unconfirmed += 1
+                if bool(row.get("especial_conversao_confirmada")) and special_grade not in {15, 20, 25}:
+                    special_conversion_missing_grade += 1
+
         selected_link_ids.add(int(row["id"]))
-        periods.append(Periodo(start, end, category, row.get("especial_grau"), True, row.get("observacoes") or ""))
+        periods.append(Periodo(
+            start,
+            end,
+            category,
+            special_grade,
+            True,
+            row.get("observacoes") or "",
+            conversion_confirmed,
+        ))
 
     if invalid_periods:
         warnings.append(f"{invalid_periods} vínculo(s) selecionado(s) têm datas inválidas e foram ignorados nesta prévia.")
     if skipped_special:
         warnings.append(
-            f"{skipped_special} vínculo(s) C de categoria especial, rural, benefício, PcD ou magistério não entraram nesta prévia urbana geral. As regras próprias ainda precisam ser integradas."
+            f"{skipped_special} vínculo(s) rurais, benefícios, PcD, magistério ou outras categorias sem módulo próprio não entraram na contagem urbana geral."
+        )
+    if special_conversion_selected:
+        warnings.append(
+            f"{special_conversion_selected} vínculo(s) especiais tiveram conversão selecionada manualmente na simulação. "
+            "Foram aplicados os fatores de 15, 20 ou 25 anos, conforme sexo e grau informado, somente até 13/11/2019, inclusive. "
+            "Isso não representa reconhecimento administrativo/judicial da especialidade e não acrescenta carência."
+        )
+    if special_conversion_unconfirmed:
+        warnings.append(
+            f"{special_conversion_unconfirmed} vínculo(s) especiais incluídos na contagem apenas de data a data, sem multiplicador, "
+            "porque a conversão não foi confirmada expressamente na revisão."
+        )
+    if special_conversion_missing_grade:
+        warnings.append(
+            f"{special_conversion_missing_grade} vínculo(s) tinham a opção de conversão marcada, mas sem grau especial válido (15, 20 ou 25); "
+            "foram mantidos somente na contagem simples. Informe o grau após conferir a documentação."
         )
     if excluded_links:
         warnings.append(f"{excluded_links} vínculo(s) marcados E ficaram fora da contagem de tempo desta prévia.")
@@ -1588,7 +1635,9 @@ def analisar_cliente(
         )
     segurado = Segurado(client["data_nascimento"], client["sexo"], confirmed_first_affiliation)
     age = idade_em(client["data_nascimento"], referencia)
-    days = dias_contribuicao(periods, referencia)
+    days_without_special_conversion = dias_contribuicao(periods, referencia)
+    days = dias_contribuicao(periods, referencia, True, client["sexo"])
+    days_added_by_special_conversion = days - days_without_special_conversion
     months = carencia_meses(salaries, minimums, referencia)
     incapacity_review = triagem_beneficios_incapacidade(all_links, referencia)
     non_urban_review = resumir_periodos_nao_urbanos(all_links)
@@ -1599,10 +1648,24 @@ def analisar_cliente(
             "Nenhum foi somado automaticamente; confira espécies, datas e documentos. Para carência, a triagem separa as espécies 31/91 sob o Tema 1.125 do STF."
         )
     if non_urban_review:
-        warnings.append(
-            f"{len(non_urban_review)} vínculo(s)/período(s) exigem análise em módulo próprio (especial, rural, benefício, magistério ou PcD); "
-            "não foram incluídos na prévia urbana geral."
-        )
+        special_reviews = [
+            item for item in non_urban_review
+            if "ESPECIAL" in (item.get("classificacoes") or [])
+        ]
+        other_reviews = [
+            item for item in non_urban_review
+            if "ESPECIAL" not in (item.get("classificacoes") or [])
+        ]
+        if special_reviews:
+            warnings.append(
+                f"{len(special_reviews)} vínculo(s) especiais continuam em triagem documental própria. "
+                "A contagem de tempo comum usa apenas a simulação expressamente selecionada; não reconhece o direito à aposentadoria especial."
+            )
+        if other_reviews:
+            warnings.append(
+                f"{len(other_reviews)} vínculo(s)/período(s) exigem análise em módulo próprio (rural, benefício, magistério ou PcD); "
+                "não foram incluídos na prévia urbana geral."
+            )
     annual_rule = database.get_transition_rule(date.fromisoformat(referencia).year, client["sexo"])
     if annual_rule is None:
         warnings.append("Não há requisito anual cadastrado para o ano da data de referência; foi usada a progressão matemática parametrizada na versão atual.")
@@ -1618,9 +1681,11 @@ def analisar_cliente(
         pbc_media_habilitada=pbc_media_habilitada,
         piso_beneficio_centavos=piso_beneficio,
         teto_beneficio_centavos=teto_beneficio,
+        converter_especial=True,
     )
     diagnostico_requisitos = diagnosticar_requisitos_regras(
-        segurado, periods, salaries, referencia, minimums, annual_rule, rules
+        segurado, periods, salaries, referencia, minimums, annual_rule, rules,
+        converter_especial=True,
     )
     # Não deixar um valor interno do motor escapar para a prévia/histórico.
     # Cada regra mantém seus requisitos, média técnica e observações, mas a RMI
@@ -1743,6 +1808,10 @@ def analisar_cliente(
         "primeira_filiacao_confirmada": confirmed_first_affiliation,
         "idade": age,
         "tempo_dias": days,
+        "tempo_dias_sem_conversao_especial": days_without_special_conversion,
+        "dias_acrescidos_conversao_especial": days_added_by_special_conversion,
+        "vinculos_especiais_com_conversao_confirmada": special_conversion_selected,
+        "vinculos_especiais_sem_conversao_confirmada": special_conversion_unconfirmed,
         "tempo_anos_decimal": Decimal(days) / Decimal("365.2425"),
         "carencia_meses": months,
         "vinculos_selecionados": len(periods),
