@@ -14,6 +14,7 @@ import json
 
 VERSAO_MOTOR = "0.5.0"
 REFORMA = date(2019, 11, 13)
+DATA_LIMITE_CONVERSAO_ESPECIAL = date(2019, 11, 13)
 
 @dataclass
 class Periodo:
@@ -101,25 +102,73 @@ def _union_days(periodos: Iterable[Periodo], ate: str, categoria: Optional[str]=
     return [(a,b) for a,b in merged]
 
 def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial: bool=False, sexo: str="M") -> int:
-    """Dias corridos sem concomitância. Conversão especial só até 12/11/2019.
+    """Conta dias sem duplicar períodos concomitantes.
 
-    A conversão exige classificação documental do período; não classifica agentes.
+    Quando a conversão é autorizada, o tempo especial de 25 anos é convertido
+    somente até 12/11/2019. Em dias sobrepostos, cada data é contada uma única
+    vez e prevalece o multiplicador especial aplicável, sem somar dois vínculos.
+    A função não reconhece a especialidade: recebe períodos já classificados.
     """
-    ps=list(periodos); limite=_d(ate)
-    comuns=[]; convertido=0
-    for p in ps:
-        if not p.contar: continue
-        a=_d(p.inicio); b=min(_d(p.fim) if p.fim else limite,limite)
-        if a>b: continue
-        if converter_especial and p.categoria=="ESPECIAL" and p.especial_grau==25:
-            ate_reforma=min(b, REFORMA-timedelta(days=1))
-            if a<=ate_reforma:
-                mult=Decimal("1.4") if sexo=="M" else Decimal("1.2")
-                convertido += int(((ate_reforma-a).days+1)*mult)
-            if b>=REFORMA: comuns.append(Periodo(max(a,REFORMA).isoformat(),b.isoformat()))
-        else: comuns.append(Periodo(a.isoformat(),b.isoformat()))
-    uniao=_union_days(comuns,ate)
-    return convertido + sum((b-a).days+1 for a,b in uniao)
+    if not isinstance(converter_especial, bool):
+        raise ValueError("A opção de conversão especial deve ser booleana.")
+    sexo_limpo = str(sexo or "").upper()
+    if converter_especial and sexo_limpo not in {"M", "F"}:
+        raise ValueError("Sexo deve ser M ou F para converter atividade especial.")
+
+    limite = _d(ate)
+    eventos: dict[date, list[tuple[Decimal, int]]] = {}
+
+    def adicionar_intervalo(inicio: date, fim: date, multiplicador: Decimal) -> None:
+        if inicio > fim:
+            return
+        fim_exclusivo = fim + timedelta(days=1)
+        eventos.setdefault(inicio, []).append((multiplicador, 1))
+        eventos.setdefault(fim_exclusivo, []).append((multiplicador, -1))
+
+    for periodo in periodos:
+        if not periodo.contar:
+            continue
+        inicio = _d(periodo.inicio)
+        fim = min(_d(periodo.fim) if periodo.fim else limite, limite)
+        if inicio > fim:
+            continue
+
+        if converter_especial and periodo.categoria == "ESPECIAL" and periodo.especial_grau == 25:
+            fim_convertivel = min(fim, DATA_LIMITE_CONVERSAO_ESPECIAL)
+            if inicio <= fim_convertivel:
+                multiplicador = Decimal("1.4") if sexo_limpo == "M" else Decimal("1.2")
+                adicionar_intervalo(inicio, fim_convertivel, multiplicador)
+
+            inicio_pos_reforma = max(inicio, DATA_LIMITE_CONVERSAO_ESPECIAL + timedelta(days=1))
+            if inicio_pos_reforma <= fim:
+                adicionar_intervalo(inicio_pos_reforma, fim, Decimal("1"))
+        else:
+            adicionar_intervalo(inicio, fim, Decimal("1"))
+
+    if not eventos:
+        return 0
+
+    # Varredura por eventos: para cada trecho, conta a união dos períodos
+    # ativos usando o maior multiplicador, em vez de somar vínculos em dobro.
+    datas = sorted(eventos)
+    ativos: dict[Decimal, int] = {}
+    total_dias = Decimal(0)
+    for indice, data_atual in enumerate(datas):
+        for multiplicador, delta in eventos[data_atual]:
+            quantidade = ativos.get(multiplicador, 0) + delta
+            if quantidade > 0:
+                ativos[multiplicador] = quantidade
+            else:
+                ativos.pop(multiplicador, None)
+
+        if indice + 1 >= len(datas):
+            continue
+        proxima_data = datas[indice + 1]
+        if ativos and proxima_data > data_atual:
+            dias_trecho = (proxima_data - data_atual).days
+            total_dias += Decimal(dias_trecho) * max(ativos)
+
+    return int(total_dias)
 
 def carencia_meses(
     salarios: Iterable[Salario],
