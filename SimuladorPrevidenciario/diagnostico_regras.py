@@ -23,6 +23,7 @@ from motor_calculo import (
     _progressive_age,
     _years_days,
     carencia_meses,
+    analisar_carencia_meses,
     dias_contribuicao,
     idade_decimal,
     idade_em,
@@ -34,51 +35,45 @@ def _auditar_carencia_documental(
     salario_minimo_por_competencia: dict[str, int],
     ate: str,
 ) -> dict[str, Any]:
-    """Expõe as competências que compõem a contagem conservadora de carência.
+    """Expõe as competências que compõem a contagem legal de carência.
 
-    Replica os filtros de carencia_meses: salário válido, positivo, não
-    descartado, até a data-limite; competências desde 11/2019 também precisam
-    alcançar o salário mínimo cadastrado. Não presume contribuição em mês
-    sem lançamento e não transforma ausência de tabela em valor zero.
+    A auditoria usa o mesmo núcleo do motor para impedir divergência entre
+    diagnóstico e elegibilidade. Mantém totais, concomitância e motivos de
+    pendência por categoria, mínimo e confirmação de tempestividade.
     """
     limite_competencia = _d(ate).strftime("%Y-%m")
     totais: dict[str, int] = {}
     lancamentos_por_competencia: dict[str, int] = {}
     lancamentos_positivos = 0
-
     for salario in salarios:
         competencia = str(salario.competencia)
         valor = int(salario.valor_centavos)
         if (
-            not salario.valido
-            or salario.descartar
-            or competencia > limite_competencia
-            or valor <= 0
+            not salario.valido or salario.descartar
+            or competencia > limite_competencia or valor <= 0
         ):
             continue
         totais[competencia] = totais.get(competencia, 0) + valor
-        lancamentos_por_competencia[competencia] = (
-            lancamentos_por_competencia.get(competencia, 0) + 1
-        )
+        lancamentos_por_competencia[competencia] = lancamentos_por_competencia.get(competencia, 0) + 1
         lancamentos_positivos += 1
 
-    contadas: list[str] = []
-    abaixo_minimo: list[str] = []
-    sem_minimo: list[str] = []
-    for competencia, total in sorted(totais.items()):
-        if competencia >= "2019-11":
-            minimo = salario_minimo_por_competencia.get(competencia)
-            if minimo is None:
-                sem_minimo.append(competencia)
-                continue
-            if total < int(minimo):
-                abaixo_minimo.append(competencia)
-                continue
-        contadas.append(competencia)
-
+    apuracao = analisar_carencia_meses(
+        salarios, salario_minimo_por_competencia, ate
+    )
+    contadas = list(apuracao["competencias_validas"])
+    pendentes = list(apuracao["competencias_pendentes"])
+    abaixo_minimo = sorted({
+        item["competencia"]
+        for item in pendentes
+        if any("abaixo do mínimo" in motivo for motivo in item["motivos"])
+    })
+    sem_minimo = sorted({
+        item["competencia"]
+        for item in pendentes
+        if any("salário mínimo oficial" in motivo for motivo in item["motivos"])
+    })
     concomitantes = sorted(
-        competencia
-        for competencia, quantidade in lancamentos_por_competencia.items()
+        competencia for competencia, quantidade in lancamentos_por_competencia.items()
         if quantidade > 1
     )
     return {
@@ -89,19 +84,24 @@ def _auditar_carencia_documental(
         "quantidade_competencias_contadas": len(contadas),
         "quantidade_competencias_abaixo_minimo": len(abaixo_minimo),
         "quantidade_competencias_sem_salario_minimo": len(sem_minimo),
+        "quantidade_competencias_pendentes_categoria": len(pendentes),
         "quantidade_competencias_concomitantes": len(concomitantes),
         "competencias_contadas": contadas,
         "competencias_abaixo_minimo": abaixo_minimo,
         "competencias_sem_salario_minimo": sem_minimo,
+        "competencias_pendentes_categoria": pendentes,
         "competencias_concomitantes": concomitantes,
         "observacao": (
-            "A lista reproduz a contagem conservadora do motor com os salários "
-            "válidos recebidos nesta análise. Competências sem lançamento não "
-            "são tratadas como ausência de contribuição; competências sem "
-            "salário mínimo cadastrado ou abaixo do mínimo não entram nesta "
-            "contagem. Lançamentos concomitantes formam uma única competência."
+            "A lista usa a mesma apuração legal do motor. Empregado, doméstico "
+            "e avulso com atividade iniciada antes de 14/11/2019 podem contar "
+            "competências até 11/2019 mesmo abaixo do mínimo; CI/facultativo "
+            "exigem mínimo e confirmação específica da tempestividade; desde "
+            "12/2019 aplica-se o mínimo mensal. Categoria ausente, salário "
+            "mínimo oficial ausente ou confirmação insuficiente mantêm a "
+            "competência pendente. Lançamentos concomitantes formam uma só competência."
         ),
     }
+
 
 
 def diagnosticar_requisitos_regras(
