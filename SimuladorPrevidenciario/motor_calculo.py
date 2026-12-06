@@ -1568,21 +1568,19 @@ def otimizar_descarte(
     missing_minimums: list[str] = []
     below_minimum: list[str] = []
     for competence, items in groups.items():
-        factors = [
-            item.indice_correcao
-            for item in items
-            if item.indice_correcao is not None
-        ]
-        if len(factors) != len(items):
-            missing_factors.append(competence)
-        elif any(not value.is_finite() or value <= 0 for value in factors):
-            raise ValueError(f"Fator de correção inválido na competência {competence}.")
-        elif len({value for value in factors}) > 1:
-            raise ValueError(f"Fatores de correção divergentes na competência concomitante {competence}.")
+        selected_items = [item for item in items if not item.descartar]
+        if selected_items:
+            factors = [item.indice_correcao for item in selected_items]
+            if any(value is None for value in factors):
+                missing_factors.append(competence)
+            elif any(not value.is_finite() or value <= 0 for value in factors):
+                raise ValueError(f"Fator de correção inválido na competência {competence}.")
+            elif len({value for value in factors}) > 1:
+                raise ValueError(f"Fatores de correção divergentes na competência concomitante {competence}.")
 
-        ceiling = ceilings.get(competence)
-        if ceiling is None or isinstance(ceiling, bool) or int(ceiling) <= 0:
-            missing_ceilings.append(competence)
+            ceiling = ceilings.get(competence)
+            if ceiling is None or isinstance(ceiling, bool) or int(ceiling) <= 0:
+                missing_ceilings.append(competence)
 
         if competence >= "2019-11":
             minimum = minimums.get(competence)
