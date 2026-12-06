@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
@@ -46,7 +47,12 @@ def test_atividade_preponderante_converte_graus_especiais_pelo_art_66():
     tempo = result["tempo_especial"]
     assert tempo["grau_preponderante"] == 20
     assert tempo["fatores_aplicados"]["25"] == "0.80"
-    expected = tempo["dias_por_grau"]["20"] + round(tempo["dias_por_grau"]["25"] * 0.80)
+    expected = int(
+        (
+            Decimal(tempo["dias_por_grau"]["20"])
+            + Decimal(tempo["dias_por_grau"]["25"]) * Decimal("0.80")
+        ).quantize(Decimal("1"), rounding="ROUND_HALF_UP")
+    )
     assert tempo["dias_equivalentes"] == expected
 
 
