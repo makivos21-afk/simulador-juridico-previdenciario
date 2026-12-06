@@ -406,6 +406,77 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
     rule_table.setStyle(TableStyle(rule_table_style))
     story.extend([rule_table, Spacer(1, 2 * mm), _p("A coluna de triagem indica apenas o resultado do motor sobre os dados selecionados e revisados; não é reconhecimento administrativo do direito.", styles["small"])])
 
+    # A aposentadoria especial é apurada em trilha separada: reconhecimento
+    # expresso do advogado, tempo especial, carência e modalidade legal.
+    special_retirement = result.get("aposentadoria_especial") or {}
+    if special_retirement:
+        special_time = special_retirement.get("tempo_especial") or {}
+        story.append(_p("Aposentadoria especial — análise autônoma", styles["section"]))
+        story.append(_p(
+            "Somente períodos marcados expressamente como reconhecidos após revisão profissional "
+            "entram no tempo especial. O cadastro de PPP/LTCAT ou a leitura automática não reconhecem, "
+            "por si sós, a exposição. Esta análise não substitui a avaliação técnica e jurídica dos agentes, "
+            "limites, metodologia, habitualidade/permanência e EPI/EPC.",
+            styles["small"],
+        ))
+        special_rows = [[
+            _p("HIPÓTESE", styles["white"]),
+            _p("RESULTADO", styles["white"]),
+            _p("OBSERVAÇÃO", styles["white"]),
+        ]]
+        for title, key in (
+            ("Direito adquirido até 12/11/2019", "direito_adquirido"),
+            ("Transição — art. 21 da EC 103/2019", "regra_transicao_art21"),
+            ("Regra permanente — art. 19", "regra_permanente_art19"),
+        ):
+            item = special_retirement.get(key) or {}
+            if item:
+                special_rows.append([
+                    _p(escape(title), styles["table"]),
+                    _p(escape(str(item.get("status") or "PENDENTE")), styles["table"]),
+                    _p(escape(str(item.get("motivo") or "")), styles["table"]),
+                ])
+        special_time_summary = (
+            f"Apuração do tempo: {special_time.get('status', 'PENDENTE')}. "
+            f"Dias especiais equivalentes: {special_time.get('dias_equivalentes') if special_time.get('dias_equivalentes') is not None else 'não apurados'}. "
+            f"Grau preponderante: {special_time.get('grau_preponderante') or 'não definido'}. "
+            f"Dias aguardando revisão: {special_time.get('dias_pendentes_revisao', 0)}."
+        )
+        special_rows.append([
+            _p("Tempo especial", styles["table"]),
+            _p(escape(str(special_time.get("status") or "PENDENTE")), styles["table"]),
+            _p(escape(special_time_summary), styles["table"]),
+        ])
+        special_table = Table(
+            special_rows,
+            colWidths=[47 * mm, 44 * mm, 96 * mm],
+            repeatRows=1,
+        )
+        special_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+            ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+            ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.extend([special_table, Spacer(1, 2 * mm)])
+        adi_info = special_retirement.get("adi_6309") or {}
+        if adi_info:
+            story.append(_p(
+                "ADI 6.309/STF: idade mínima do art. 19 afastada conforme julgamento informado; "
+                "embargos de declaração permanecem sob monitoramento. A aplicação concreta deve ser "
+                "revisada juridicamente. A RMI da aposentadoria especial não é calculada nem homologada.",
+                styles["small"],
+            ))
+        else:
+            story.append(_p(
+                "RMI da aposentadoria especial não calculada nem homologada nesta versão.",
+                styles["small"],
+            ))
+
     story.append(_p("Benefícios por incapacidade — triagem de intercalamento", styles["section"]))
     benefit_rows = [[
         _p("VÍNCULO", styles["white"]), _p("ESPÉCIE", styles["white"]),
