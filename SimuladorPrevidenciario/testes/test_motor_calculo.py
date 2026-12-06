@@ -201,7 +201,7 @@ def test_carencia_soma_salarios_concomitantes_e_conta_competencia_unica():
     salarios = [
         Salario("2020-01", 70000),
         Salario("2020-01", 60000),
-        Salario("2020-02", 50000),
+        Salario("2020-02", 60000),
         Salario("2020-02", 40000),
         Salario("2019-10", 10000),
     ]
