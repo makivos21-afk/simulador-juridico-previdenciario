@@ -656,6 +656,7 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "diagnostico_requisitos": result.get("diagnostico_requisitos") or {},
         "periodos_nao_urbanos": result.get("periodos_nao_urbanos") or [],
         "atividade_especial_documental": result.get("atividade_especial_documental") or [],
+        "aposentadoria_especial": result.get("aposentadoria_especial") or {},
     }
 
 
@@ -5450,6 +5451,27 @@ class PrevidenciarioApp:
                 special_messages.append(
                     f"... e mais {len(special_coverage) - 30} vínculo(s) na análise documental especial."
                 )
+        special_retirement = result.get("aposentadoria_especial") or {}
+        special_time = special_retirement.get("tempo_especial") or {}
+        special_retirement_messages = []
+        if special_retirement:
+            special_retirement_messages.append("MÓDULO AUTÔNOMO — APOSENTADORIA ESPECIAL:")
+            special_retirement_messages.append(
+                f"Apuração do tempo especial: {special_time.get('status', 'PENDENTE')}."
+            )
+            for title, key in (
+                ("Direito adquirido até 12/11/2019", "direito_adquirido"),
+                ("Transição do art. 21", "regra_transicao_art21"),
+                ("Regra permanente do art. 19", "regra_permanente_art19"),
+            ):
+                item = special_retirement.get(key) or {}
+                if item:
+                    special_retirement_messages.append(
+                        f"{title}: {item.get('status', 'PENDENTE')} — {item.get('motivo', '')}"
+                    )
+            special_retirement_messages.append(
+                "A RMI da aposentadoria especial não é calculada nesta etapa."
+            )
         warnings = [
             "Esta tela é uma prévia de requisitos; não é parecer jurídico nem cálculo oficial do INSS.",
             f"Vínculos usados na contagem urbana geral: {result['vinculos_selecionados']} (CNIS preliminares: {result.get('vinculos_cnis_automaticos', 0)}).",
@@ -5458,7 +5480,7 @@ class PrevidenciarioApp:
             f"Competências sem salário de contribuição identificado: {result.get('competencias_sem_salario_identificado', 0)}; não entram na carência nem na média.",
             "Para conferir mês a mês a carência, selecione uma regra na tabela; o painel de detalhes mostra competências contadas, abaixo do mínimo e sem tabela mínima.",
             "RMI indisponível nesta versão: mesmo com fatores importados, tetos, ajustes posteriores a 2019 e regras de cálculo ainda exigem homologação integral.",
-        ] + result["avisos"] + indicator_warnings + special_messages + list(extra_warnings or [])
+        ] + result["avisos"] + indicator_warnings + special_messages + special_retirement_messages + list(extra_warnings or [])
         self.calc_warnings.configure(state="normal")
         self.calc_warnings.delete("1.0", "end")
         self.calc_warnings.insert("1.0", "\n".join("• " + item for item in warnings))
