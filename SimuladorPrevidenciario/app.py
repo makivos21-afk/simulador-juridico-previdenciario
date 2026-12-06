@@ -2093,6 +2093,7 @@ class PrevidenciarioApp:
             {"key": "indicador_cnis", "label": "Indicadores CNIS"},
             {"key": "especial_grau", "label": "Grau especial", "type": "combo", "values": ["", "15", "20", "25"]},
             {"key": "especial_conversao_confirmada", "label": "Aplicar conversão especial nesta simulação", "type": "check", "check_text": "Sim, aplicar fator", "hint": "Marque somente após conferir o enquadramento e a prova. A conversão considera períodos até 13/11/2019; não significa reconhecimento automático do INSS."},
+            {"key": "especial_reconhecimento_confirmado", "label": "Confirmar atividade especial para esta simulação", "type": "check", "check_text": "Reconheço o período como especial após análise", "hint": "Use somente após revisar PPP/LTCAT, agente nocivo, metodologia, habitualidade e demais requisitos. É uma premissa da simulação, não um reconhecimento do INSS ou do Judiciário."},
             {"key": "rural", "label": "Reconhecer como rural", "type": "check", "check_text": "Sim"},
             {"key": "magisterio", "label": "Reconhecer como magistério", "type": "check", "check_text": "Sim"},
             {"key": "pcd", "label": "Reconhecer como PcD", "type": "check", "check_text": "Sim"},
@@ -2104,6 +2105,7 @@ class PrevidenciarioApp:
         initial["data_fim"] = formatar_data_br(row.get("data_fim"), "")
         initial["especial_grau"] = str(row.get("especial_grau") or "")
         initial["especial_conversao_confirmada"] = bool(row.get("especial_conversao_confirmada"))
+        initial["especial_reconhecimento_confirmado"] = bool(row.get("especial_reconhecimento_confirmado"))
         initial["rural"] = bool(row.get("rural"))
         initial["magisterio"] = bool(row.get("magisterio"))
         initial["pcd"] = bool(row.get("pcd"))
@@ -2127,6 +2129,11 @@ class PrevidenciarioApp:
                 raise ValueError("A conversão só pode ser selecionada em um vínculo da categoria ESPECIAL.")
             if conversion_selected and not grade:
                 raise ValueError("Informe o grau especial (15, 20 ou 25 anos) antes de selecionar a conversão.")
+            recognition_selected = bool(data.get("especial_reconhecimento_confirmado"))
+            if recognition_selected and categoria != "ESPECIAL":
+                raise ValueError("A confirmação de atividade especial só pode ser usada em vínculo da categoria ESPECIAL.")
+            if recognition_selected and not grade:
+                raise ValueError("Informe o grau especial (15, 20 ou 25 anos) antes de confirmar a atividade especial.")
             update = {
                 "categoria": categoria,
                 "empregador": str(data.get("empregador", "")).strip() or None,
@@ -2140,6 +2147,7 @@ class PrevidenciarioApp:
                 "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
                 "especial_grau": int(grade) if grade else None,
                 "especial_conversao_confirmada": int(conversion_selected),
+                "especial_reconhecimento_confirmado": int(recognition_selected),
                 "rural": int(bool(data.get("rural"))),
                 "magisterio": int(bool(data.get("magisterio"))),
                 "pcd": int(bool(data.get("pcd"))),
@@ -4290,6 +4298,7 @@ class PrevidenciarioApp:
                 {"key":"confianca_extracao","label":"Confiança da extração","type":"combo","values":["ALTA","MEDIA","BAIXA","NAO_INFORMADA"],"default":"NAO_INFORMADA"},
                 {"key":"especial_grau","label":"Grau especial","type":"combo","values":["","15","20","25"],"default":""},
                 {"key":"especial_conversao_confirmada","label":"Aplicar conversão especial nesta simulação","type":"check","check_text":"Sim, aplicar fator","hint":"Exige conferência do enquadramento e da prova. Só converte o período até 13/11/2019; não equivale a reconhecimento do INSS."},
+                {"key":"especial_reconhecimento_confirmado","label":"Confirmar atividade especial para esta simulação","type":"check","check_text":"Reconheço o período como especial após análise","hint":"Marque somente após revisar o PPP/LTCAT, agente nocivo, metodologia, habitualidade e demais requisitos. É premissa da simulação, não reconhecimento do INSS/Judiciário."},
                 {"key":"rural","label":"Atividade rural","type":"check","check_text":"Sim"},
                 {"key":"magisterio","label":"Magistério","type":"check","check_text":"Sim"},
                 {"key":"pcd","label":"Pessoa com deficiência","type":"check","check_text":"Sim"},
@@ -4309,6 +4318,7 @@ class PrevidenciarioApp:
                 "confianca_extracao":initial.get("confianca_extracao") or "NAO_INFORMADA",
                 "especial_grau":str(initial.get("especial_grau") or ""),
                 "especial_conversao_confirmada":bool(initial.get("especial_conversao_confirmada")),
+                "especial_reconhecimento_confirmado":bool(initial.get("especial_reconhecimento_confirmado")),
                 "rural":bool(initial.get("rural")),
                 "magisterio":bool(initial.get("magisterio")),
                 "pcd":bool(initial.get("pcd")),
@@ -4333,6 +4343,11 @@ class PrevidenciarioApp:
                     raise ValueError("A conversão só pode ser selecionada em um vínculo da categoria ESPECIAL.")
                 if conversion_selected and degree not in (15,20,25):
                     raise ValueError("Informe o grau especial (15, 20 ou 25 anos) antes de selecionar a conversão.")
+                recognition_selected=bool(values.get("especial_reconhecimento_confirmado"))
+                if recognition_selected and category != "ESPECIAL":
+                    raise ValueError("A confirmação de atividade especial só pode ser usada em vínculo da categoria ESPECIAL.")
+                if recognition_selected and degree not in (15,20,25):
+                    raise ValueError("Informe o grau especial (15, 20 ou 25 anos) antes de confirmar a atividade especial.")
                 included=bool(values.get("incluir_calculo"))
                 if current:
                     record=dict(current)
@@ -4358,6 +4373,7 @@ class PrevidenciarioApp:
                     "confianca_extracao":str(values.get("confianca_extracao") or "NAO_INFORMADA"),
                     "especial_grau":degree,
                     "especial_conversao_confirmada":1 if conversion_selected else 0,
+                    "especial_reconhecimento_confirmado":1 if recognition_selected else 0,
                     "rural":1 if values.get("rural") else 0,
                     "magisterio":1 if values.get("magisterio") else 0,
                     "pcd":1 if values.get("pcd") else 0,
