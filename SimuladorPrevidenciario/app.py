@@ -2088,6 +2088,7 @@ class PrevidenciarioApp:
             {"key": "situacao_beneficio", "label": "Situação do benefício", "type": "combo", "values": ["", "ATIVO", "CESSADO", "SUSPENSO", "ENCERRADO"]},
             {"key": "indicador_cnis", "label": "Indicadores CNIS"},
             {"key": "especial_grau", "label": "Grau especial", "type": "combo", "values": ["", "15", "20", "25"]},
+            {"key": "especial_conversao_confirmada", "label": "Aplicar conversão especial nesta simulação", "type": "check", "check_text": "Sim, aplicar fator", "hint": "Marque somente após conferir o enquadramento e a prova. A conversão considera períodos até 13/11/2019; não significa reconhecimento automático do INSS."},
             {"key": "rural", "label": "Reconhecer como rural", "type": "check", "check_text": "Sim"},
             {"key": "magisterio", "label": "Reconhecer como magistério", "type": "check", "check_text": "Sim"},
             {"key": "pcd", "label": "Reconhecer como PcD", "type": "check", "check_text": "Sim"},
@@ -2098,6 +2099,7 @@ class PrevidenciarioApp:
         initial["data_inicio"] = formatar_data_br(row.get("data_inicio"), "")
         initial["data_fim"] = formatar_data_br(row.get("data_fim"), "")
         initial["especial_grau"] = str(row.get("especial_grau") or "")
+        initial["especial_conversao_confirmada"] = bool(row.get("especial_conversao_confirmada"))
         initial["rural"] = bool(row.get("rural"))
         initial["magisterio"] = bool(row.get("magisterio"))
         initial["pcd"] = bool(row.get("pcd"))
@@ -2127,6 +2129,7 @@ class PrevidenciarioApp:
                 "situacao_beneficio": str(data.get("situacao_beneficio", "")).strip() or None,
                 "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
                 "especial_grau": int(grade) if grade else None,
+                "especial_conversao_confirmada": int(bool(data.get("especial_conversao_confirmada"))),
                 "rural": int(bool(data.get("rural"))),
                 "magisterio": int(bool(data.get("magisterio"))),
                 "pcd": int(bool(data.get("pcd"))),
