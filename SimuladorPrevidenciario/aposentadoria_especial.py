@@ -297,6 +297,186 @@ def _resultado_regra(
     }
 
 
+def _avaliar_direito_adquirido(
+    periodos: list[PeriodoEspecial | dict[str, Any]],
+    data_base: date,
+    primeira_filiacao: date | None,
+    carencia_ate_reforma_meses: int | None,
+    carencia_meses_por_ano: dict[str, int] | None,
+) -> dict[str, Any]:
+    """Apura a carência no ano em que todos os requisitos especiais foram completados."""
+    cutoff = min(data_base, DATA_CORTE_DIREITO_ADQUIRIDO)
+    final_time = _apurar_tempo_especial(periodos, cutoff)
+    if final_time["status"].startswith("PENDENTE"):
+        return _resultado_regra(
+            status=final_time["status"],
+            elegivel=None,
+            motivo="A apuração do tempo especial até 12/11/2019 exige revisão dos períodos.",
+            dias_especiais=final_time.get("dias_equivalentes"),
+            dias_minimos=None,
+            carencia=carencia_ate_reforma_meses,
+        )
+
+    final_grade = final_time.get("grau_enquadramento") or final_time.get("grau_preponderante")
+    final_min_days = (
+        int((Decimal(final_grade) * DIAS_POR_ANO).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        if final_grade in {15, 20, 25}
+        else None
+    )
+    final_exposure_met = (
+        final_time["status"] == "APURADO"
+        and final_min_days is not None
+        and final_time["dias_equivalentes"] >= final_min_days
+    )
+    if not final_exposure_met:
+        return _resultado_regra(
+            status="REQUISITO_TEMPO_ESPECIAL_NAO_CUMPRIDO_ATE_REFORMA",
+            elegivel=False,
+            motivo="O tempo especial mínimo não foi comprovado até 12/11/2019.",
+            dias_especiais=final_time.get("dias_equivalentes"),
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+
+    if carencia_ate_reforma_meses is None:
+        return _resultado_regra(
+            status="PENDENTE_CARENCIA_ATE_REFORMA",
+            elegivel=None,
+            motivo="O tempo especial foi atingido até a Reforma, mas falta conferir a carência naquela data.",
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=None,
+        )
+
+    # Com 180 contribuições, a carência está satisfeita mesmo para quem pode
+    # utilizar a tabela progressiva. Abaixo disso, a primeira filiação define
+    # se o art. 142 deve ser aplicado.
+    if carencia_ate_reforma_meses >= CARÊNCIA_ESPECIAL:
+        return _resultado_regra(
+            status="DIREITO_ADQUIRIDO",
+            elegivel=True,
+            motivo="Tempo especial mínimo e pelo menos 180 contribuições cumpridos até 12/11/2019.",
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+            carencia_minima=CARÊNCIA_ESPECIAL,
+        )
+
+    if primeira_filiacao is None:
+        return _resultado_regra(
+            status="PENDENTE_PRIMEIRA_FILIACAO_OU_ART142",
+            elegivel=None,
+            motivo=(
+                "Há menos de 180 contribuições até a Reforma. Confirme a primeira filiação "
+                "e a evolução anual da carência para verificar eventual aplicação do art. 142."
+            ),
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+
+    if primeira_filiacao > DATA_LIMITE_ART142:
+        return _resultado_regra(
+            status="CARENCIA_NAO_CUMPRIDA_ATE_REFORMA",
+            elegivel=False,
+            motivo="A filiação ocorreu após 24/07/1991; eram exigidas 180 contribuições até 12/11/2019.",
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+            carencia_minima=CARÊNCIA_ESPECIAL,
+        )
+
+    if carencia_meses_por_ano is None:
+        return _resultado_regra(
+            status="PENDENTE_CARENCIA_ART142",
+            elegivel=None,
+            motivo=(
+                "A primeira filiação ocorreu até 24/07/1991 e há menos de 180 contribuições. "
+                "Informe a carência por ano para aplicar a tabela progressiva do art. 142."
+            ),
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+
+    missing_year = False
+    pending_year_status: str | None = None
+    last_required: int | None = None
+    last_available: int | None = None
+    last_year: int | None = None
+    for year in range(1991, cutoff.year + 1):
+        year_cutoff = min(date(year, 12, 31), cutoff)
+        year_time = _apurar_tempo_especial(periodos, year_cutoff)
+        if year_time["status"].startswith("PENDENTE"):
+            pending_year_status = year_time["status"]
+            continue
+        if year_time["status"] != "APURADO":
+            continue
+        year_grade = year_time.get("grau_enquadramento") or year_time.get("grau_preponderante")
+        year_min_days = (
+            int((Decimal(year_grade) * DIAS_POR_ANO).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            if year_grade in {15, 20, 25}
+            else None
+        )
+        if year_min_days is None or year_time["dias_equivalentes"] < year_min_days:
+            continue
+
+        required = TABELA_CARENCIA_ART142.get(year, CARÊNCIA_ESPECIAL)
+        available = carencia_meses_por_ano.get(str(year))
+        if available is None:
+            missing_year = True
+            continue
+        last_required, last_available, last_year = required, available, year
+        if available >= required:
+            return _resultado_regra(
+                status="DIREITO_ADQUIRIDO_ART142",
+                elegivel=True,
+                motivo=(
+                    f"Tempo especial mínimo e carência progressiva de {required} contribuições "
+                    f"cumpridos em {year}, nos termos do art. 142 da Lei 8.213/1991."
+                ),
+                dias_especiais=year_time["dias_equivalentes"],
+                dias_minimos=year_min_days,
+                carencia=available,
+                carencia_minima=required,
+                ano_requisitos_cumpridos=year,
+            )
+
+    if pending_year_status:
+        return _resultado_regra(
+            status=pending_year_status,
+            elegivel=None,
+            motivo="A apuração anual do tempo especial exige revisão dos períodos.",
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+    if missing_year:
+        return _resultado_regra(
+            status="PENDENTE_HISTORICO_CARENCIA_ART142",
+            elegivel=None,
+            motivo="Faltam competências anuais em anos nos quais o requisito especial já estava cumprido.",
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+
+    required_at_cutoff = TABELA_CARENCIA_ART142.get(cutoff.year, CARÊNCIA_ESPECIAL)
+    return _resultado_regra(
+        status="CARENCIA_NAO_CUMPRIDA_ATE_REFORMA",
+        elegivel=False,
+        motivo=(
+            f"A carência do art. 142 não foi atingida no ano de implementação dos requisitos "
+            f"até 12/11/2019; exigiam-se {required_at_cutoff} contribuições no último ano analisado."
+        ),
+        dias_especiais=final_time["dias_equivalentes"],
+        dias_minimos=final_min_days,
+        carencia=carencia_ate_reforma_meses,
+        carencia_minima=required_at_cutoff,
+        ano_requisitos_cumpridos=last_year,
+    )
+
+
 def analisar_aposentadoria_especial(
     periodos: Iterable[PeriodoEspecial | dict[str, Any]],
     *,
@@ -339,6 +519,20 @@ def analisar_aposentadoria_especial(
         if isinstance(carencia_ate_reforma_meses, bool) or int(carencia_ate_reforma_meses) < 0:
             raise ValueError("Carência na data da Reforma inválida.")
         carencia_ate_reforma_meses = int(carencia_ate_reforma_meses)
+    if carencia_meses_por_ano is not None:
+        if not isinstance(carencia_meses_por_ano, dict):
+            raise ValueError("A carência por ano deve ser informada como dicionário.")
+        normalized_history: dict[str, int] = {}
+        for raw_year, raw_months in carencia_meses_por_ano.items():
+            try:
+                year = int(str(raw_year))
+                months = int(raw_months)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Histórico anual de carência inválido.") from exc
+            if year < 1991 or year > 9999 or isinstance(raw_months, bool) or months < 0:
+                raise ValueError("Histórico anual de carência contém ano ou quantidade inválida.")
+            normalized_history[str(year)] = months
+        carencia_meses_por_ano = normalized_history
 
     periods = list(periodos)
     historical = _apurar_tempo_especial(periods, reference)
@@ -366,62 +560,13 @@ def analisar_aposentadoria_especial(
     )
 
     # Direito adquirido: requisitos completados antes da entrada em vigor da EC 103.
-    acquired_grade = acquired_cutoff.get("grau_enquadramento") or acquired_cutoff.get("grau_preponderante")
-    acquired_min_days = (
-        int((Decimal(acquired_grade) * DIAS_POR_ANO).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-        if acquired_grade in {15, 20, 25}
-        else None
+    acquired = _avaliar_direito_adquirido(
+        periods,
+        reference,
+        affiliation,
+        carencia_ate_reforma_meses,
+        carencia_meses_por_ano,
     )
-    acquired_exposure_met = (
-        acquired_cutoff["status"] == "APURADO"
-        and acquired_min_days is not None
-        and acquired_cutoff["dias_equivalentes"] >= acquired_min_days
-    )
-    if acquired_cutoff["status"].startswith("PENDENTE"):
-        acquired = _resultado_regra(
-            status=acquired_cutoff["status"],
-            elegivel=None,
-            motivo="A apuração do tempo especial até 12/11/2019 exige revisão dos períodos.",
-            dias_especiais=acquired_cutoff.get("dias_equivalentes"),
-            dias_minimos=acquired_min_days,
-            carencia=carencia_ate_reforma_meses,
-        )
-    elif not acquired_exposure_met:
-        acquired = _resultado_regra(
-            status="REQUISITO_TEMPO_ESPECIAL_NAO_CUMPRIDO_ATE_REFORMA",
-            elegivel=False,
-            motivo="O tempo especial mínimo não foi comprovado até 12/11/2019.",
-            dias_especiais=acquired_cutoff.get("dias_equivalentes"),
-            dias_minimos=acquired_min_days,
-            carencia=carencia_ate_reforma_meses,
-        )
-    elif carencia_ate_reforma_meses is None:
-        acquired = _resultado_regra(
-            status="PENDENTE_CARENCIA_ATE_REFORMA",
-            elegivel=None,
-            motivo="O tempo especial foi atingido até a Reforma, mas falta conferir a carência naquela data.",
-            dias_especiais=acquired_cutoff["dias_equivalentes"],
-            dias_minimos=acquired_min_days,
-            carencia=None,
-        )
-    elif carencia_ate_reforma_meses < CARÊNCIA_ESPECIAL:
-        acquired = _resultado_regra(
-            status="CARENCIA_NAO_CUMPRIDA_ATE_REFORMA",
-            elegivel=False,
-            motivo="A carência de 180 contribuições não estava cumprida até 12/11/2019.",
-            dias_especiais=acquired_cutoff["dias_equivalentes"],
-            dias_minimos=acquired_min_days,
-            carencia=carencia_ate_reforma_meses,
-        )
-    else:
-        acquired = _resultado_regra(
-            status="DIREITO_ADQUIRIDO",
-            elegivel=True,
-            motivo="Tempo especial mínimo e carência cumpridos até 12/11/2019.",
-            dias_especiais=acquired_cutoff["dias_equivalentes"],
-            dias_minimos=acquired_min_days,
-            carencia=carencia_ate_reforma_meses,
-        )
 
     # Regra de transição do art. 21: filiação até 13/11/2019.
     if affiliation is None:
