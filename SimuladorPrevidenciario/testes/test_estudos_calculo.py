@@ -55,7 +55,7 @@ def test_schema_14_creates_studies_and_version_tables_idempotently(tmp_path):
         "snapshot_json", "snapshot_sha256", "criado_em",
     } <= version_columns
     assert version == str(SCHEMA_VERSION)
-    assert SCHEMA_VERSION == 14
+    assert SCHEMA_VERSION == 15
 
 
 def test_create_and_read_standalone_study_without_client(tmp_path):
