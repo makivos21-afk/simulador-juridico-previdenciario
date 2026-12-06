@@ -2117,8 +2117,14 @@ class PrevidenciarioApp:
             grade = str(data.get("especial_grau", "")).strip()
             if grade and grade not in {"15", "20", "25"}:
                 raise ValueError("Grau especial inválido.")
+            categoria = str(data.get("categoria", "COMUM")).strip().upper()
+            conversion_selected = bool(data.get("especial_conversao_confirmada"))
+            if conversion_selected and categoria != "ESPECIAL":
+                raise ValueError("A conversão só pode ser selecionada em um vínculo da categoria ESPECIAL.")
+            if conversion_selected and not grade:
+                raise ValueError("Informe o grau especial (15, 20 ou 25 anos) antes de selecionar a conversão.")
             update = {
-                "categoria": str(data.get("categoria", "COMUM")),
+                "categoria": categoria,
                 "empregador": str(data.get("empregador", "")).strip() or None,
                 "cargo_funcao": str(data.get("cargo_funcao", "")).strip() or None,
                 "cbo": str(data.get("cbo", "")).strip() or None,
@@ -2129,7 +2135,7 @@ class PrevidenciarioApp:
                 "situacao_beneficio": str(data.get("situacao_beneficio", "")).strip() or None,
                 "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
                 "especial_grau": int(grade) if grade else None,
-                "especial_conversao_confirmada": int(bool(data.get("especial_conversao_confirmada"))),
+                "especial_conversao_confirmada": int(conversion_selected),
                 "rural": int(bool(data.get("rural"))),
                 "magisterio": int(bool(data.get("magisterio"))),
                 "pcd": int(bool(data.get("pcd"))),
@@ -4278,7 +4284,7 @@ class PrevidenciarioApp:
                 {"key":"cbo","label":"CBO"},
                 {"key":"indicador_cnis","label":"Indicadores CNIS (preserve o código exato)"},
                 {"key":"confianca_extracao","label":"Confiança da extração","type":"combo","values":["ALTA","MEDIA","BAIXA","NAO_INFORMADA"],"default":"NAO_INFORMADA"},
-                {"key":"especial_grau","label":"Grau especial","type":"combo","values":["","15","20","25"],"default":"",
+                {"key":"especial_grau","label":"Grau especial","type":"combo","values":["","15","20","25"],"default":""},
                 {"key":"especial_conversao_confirmada","label":"Aplicar conversão especial nesta simulação","type":"check","check_text":"Sim, aplicar fator","hint":"Exige conferência do enquadramento e da prova. Só converte o período até 13/11/2019; não equivale a reconhecimento do INSS."}},
                 {"key":"rural","label":"Atividade rural","type":"check","check_text":"Sim"},
                 {"key":"magisterio","label":"Magistério","type":"check","check_text":"Sim"},
@@ -4317,6 +4323,12 @@ class PrevidenciarioApp:
                 degree=int(values["especial_grau"]) if values.get("especial_grau") else None
                 if degree not in (None,15,20,25):
                     raise ValueError("O grau especial deve ser 15, 20 ou 25.")
+                category=str(values.get("categoria") or "COMUM").strip().upper()
+                conversion_selected=bool(values.get("especial_conversao_confirmada"))
+                if conversion_selected and category != "ESPECIAL":
+                    raise ValueError("A conversão só pode ser selecionada em um vínculo da categoria ESPECIAL.")
+                if conversion_selected and degree not in (15,20,25):
+                    raise ValueError("Informe o grau especial (15, 20 ou 25 anos) antes de selecionar a conversão.")
                 included=bool(values.get("incluir_calculo"))
                 if current:
                     record=dict(current)
@@ -4333,7 +4345,7 @@ class PrevidenciarioApp:
                 record.update({
                     "empregador":str(values.get("empregador") or "").strip() or None,
                     "cnpj":str(values.get("cnpj") or "").strip() or None,
-                    "categoria":str(values.get("categoria") or "COMUM").strip().upper(),
+                    "categoria":category,
                     "data_inicio":start,"data_fim":end,
                     "tipo_filiado":str(values.get("tipo_filiado") or "").strip() or None,
                     "cargo_funcao":str(values.get("cargo_funcao") or "").strip() or None,
@@ -4341,7 +4353,7 @@ class PrevidenciarioApp:
                     "indicador_cnis":str(values.get("indicador_cnis") or "").strip() or None,
                     "confianca_extracao":str(values.get("confianca_extracao") or "NAO_INFORMADA"),
                     "especial_grau":degree,
-                    "especial_conversao_confirmada":1 if values.get("especial_conversao_confirmada") else 0,
+                    "especial_conversao_confirmada":1 if conversion_selected else 0,
                     "rural":1 if values.get("rural") else 0,
                     "magisterio":1 if values.get("magisterio") else 0,
                     "pcd":1 if values.get("pcd") else 0,
