@@ -132,7 +132,7 @@ def _apurar_tempo_especial(
     spans, pendentes = _intervalos_reconhecidos(periodos, data_base)
     if not spans:
         return {
-            "status": "SEM_PERIODO_ESPECIAL_RECONHECIDO",
+            "status": "PENDENTE_REVISAO_ESPECIAL" if pendentes else "SEM_PERIODO_ESPECIAL_RECONHECIDO",
             "dias_brutos": 0,
             "dias_equivalentes": 0,
             "grau_preponderante": None,
