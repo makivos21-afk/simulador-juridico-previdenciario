@@ -1521,13 +1521,17 @@ def otimizar_descarte(
     der: str,
     tempo_dias: int,
     tempo_minimo_dias: int,
+    *,
+    teto_por_competencia: Optional[dict[str, int]] = None,
+    salario_minimo_por_competencia: Optional[dict[str, int]] = None,
 ) -> dict:
     """Propõe descarte por competência sem sobrescrever escolhas manuais.
 
-    O chamador deve fornecer tempo_dias e tempo_minimo_dias já apurados.
-    Cada competência é tratada como unidade única: salários concomitantes do
-    mesmo mês são descartados em conjunto. A carência deve ser revalidada pelo
-    chamador antes de aplicar qualquer hipótese no planejamento.
+    Exige fatores de correção e tetos históricos para cada competência usada.
+    Competências posteriores a 10/2019 também exigem salário mínimo e soma
+    compatível; pendências não são tratadas como salário válido. Cada mês é
+    descartado em conjunto, inclusive lançamentos concomitantes. O resultado
+    é apenas uma hipótese: carência, tempo e coeficiente devem ser revalidados.
     """
     data_der = _d(der)
     for label, value in (
@@ -1537,19 +1541,96 @@ def otimizar_descarte(
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(f"{label} deve ser um inteiro não negativo.")
 
-    base = media_beneficio(salarios, data_der.isoformat(), "100", True)
-    if base is None:
+    groups: dict[str, list[Salario]] = {}
+    for salary in salarios:
+        competence = str(salary.competencia)
+        if (
+            salary.valido
+            and competence >= "1994-07"
+            and competence <= data_der.strftime("%Y-%m")
+            and int(salary.valor_centavos) > 0
+        ):
+            groups.setdefault(competence, []).append(salary)
+
+    if not groups:
         return {
+            "status": "BLOQUEADA",
             "media_original": None,
             "media_otimizada": None,
             "descartes": [],
-            "observacao": "Sem salários válidos e selecionados para compor a média.",
+            "observacao": "Não há competências válidas no PBC para otimizar.",
         }
 
-    margem_dias = max(0, tempo_dias - tempo_minimo_dias)
-    limite_competencias = margem_dias // 30
-    if limite_competencias <= 0:
+    ceilings = teto_por_competencia or {}
+    minimums = salario_minimo_por_competencia or {}
+    missing_factors: list[str] = []
+    missing_ceilings: list[str] = []
+    missing_minimums: list[str] = []
+    below_minimum: list[str] = []
+    for competence, items in groups.items():
+        factors = [
+            item.indice_correcao
+            for item in items
+            if item.indice_correcao is not None
+        ]
+        if len(factors) != len(items):
+            missing_factors.append(competence)
+        elif any(not value.is_finite() or value <= 0 for value in factors):
+            raise ValueError(f"Fator de correção inválido na competência {competence}.")
+        elif len({value for value in factors}) > 1:
+            raise ValueError(f"Fatores de correção divergentes na competência concomitante {competence}.")
+
+        ceiling = ceilings.get(competence)
+        if ceiling is None or isinstance(ceiling, bool) or int(ceiling) <= 0:
+            missing_ceilings.append(competence)
+
+        if competence >= "2019-11":
+            minimum = minimums.get(competence)
+            if minimum is None or isinstance(minimum, bool) or int(minimum) <= 0:
+                missing_minimums.append(competence)
+            elif sum(int(item.valor_centavos) for item in items) < int(minimum):
+                below_minimum.append(competence)
+
+    if missing_factors or missing_ceilings or missing_minimums or below_minimum:
+        reasons = []
+        if missing_factors:
+            reasons.append("fator MPS ausente: " + ", ".join(sorted(missing_factors)[:8]))
+        if missing_ceilings:
+            reasons.append("teto histórico ausente: " + ", ".join(sorted(missing_ceilings)[:8]))
+        if missing_minimums:
+            reasons.append("salário mínimo ausente: " + ", ".join(sorted(missing_minimums)[:8]))
+        if below_minimum:
+            reasons.append("competências abaixo do mínimo: " + ", ".join(sorted(below_minimum)[:8]))
         return {
+            "status": "BLOQUEADA",
+            "media_original": None,
+            "media_otimizada": None,
+            "descartes": [],
+            "pendencias": reasons,
+            "observacao": (
+                "O otimizador foi bloqueado porque não há dados oficiais completos "
+                "para comparar salários corrigidos e limitados. Nenhuma escolha manual foi alterada."
+            ),
+        }
+
+    base = media_beneficio(
+        salarios, data_der.isoformat(), "100", True,
+        teto_por_competencia=ceilings,
+    )
+    if base is None:
+        return {
+            "status": "BLOQUEADA",
+            "media_original": None,
+            "media_otimizada": None,
+            "descartes": [],
+            "observacao": "Não há salários selecionados e corrigíveis no PBC.",
+        }
+
+    margin_days = max(0, tempo_dias - tempo_minimo_dias)
+    max_competencies = margin_days // 30
+    if max_competencies <= 0:
+        return {
+            "status": "SEM_MARGEM_DE_TEMPO",
             "media_original": base,
             "media_otimizada": base,
             "descartes": [],
@@ -1559,56 +1640,46 @@ def otimizar_descarte(
             ),
         }
 
-    grupos: dict[str, list[Salario]] = {}
-    for salario in salarios:
-        competencia = str(salario.competencia)
-        if (
-            salario.valido
-            and competencia >= "1994-07"
-            and competencia <= data_der.strftime("%Y-%m")
-            and int(salario.valor_centavos) > 0
-        ):
-            grupos.setdefault(competencia, []).append(salario)
-
-    candidatos: list[tuple[str, int, list[Salario]]] = []
-    for competencia, itens in grupos.items():
-        # Não mexe automaticamente em competência que já tem qualquer parcela
-        # marcada manualmente como descartada; a escolha do advogado prevalece.
-        if any(item.descartar for item in itens):
+    candidates: list[tuple[str, int, list[Salario]]] = []
+    for competence, items in groups.items():
+        # A escolha manual de descarte de qualquer parcela do mês impede que
+        # o otimizador altere aquela competência.
+        if any(item.descartar for item in items):
             continue
-        total = sum(int(item.valor_centavos) for item in itens)
-        candidatos.append((competencia, total, itens))
-    candidatos.sort(key=lambda item: (item[1], item[0]))
+        total = sum(int(item.valor_centavos) for item in items)
+        candidates.append((competence, total, items))
+    candidates.sort(key=lambda item: (item[1], item[0]))
 
-    melhor = base
-    escolhidos: list[str] = []
-    for competencia, _, itens in candidatos:
-        if len(escolhidos) >= limite_competencias:
+    best = base
+    selected: list[str] = []
+    for competence, _, items in candidates:
+        if len(selected) >= max_competencies:
             break
-        for item in itens:
+        for item in items:
             item.descartar = True
-        nova = media_beneficio(salarios, data_der.isoformat(), "100", True)
-        if nova is not None and nova > melhor:
-            melhor = nova
-            escolhidos.append(competencia)
-            # A competência inteira permanece descartada, incluindo todos os
-            # vínculos concomitantes daquele mês.
-            continue
-        # Reverte somente a alteração temporária feita nesta competência.
-        for item in itens:
-            item.descartar = False
+        new_average = media_beneficio(
+            salarios, data_der.isoformat(), "100", True,
+            teto_por_competencia=ceilings,
+        )
+        if new_average is not None and new_average > best:
+            best = new_average
+            selected.append(competence)
+        else:
+            for item in items:
+                item.descartar = False
 
     return {
+        "status": "SUGESTAO_PRELIMINAR",
         "media_original": base,
-        "media_otimizada": melhor,
-        "descartes": escolhidos,
-        "quantidade_competencias_descartadas": len(escolhidos),
-        "margem_tempo_dias": margem_dias,
-        "limite_conservador_competencias": limite_competencias,
+        "media_otimizada": best,
+        "descartes": selected,
+        "quantidade_competencias_descartadas": len(selected),
+        "margem_tempo_dias": margin_days,
+        "limite_conservador_competencias": max_competencies,
         "observacao": (
-            "Otimização preliminar por competência. Preserva descartes manuais e "
-            "agrupa concomitantes. Exige revalidação de carência, tempo mínimo e "
-            "coeficiente na regra concreta antes de aplicar."
+            "Otimização preliminar por competência com fatores e tetos informados. "
+            "Preserva descartes manuais e agrupa concomitantes. Exige revalidação "
+            "de carência, tempo mínimo, coeficiente e demais efeitos legais antes de aplicar."
         ),
     }
 
