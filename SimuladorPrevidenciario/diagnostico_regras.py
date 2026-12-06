@@ -130,7 +130,12 @@ def diagnosticar_requisitos_regras(
     minimos = salario_minimo_por_competencia or {}
     if not isinstance(carencia_tem_pendencias, bool):
         raise ValueError("O indicador de pendências de carência deve ser booleano.")
-    corte_reforma = REFORMA - timedelta(days=1)
+    corte_reforma = min(referencia, REFORMA - timedelta(days=1))
+    carencia_corte = (
+        date(2019, 10, 31)
+        if corte_reforma.year == 2019 and corte_reforma.month >= 11
+        else corte_reforma
+    )
     tempo_analysis = analisar_tempo_contribuicao(
         periodos, salarios, minimos, data_referencia,
         converter_especial=converter_especial, sexo=sexo,
@@ -158,17 +163,19 @@ def diagnosticar_requisitos_regras(
     tempo_pre_dias = dias_contribuicao(anteriores, corte_reforma.isoformat(), converter_especial, sexo)
     tempo_pre = _years_days(tempo_pre_dias)
     carencia = carencia_meses(salarios, minimos, data_referencia)
-    carencia_pre = carencia_meses(salarios, minimos, "2019-10-31")
+    carencia_pre = carencia_meses(salarios, minimos, carencia_corte.isoformat())
     auditoria_carencia = _auditar_carencia_documental(salarios, minimos, data_referencia)
-    auditoria_carencia_pre = _auditar_carencia_documental(salarios, minimos, "2019-10-31")
+    auditoria_carencia_pre = _auditar_carencia_documental(
+        salarios, minimos, carencia_corte.isoformat()
+    )
     if auditoria_carencia["quantidade_competencias_contadas"] != carencia:
         raise AssertionError("A auditoria documental divergiu da contagem de carência do motor.")
     if auditoria_carencia_pre["quantidade_competencias_contadas"] != carencia_pre:
         raise AssertionError("A auditoria pré-reforma divergiu da contagem de carência do motor.")
 
     primeira = _d(segurado.primeira_filiacao) if segurado.primeira_filiacao else None
-    filiado_pre = bool(primeira and primeira < REFORMA)
-    filiado_pos = bool(primeira and primeira >= REFORMA)
+    filiado_pre = bool(primeira and primeira <= corte_reforma)
+    filiado_pos = bool(primeira and REFORMA <= primeira <= referencia)
     carencia_art142_tempo = avaliar_carencia_direito_adquirido(
         nascimento=segurado.nascimento,
         primeira_filiacao=segurado.primeira_filiacao,
@@ -399,7 +406,10 @@ def diagnosticar_requisitos_regras(
     afiliacao_pre = filiacao_req(True)
     diagnosticos = [
         montar("Direito adquirido — tempo de contribuição", [
-            tempo_req("Tempo até 12/11/2019", tempo_pre, tempo_minimo, pendente=False),
+            tempo_req(
+                f"Tempo até {corte_reforma.strftime('%d/%m/%Y')}",
+                tempo_pre, tempo_minimo, pendente=False,
+            ),
             carencia_req(
                 int(carencia_art142_tempo["carencia_meses"]),
                 str(carencia_art142_tempo["data_referencia_carencia"]),
@@ -411,8 +421,10 @@ def diagnosticar_requisitos_regras(
             afiliacao_pre,
         ]),
         montar("Direito adquirido — aposentadoria por idade", [
-            idade_req(Decimal(60 if sexo == "F" else 65), corte_reforma,
-                      "Idade em 12/11/2019"),
+            idade_req(
+                Decimal(60 if sexo == "F" else 65), corte_reforma,
+                f"Idade em {corte_reforma.strftime('%d/%m/%Y')}",
+            ),
             carencia_req(
                 int(carencia_art142_idade["carencia_meses"]),
                 str(carencia_art142_idade["data_referencia_carencia"]),
@@ -490,8 +502,11 @@ def diagnosticar_requisitos_regras(
         "resumo": {
             "tempo_dias": int(tempo_dias),
             "tempo_anos_equivalentes": fmt(tempo_anos),
+            "data_corte_direito_adquirido": corte_reforma.isoformat(),
             "tempo_dias_ate_12_11_2019": int(tempo_pre_dias),
             "tempo_anos_ate_12_11_2019": fmt(tempo_pre),
+            "tempo_dias_ate_corte_direito_adquirido": int(tempo_pre_dias),
+            "tempo_anos_ate_corte_direito_adquirido": fmt(tempo_pre),
             "idade_anos_meses_dias": list(idade),
             "idade_decimal": fmt(idade_anos),
             "pontos_atual": fmt(pontos),

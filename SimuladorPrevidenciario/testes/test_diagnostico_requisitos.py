@@ -286,3 +286,21 @@ def test_regras_urbanas_com_tempo_pos_reforma_pendente_retorna_dados_insuficient
     )
     assert points_req["status"] == "DADO_NAO_CONFIRMADO"
     assert points_rule["status"] == "DADOS_INSUFICIENTES"
+
+
+def test_diagnostico_direito_adquirido_respeita_der_anterior_a_reforma():
+    person = Segurado("1965-01-01", "F", "1989-01-01")
+    periods = [Periodo("1989-01-01", "2019-11-12")]
+    salaries = _salaries(2000, 1, 240)
+    rules = avaliar_regras(person, periods, salaries, "2018-12-24")
+    result = diagnosticar_requisitos_regras(
+        person, periods, salaries, "2018-12-24", {}, None, rules,
+    )
+
+    acquired = _diag(result, "Direito adquirido — tempo de contribuição")
+    time_requirement = _req(acquired, "TEMPO_CONTRIBUICAO")
+
+    assert result["resumo"]["data_corte_direito_adquirido"] == "2018-12-24"
+    assert acquired["elegivel"] is False
+    assert time_requirement["apurado"].startswith("29.")
+    assert time_requirement["status"] == "PENDENTE"

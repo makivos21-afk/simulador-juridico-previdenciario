@@ -1313,3 +1313,20 @@ def test_tempo_pos_reforma_aceita_categoria_contributiva_identificada():
 
     assert result["dias"] == 30
     assert result["competencias_validas_pos_reforma"] == ["2020-01"]
+
+
+def test_direito_adquirido_nao_usa_tempo_posterior_a_der_historica():
+    pessoa = Segurado("1965-01-01", "F", "1989-01-01")
+    periodos = [Periodo("1989-01-01", "2019-11-12")]
+    salarios = _salarios_historicos()
+
+    resultados = avaliar_regras(
+        pessoa, periodos, salarios, "2018-12-24",
+    )
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — tempo de contribuição"
+    )
+
+    assert regra.elegivel is False
+    assert any("Tempo apurado até 24/12/2018" in aviso for aviso in regra.observacoes)

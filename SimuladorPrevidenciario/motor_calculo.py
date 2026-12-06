@@ -1492,7 +1492,9 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     anos = _years_days(dias)
     points = idade_exata + anos
 
-    corte_reforma = (REFORMA - timedelta(days=1)).isoformat()
+    corte_reforma = min(
+        _d(der), REFORMA - timedelta(days=1)
+    ).isoformat()
     periodos_ate_reforma = [
         Periodo(
             p.inicio,
@@ -1510,20 +1512,25 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     tempo_pre = _years_days(dias_pre)
     car = carencia_meses(salarios, minimo, der)
 
-    # Para verificar direito adquirido, a carência deve estar implementada até
-    # o último dia anterior à EC 103. Novembro/2019 fica fora desta contagem
-    # conservadora, pois a reforma entrou em vigor em 13/11/2019.
-    car_pre = carencia_meses(salarios, minimo, "2019-10-31")
+    # A data-base histórica nunca pode ser posterior à DER analisada.
+    # Para DER a partir de novembro/2019, a carência pré-Reforma fica limitada
+    # a outubro; para DER anterior, usa-se a própria data de referência.
+    carencia_corte = (
+        date(2019, 10, 31)
+        if _d(corte_reforma).year == 2019 and _d(corte_reforma).month >= 11
+        else _d(corte_reforma)
+    )
+    car_pre = carencia_meses(salarios, minimo, carencia_corte.isoformat())
     idade_reforma = idade_decimal(segurado.nascimento, corte_reforma)
     # As regras de transição e o direito adquirido pressupõem filiação ao RGPS
     # até 12/11/2019. Não presumir esse requisito quando a data é desconhecida.
     filiado_ate_reforma = bool(
         segurado.primeira_filiacao
-        and _d(segurado.primeira_filiacao) < REFORMA
+        and _d(segurado.primeira_filiacao) <= _d(corte_reforma)
     )
     filiado_pos_reforma_confirmado = bool(
         segurado.primeira_filiacao
-        and _d(segurado.primeira_filiacao) >= REFORMA
+        and REFORMA <= _d(segurado.primeira_filiacao) <= _d(der)
     )
     filiacao_transitoria_obs = [] if filiado_ate_reforma else [
         "Não foi confirmada filiação ao RGPS até 12/11/2019. As regras de transição e o direito adquirido não podem ser marcados como preenchidos sem essa comprovação."
@@ -1695,7 +1702,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         None,
         None,
         [
-            f"Tempo apurado até 12/11/2019: {tempo_pre:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
+            f"Tempo apurado até {_d(corte_reforma).strftime('%d/%m/%Y')}: {tempo_pre:.4f} anos; "
+            f"carência até {carencia_corte.strftime('%m/%Y')}: {car_pre} meses.",
             "A aplicação do fator previdenciário e da regra de pontos 85/95 exige análise específica; RMI não liberada nesta versão.",
         ] + carencia_tempo_obs + filiacao_transitoria_obs,
         rmi_enabled=False,
@@ -1719,7 +1727,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         None,
         None,
         [
-            f"Idade em 12/11/2019: {idade_reforma:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
+            f"Idade em {_d(corte_reforma).strftime('%d/%m/%Y')}: {idade_reforma:.4f} anos; "
+            f"carência até {carencia_corte.strftime('%m/%Y')}: {car_pre} meses.",
             "Coeficiente e cálculo histórico não são exibidos sem validação integral da média e do histórico contributivo.",
         ] + carencia_idade_obs + filiacao_transitoria_obs,
         rmi_enabled=False,
