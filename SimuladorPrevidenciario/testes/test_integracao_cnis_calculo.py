@@ -1210,3 +1210,71 @@ def test_carencia_nao_declara_negativa_definitiva_quando_vinculo_revisado_nao_te
     )
     assert carencia_req["status"] == "DADO_NAO_CONFIRMADO"
     assert points_rule["status"] == "DADOS_INSUFICIENTES"
+
+
+def test_vinculo_selecionado_pendente_bloqueia_conclusao_negativa_de_tempo_mesmo_com_carencia_satisfeita(tmp_path: Path) -> None:
+    db = Database(tmp_path / "vinculo-pendente-tempo.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com período pendente",
+        cpf="52998224725",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2020-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        reviewed = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2000-01-01', '2014-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        reviewed_link_id = int(reviewed.lastrowid)
+        pending = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2015-01-01', '2020-12-01',
+                       1, 'PENDENTE_CONFERENCIA', ?, ?)""",
+            (client_id, now, now),
+        )
+        pending_link_id = int(pending.lastrowid)
+        year, month = 2000, 1
+        for _ in range(180):
+            competence = f"{year:04d}-{month:02d}"
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    categoria_contribuicao, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, 150000, 'REVISADO', 0, 0,
+                           'EMPREGADO', ?, ?)""",
+                (client_id, reviewed_link_id, competence, now, now),
+            )
+            month += 1
+            if month == 13:
+                year, month = year + 1, 1
+
+    result = analisar_cliente(db, client_id, data_referencia="2020-12-01")
+
+    assert result["carencia_meses"] == 180
+    assert result["tempo_tem_pendencias_documentais"] is True
+    assert result["carencia_tem_pendencias"] is True
+    points_rule = next(
+        item for item in result["diagnostico_requisitos"]["regras"]
+        if item["regra"].startswith("Transição — pontos")
+    )
+    time_requirement = next(
+        item for item in points_rule["requisitos"]
+        if item["codigo"] == "TEMPO_CONTRIBUICAO"
+    )
+    carencia_requirement = next(
+        item for item in points_rule["requisitos"]
+        if item["codigo"] == "CARENCIA"
+    )
+    assert time_requirement["status"] == "DADO_NAO_CONFIRMADO"
+    assert carencia_requirement["status"] == "ATENDIDO"
+    assert points_rule["status"] == "DADOS_INSUFICIENTES"

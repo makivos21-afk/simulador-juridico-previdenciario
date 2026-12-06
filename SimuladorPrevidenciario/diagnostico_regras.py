@@ -119,6 +119,7 @@ def diagnosticar_requisitos_regras(
     resultados: list[ResultadoRegra],
     converter_especial: bool=False,
     carencia_tem_pendencias: bool=False,
+    tempo_tem_pendencias_documentais: bool=False,
 ) -> dict[str, Any]:
     """Retorna apurado, exigido e faltante para cada regra urbana já avaliada."""
     referencia = _d(data_referencia)
@@ -130,6 +131,8 @@ def diagnosticar_requisitos_regras(
     minimos = salario_minimo_por_competencia or {}
     if not isinstance(carencia_tem_pendencias, bool):
         raise ValueError("O indicador de pendências de carência deve ser booleano.")
+    if not isinstance(tempo_tem_pendencias_documentais, bool):
+        raise ValueError("O indicador de pendências documentais de tempo deve ser booleano.")
     corte_reforma = min(referencia, REFORMA - timedelta(days=1))
     carencia_corte = (
         date(2019, 10, 31)
@@ -141,7 +144,9 @@ def diagnosticar_requisitos_regras(
         converter_especial=converter_especial, sexo=sexo,
     )
     tempo_dias = int(tempo_analysis["dias"])
-    tempo_tem_pendencias = bool(tempo_analysis["tem_pendencias"])
+    tempo_tem_pendencias = bool(
+        tempo_analysis["tem_pendencias"] or tempo_tem_pendencias_documentais
+    )
     tempo_anos = _years_days(tempo_dias)
     idade = idade_em(segurado.nascimento, data_referencia)
     idade_anos = idade_decimal(segurado.nascimento, data_referencia)
@@ -506,6 +511,7 @@ def diagnosticar_requisitos_regras(
     return {
         "data_referencia": referencia.isoformat(),
         "avisos": avisos_conversao_especial,
+        "tempo_tem_pendencias_documentais": bool(tempo_tem_pendencias_documentais),
         "resumo": {
             "sobreposicoes_especial_graus_pendentes": tempo_analysis.get(
                 "sobreposicoes_especial_graus_pendentes", []

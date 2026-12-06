@@ -1510,7 +1510,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                    piso_beneficio_centavos: Optional[int]=None,
                    teto_beneficio_centavos: Optional[int]=None,
                    converter_especial: bool=False,
-                   carencia_tem_pendencias: bool=False) -> list[ResultadoRegra]:
+                   carencia_tem_pendencias: bool=False,
+                   tempo_tem_pendencias_documentais: bool=False) -> list[ResultadoRegra]:
     """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
 
     A elegibilidade é uma triagem baseada nos dados fornecidos. A RMI permanece
@@ -1547,6 +1548,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     )
     if not isinstance(carencia_tem_pendencias, bool):
         raise ValueError("O indicador de pendências de carência deve ser booleano.")
+    if not isinstance(tempo_tem_pendencias_documentais, bool):
+        raise ValueError("O indicador de pendências documentais de tempo deve ser booleano.")
     sexo = segurado.sexo.upper()
     if sexo not in {"M", "F"}:
         raise ValueError("Sexo deve ser M ou F para avaliar as regras gerais.")
@@ -1919,6 +1922,16 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         for r in out:
             if not r.elegivel:
                 r.observacoes.append(note)
+    if tempo_tem_pendencias_documentais:
+        document_note = (
+            "TEMPO PENDENTE DE REVISÃO DOCUMENTAL — há vínculo(s) ou período(s) "
+            "selecionado(s) ainda não revisados, bloqueados por inconsistência ou "
+            "com datas inválidas. Esses períodos não foram somados; a conclusão de "
+            "tempo insuficiente não é definitiva até concluir a revisão."
+        )
+        for r in out:
+            if not r.elegivel:
+                r.observacoes.append(document_note)
     if tempo_apurado.get("sobreposicoes_especial_graus_pendentes"):
         overlap_note = (
             "CONVERSÃO ESPECIAL PENDENTE — foram encontrados trechos concomitantes "

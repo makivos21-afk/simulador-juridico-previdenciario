@@ -150,6 +150,7 @@ def simular_projecao(
     regras_anuais: dict[int, dict[str, Any]] | None = None,
     declaracao_enquadramento: bool = False,
     carencia_tem_pendencias: bool = False,
+    tempo_tem_pendencias_documentais: bool = False,
 ) -> dict[str, Any]:
     """Projeta regras urbanas comuns mês a mês, sem persistir contribuições futuras.
 
@@ -182,6 +183,8 @@ def simular_projecao(
 
     if not isinstance(carencia_tem_pendencias, bool):
         raise ValueError("O indicador de pendências de carência deve ser booleano.")
+    if not isinstance(tempo_tem_pendencias_documentais, bool):
+        raise ValueError("O indicador de pendências documentais de tempo deve ser booleano.")
 
     modality = MODALIDADES_SUPORTADAS[modalidade]
     aliquota = modality["aliquota"]
@@ -296,6 +299,7 @@ def simular_projecao(
         teto_beneficio_centavos=ceiling_current,
         converter_especial=True,
         carencia_tem_pendencias=carencia_tem_pendencias,
+        tempo_tem_pendencias_documentais=tempo_tem_pendencias_documentais,
     )
     for rule in current_rules:
         if rule.elegivel and regra_permitida_na_modalidade(rule):
@@ -384,6 +388,7 @@ def simular_projecao(
             piso_beneficio_centavos=minimum_current,
             teto_beneficio_centavos=ceiling_current,
             converter_especial=True,
+            tempo_tem_pendencias_documentais=tempo_tem_pendencias_documentais,
             # A projeção futura é um cenário condicional: usa apenas a carência
             # comprovada na base e acrescenta competências futuras hipotéticas
             # com pagamento tempestivo. As pendências históricas permanecem
@@ -495,6 +500,12 @@ def simular_projecao(
         warnings.append(
             "Primeira filiação não confirmada. As regras que dependem de filiação antes/depois da EC 103/2019 permanecem conservadoras."
         )
+    if tempo_tem_pendencias_documentais:
+        warnings.append(
+            "Tempo histórico pendente de conferência documental: vínculos ou períodos "
+            "não revisados/bloqueados não foram somados; as datas projetadas permanecem "
+            "condicionais à conclusão da revisão."
+        )
     if carencia_tem_pendencias:
         warnings.append(
             "Carência pendente de conferência documental: existem competências ou salários do CNIS não revisados/bloqueados. "
@@ -547,6 +558,7 @@ def simular_projecao(
         "declaracao_enquadramento_confirmada": bool(declaracao_enquadramento),
         "regras_limitadas_a_aposentadoria_por_idade": bool(modality["somente_aposentadoria_por_idade"]),
         "carencia_tem_pendencias": bool(carencia_tem_pendencias),
+        "tempo_tem_pendencias_documentais": bool(tempo_tem_pendencias_documentais),
         "fundamentos_modalidade": fundamentos_modalidade,
         "salario_contribuicao_inicial_centavos": initial_salary,
         "crescimento_real_anual_percentual": str(growth),
@@ -671,6 +683,10 @@ def projetar_aposentadoria_cliente(
             or analysis.get("competencias_pendentes_revisao")
             or analysis.get("competencias_sem_salario_identificado")
             or analysis.get("remuneracoes_cnis_bloqueadas")
+        ),
+        tempo_tem_pendencias_documentais=bool(
+            base.get("tempo_tem_pendencias_documentais")
+            or analysis.get("tempo_tem_pendencias_documentais")
         ),
     )
     result["cliente_id"] = int(client_id)

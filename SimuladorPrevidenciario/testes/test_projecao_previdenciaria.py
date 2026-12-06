@@ -352,3 +352,25 @@ def test_projecao_mantem_carencia_pendente_e_expoe_bloqueio():
     assert result["alternativas"]
     assert all(item["data_dib_estimada"] >= "2031-01-01" for item in result["alternativas"])
 
+
+
+def test_projecao_preserva_pendencia_documental_de_tempo_em_todos_os_cenarios():
+    salaries, factors, minimums, ceilings = _projection_base()
+    result = simular_projecao(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="2000-01-01",
+        periodos_historicos=[],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=400000,
+        horizonte_anos=2,
+        tempo_tem_pendencias_documentais=True,
+    )
+
+    assert result["tempo_tem_pendencias_documentais"] is True
+    assert any("Tempo histórico pendente de conferência documental" in warning
+               for warning in result["avisos"])

@@ -1843,8 +1843,17 @@ def analisar_cliente(
             "não possuem lançamentos de remuneração associados. Nenhuma competência foi presumida; "
             "a carência permanece pendente de conferência do CNIS, CTPS, holerites ou outros documentos."
         )
+    tempo_documentos_tem_pendencias = bool(
+        pending_links or automatic_links_blocked or invalid_periods
+    )
+    if tempo_documentos_tem_pendencias:
+        warnings.append(
+            "Tempo de contribuição pendente de revisão: há vínculo(s) selecionado(s) "
+            "ainda não revisados, bloqueados ou com datas inválidas. Não entraram no "
+            "tempo confirmado; não conclua pela negativa até revisar esses períodos."
+        )
     carencia_has_pending = bool(
-        pending_salaries or automatic_salaries_blocked or automatic_links_blocked
+        pending_links or pending_salaries or automatic_salaries_blocked or automatic_links_blocked
         or missing_salary_values or salaries_outside_link_period
         or carencia_category_pending or carencia_gap_findings
         or carencia_vinculos_sem_remuneracoes or tempo_has_pending
@@ -1986,11 +1995,13 @@ def analisar_cliente(
         teto_beneficio_centavos=teto_beneficio,
         converter_especial=True,
         carencia_tem_pendencias=carencia_has_pending,
+        tempo_tem_pendencias_documentais=tempo_documentos_tem_pendencias,
     )
     diagnostico_requisitos = diagnosticar_requisitos_regras(
         segurado, periods, salaries, referencia, minimums, annual_rule, rules,
         converter_especial=True,
         carencia_tem_pendencias=carencia_has_pending,
+        tempo_tem_pendencias_documentais=tempo_documentos_tem_pendencias,
     )
     # Não deixar um valor interno do motor escapar para a prévia/histórico.
     # Cada regra mantém seus requisitos, média técnica e observações, mas a RMI
@@ -2160,6 +2171,7 @@ def analisar_cliente(
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
         "carencia_tem_pendencias": carencia_has_pending,
+        "tempo_tem_pendencias_documentais": tempo_documentos_tem_pendencias,
         "carencia_competencias_pendentes_categoria": carencia_category_pending,
         "carencia_lacunas_cnis_pendentes": carencia_gap_findings,
         "carencia_vinculos_sem_remuneracoes": carencia_vinculos_sem_remuneracoes,
@@ -2182,6 +2194,7 @@ def analisar_cliente(
             "nascimento": client["data_nascimento"],
             "sexo": client["sexo"],
             "carencia_tem_pendencias": carencia_has_pending,
+            "tempo_tem_pendencias_documentais": tempo_documentos_tem_pendencias,
             "carencia_competencias_pendentes_categoria": carencia_category_pending,
         "carencia_lacunas_cnis_pendentes": carencia_gap_findings,
             "primeira_filiacao_confirmada": confirmed_first_affiliation,
