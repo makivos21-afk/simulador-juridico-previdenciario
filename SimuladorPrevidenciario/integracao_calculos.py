@@ -1855,7 +1855,8 @@ def analisar_cliente(
             "tempo confirmado; não conclua pela negativa até revisar esses períodos."
         )
     carencia_has_pending = bool(
-        pending_links or pending_salaries or automatic_salaries_blocked or automatic_links_blocked
+        pending_links or invalid_periods or pending_salaries
+        or automatic_salaries_blocked or automatic_links_blocked
         or missing_salary_values or salaries_outside_link_period
         or carencia_category_pending or carencia_gap_findings
         or carencia_vinculos_sem_remuneracoes or tempo_has_pending

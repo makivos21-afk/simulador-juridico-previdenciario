@@ -1278,3 +1278,32 @@ def test_vinculo_selecionado_pendente_bloqueia_conclusao_negativa_de_tempo_mesmo
     assert time_requirement["status"] == "DADO_NAO_CONFIRMADO"
     assert carencia_requirement["status"] == "ATENDIDO"
     assert points_rule["status"] == "DADOS_INSUFICIENTES"
+
+
+def test_vinculo_com_datas_invalidas_nao_gera_negativa_definitiva_de_carencia(tmp_path: Path) -> None:
+    db = Database(tmp_path / "vinculo-datas-invalidas.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com vínculo de data inválida",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', 'DATA-ILEGIVEL', '2010-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["carencia_meses"] == 0
+    assert result["carencia_tem_pendencias"] is True
+    assert result["tempo_tem_pendencias_documentais"] is True
+    assert any("datas inválidas" in warning for warning in result["avisos"])
