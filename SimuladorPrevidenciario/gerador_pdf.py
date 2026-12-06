@@ -449,7 +449,7 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
         ])
         special_table = Table(
             special_rows,
-            colWidths=[47 * mm, 44 * mm, 96 * mm],
+            colWidths=[42 * mm, 37 * mm, 95 * mm],
             repeatRows=1,
         )
         special_table.setStyle(TableStyle([
