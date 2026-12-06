@@ -1,7 +1,7 @@
 """Comparação de cenários por data, sem inventar contribuições futuras."""
 from __future__ import annotations
 from datetime import date
-from decimal import Decimal
+from motor_calculo import _years_days
 from typing import Any, Iterable
 from database import Database
 from integracao_calculos import analisar_cliente
@@ -137,7 +137,7 @@ def comparar_cenarios_por_data(
             "data_referencia": reference,
             "idade": [int(age_y), int(age_m), int(age_d)],
             "tempo_dias": int(result["tempo_dias"]),
-            "tempo_anos_decimal": str(Decimal(result["tempo_dias"]) / Decimal("365.2425")),
+            "tempo_anos_decimal": str(_years_days(result["tempo_dias"])),
             "carencia_meses_registrados": int(result["carencia_meses"]),
             "regras_elegiveis_na_data": eligible,
             "regras_nao_elegiveis_na_data": ineligible,
