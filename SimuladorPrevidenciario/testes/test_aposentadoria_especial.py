@@ -346,13 +346,23 @@ def test_periodo_especial_pendente_impede_negativa_quando_tempo_reconhecido_e_in
 
 
 def test_tempo_minimo_especial_usa_ano_rgps_de_365_dias():
+    from datetime import timedelta
     from aposentadoria_especial import _apurar_tempo_especial
 
     assert DIAS_POR_ANO == Decimal("365")
-    full = _apurar_tempo_especial(
-        [_period("2000-01-01", "2000-01-01")],
-        date(2000, 1, 1),
+    inicio = date(2000, 1, 1)
+    fim_25_anos = inicio + timedelta(days=25 * 365 - 1)
+    apurado = _apurar_tempo_especial(
+        [_period(inicio.isoformat(), fim_25_anos.isoformat())],
+        fim_25_anos,
     )
-    assert full["dias_equivalentes"] == 1
-    # A regra não pode converter o tempo calendário de um ano bissexto em
-    # 366/365,2425 anos; os requisitos são comparados em dias RGPS.
+    assert apurado["dias_equivalentes"] == 25 * 365
+    assert apurado["graus_individuais_qualificados"] == [25]
+
+    fim_um_dia_a_menos = inicio + timedelta(days=25 * 365 - 2)
+    insuficiente = _apurar_tempo_especial(
+        [_period(inicio.isoformat(), fim_um_dia_a_menos.isoformat())],
+        fim_um_dia_a_menos,
+    )
+    assert insuficiente["dias_equivalentes"] == 25 * 365 - 1
+    assert insuficiente["graus_individuais_qualificados"] == []
