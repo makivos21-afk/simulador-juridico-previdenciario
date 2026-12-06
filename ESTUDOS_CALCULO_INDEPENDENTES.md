@@ -48,11 +48,13 @@ A tabela `estudos_calculo_versoes` preserva cada versão das entradas:
 - A execução avulsa exige os dados previdenciários necessários na fotografia, inclusive data de nascimento e sexo válido para as regras avaliadas. Dados ausentes não são presumidos.
 - O motor aceita a ausência de `cliente_id` somente quando recebe fotografias explícitas do segurado e do CNIS. Não cria cliente temporário ou fictício. Estudos vinculados continuam validando a correspondência entre cliente e registros.
 - A prévia avulsa usa cópias em memória dos registros; não grava alterações nas tabelas originais de clientes, vínculos e remunerações. O resultado preliminar é salvo no estudo e permanece em `EM_ANALISE`.
-- A prévia urbana geral atual trata COMUM e RECOLHIMENTO. Outras categorias ficam registradas e sinalizadas para regras próprias; não são automaticamente reconhecidas como tempo.
+- A prévia de tempo comum trata COMUM e RECOLHIMENTO. Vínculos ESPECIAIS entram de data a data; o advogado pode selecionar expressamente a conversão em tempo comum, desde que informe o grau de 15, 20 ou 25 anos após conferência documental. A conversão usa os fatores legais e somente períodos até 13/11/2019, inclusive. A carência não recebe acréscimo pela conversão. Isso não reconhece automaticamente o direito à aposentadoria especial.
+- O editor do estudo permite selecionar a conversão especial; a opção integra a fotografia imutável e o hash SHA-256. A edição cria nova versão e não altera o vínculo original do cadastro.
 - Salário ausente, competência ilegível, baixa confiança, indicadores impeditivos e registros pendentes continuam bloqueados conforme as regras do motor.
 - Bases oficiais (salário mínimo, teto, fatores MPS, INPC e regras) ainda são consultadas da base local do aplicativo durante a execução. Elas não estão integralmente congeladas no hash do estudo; por isso a reprodução jurídica/matemática perfeita entre versões do aplicativo ainda depende do versionamento dessas bases.
 - A RMI definitiva permanece bloqueada até homologação jurídica, matemática e documental por modalidade.
-- A mudança está no PR [#35 — executar prévias de estudos avulsos sem cadastro](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/35), ainda aguardando CI Windows e integração à branch principal. Suíte Python na branch: **457 testes aprovados**.
+- A integração completa da conversão especial confirmada ao tempo e à projeção está em validação no PR [#37](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/37); o schema 15 só chega à branch principal após aprovação da CI.
+- A execução de estudos avulsos sem cadastro foi integrada pelo PR [#35](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/35). A correção da contagem de concomitância está integrada pelo PR [#36](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/36).
 
 ## Próximas etapas
 
