@@ -4289,7 +4289,7 @@ class PrevidenciarioApp:
                 {"key":"indicador_cnis","label":"Indicadores CNIS (preserve o código exato)"},
                 {"key":"confianca_extracao","label":"Confiança da extração","type":"combo","values":["ALTA","MEDIA","BAIXA","NAO_INFORMADA"],"default":"NAO_INFORMADA"},
                 {"key":"especial_grau","label":"Grau especial","type":"combo","values":["","15","20","25"],"default":""},
-                {"key":"especial_conversao_confirmada","label":"Aplicar conversão especial nesta simulação","type":"check","check_text":"Sim, aplicar fator","hint":"Exige conferência do enquadramento e da prova. Só converte o período até 13/11/2019; não equivale a reconhecimento do INSS."}},
+                {"key":"especial_conversao_confirmada","label":"Aplicar conversão especial nesta simulação","type":"check","check_text":"Sim, aplicar fator","hint":"Exige conferência do enquadramento e da prova. Só converte o período até 13/11/2019; não equivale a reconhecimento do INSS."},
                 {"key":"rural","label":"Atividade rural","type":"check","check_text":"Sim"},
                 {"key":"magisterio","label":"Magistério","type":"check","check_text":"Sim"},
                 {"key":"pcd","label":"Pessoa com deficiência","type":"check","check_text":"Sim"},
