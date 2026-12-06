@@ -151,9 +151,10 @@ def test_previa_usa_apenas_vinculos_c_e_salarios_revisados(tmp_path: Path) -> No
     now = Database._now()
     with db.connection() as conn:
         cur = conn.execute(
-            """INSERT INTO vinculos (cliente_id, categoria, empregador, data_inicio, data_fim,
-               incluir_calculo, status_revisao, criado_em, atualizado_em)
-               VALUES (?, 'COMUM', 'Vínculo selecionado', '1980-01-01', '2000-01-01', 1, 'REVISADO', ?, ?)""",
+            """INSERT INTO vinculos (cliente_id, categoria, empregador, tipo_filiado,
+               data_inicio, data_fim, incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Vínculo selecionado', 'EMPREGADO',
+                       '1980-01-01', '2000-01-01', 1, 'REVISADO', ?, ?)""",
             (client_id, now, now),
         )
         selected_id = int(cur.lastrowid)
