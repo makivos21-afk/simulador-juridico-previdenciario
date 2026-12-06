@@ -1397,3 +1397,35 @@ def test_analisar_cliente_preserva_documentos_especiais_em_snapshot_hipotetico(t
     assert coverage[0]["dias_potencialmente_cobertos_por_documentos"] > 0
     assert coverage[0]["pode_somar_tempo_automaticamente"] is False
     assert result["cenario_acerto"]["cnis_original_alterado"] is False
+
+
+def test_auditoria_ignora_salario_descartado_nos_duplicados_e_somatorios():
+    links = [{
+        "id": 1,
+        "categoria": "COMUM",
+        "data_inicio": "2019-11-01",
+        "data_fim": "2019-11-30",
+        "sequencia_cnis": 10,
+    }]
+    salaries = [
+        {
+            "id": 1, "vinculo_id": 1, "sequencia_cnis": 10,
+            "competencia": "2019-11", "valor_centavos": 200000,
+            "descartar": False, "tipo_lancamento": "REMUNERACAO",
+        },
+        {
+            "id": 2, "vinculo_id": 1, "sequencia_cnis": 10,
+            "competencia": "2019-11", "valor_centavos": 300000,
+            "descartar": True, "tipo_lancamento": "REMUNERACAO",
+        },
+    ]
+    findings = auditar_registros_cnis(
+        links,
+        salaries,
+        salario_minimo={"2019-11": 250000},
+        teto_rgps={"2019-11": 600000},
+    )
+    codes = {item["codigo"] for item in findings}
+    assert "COMPETENCIA_AGREGADA_ABAIXO_MINIMO" in codes
+    assert "POSSIVEL_REMUNERACAO_DUPLICADA" not in codes
+    assert "SOMA_CONCOMITANTE_SUPERA_TETO" not in codes
