@@ -1285,3 +1285,31 @@ def test_tempo_pos_reforma_concomitancia_nao_duplica_competencia():
     assert result["dias_pos_reforma"] == 360
     assert len(result["competencias_validas_pos_reforma"]) == 12
 
+
+def test_tempo_pos_reforma_nao_usa_remuneracao_com_categoria_nao_confirmada():
+    period = Periodo("2020-01-01", "2020-01-31", categoria="COMUM")
+    salary = Salario(
+        "2020-01", 200000,
+        tipo_filiado="NAO_IDENTIFICADA",
+    )
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2020-01": 104500}, "2020-01-31"
+    )
+
+    assert result["dias"] == 0
+    assert result["tem_pendencias"] is True
+    pending = result["competencias_pendentes_pos_reforma"][0]
+    assert pending["competencia"] == "2020-01"
+    assert "categoria previdenciária não confirmada" in pending["motivo"]
+    assert pending["categorias_nao_confirmadas"] == ["NAO_IDENTIFICADA"]
+
+
+def test_tempo_pos_reforma_aceita_categoria_contributiva_identificada():
+    period = Periodo("2020-01-01", "2020-01-31", categoria="COMUM")
+    salary = Salario("2020-01", 200000, tipo_filiado="EMPREGADO")
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2020-01": 104500}, "2020-01-31"
+    )
+
+    assert result["dias"] == 30
+    assert result["competencias_validas_pos_reforma"] == ["2020-01"]

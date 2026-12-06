@@ -298,41 +298,69 @@ def analisar_tempo_contribuicao(
                 )
 
     totais_por_competencia: dict[str, int] = {}
+    categorias_nao_confirmadas: dict[str, set[str]] = {}
+    categorias_temporais_validas = {
+        "EMPREGADO",
+        "EMPREGADO_DOMESTICO",
+        "TRABALHADOR_AVULSO",
+        "CONTRIBUINTE_INDIVIDUAL",
+        "FACULTATIVO",
+        "SEGURADO_ESPECIAL_FACULTATIVO",
+    }
     for salario in salarios:
         competencia = str(salario.competencia or "")
         valor = int(salario.valor_centavos)
-        if (
+        if not (
             salario.valido
             and not salario.descartar
             and valor > 0
             and "2019-11" <= competencia <= competencia_limite
         ):
-            totais_por_competencia[competencia] = (
-                totais_por_competencia.get(competencia, 0) + valor
+            continue
+
+        categoria = _normalizar_categoria_carencia(salario.tipo_filiado)
+        # Chamadas antigas do motor puro podem omitir tipo_filiado; esse modo
+        # permanece compatível. Na integração do CNIS a categoria ausente é
+        # explícita (NAO_IDENTIFICADA) e não pode comprovar tempo pós-Reforma.
+        if salario.tipo_filiado is not None and categoria not in categorias_temporais_validas:
+            categorias_nao_confirmadas.setdefault(competencia, set()).add(
+                categoria or "NAO_IDENTIFICADA"
             )
+            continue
+
+        totais_por_competencia[competencia] = (
+            totais_por_competencia.get(competencia, 0) + valor
+        )
 
     competencias_validas: list[str] = []
     competencias_pendentes: list[dict[str, str]] = []
     for competencia in sorted(competencias_candidatas):
         total = totais_por_competencia.get(competencia, 0)
         minimo = salario_minimo_por_competencia.get(competencia)
+        categorias_pendentes_mes = sorted(categorias_nao_confirmadas.get(competencia, set()))
         if minimo is None:
             motivo = "salário mínimo oficial da competência não cadastrado"
+        elif total >= int(minimo):
+            competencias_validas.append(competencia)
+            continue
+        elif categorias_pendentes_mes:
+            motivo = (
+                "há remuneração em categoria previdenciária não confirmada "
+                f"({', '.join(categorias_pendentes_mes)}); revisar o vínculo antes de usar o valor no tempo"
+            )
         elif total <= 0:
             motivo = "não há remuneração positiva revisada para a competência"
-        elif total < int(minimo):
+        else:
             motivo = (
                 f"somatório salarial abaixo do mínimo ({total} < {int(minimo)} centavos); "
                 "analisar complementação, agrupamento ou utilização"
             )
-        else:
-            competencias_validas.append(competencia)
-            continue
         competencias_pendentes.append({
             "competencia": competencia,
             "motivo": motivo,
             "salarios_centavos": str(total),
             "minimo_centavos": str(minimo) if minimo is not None else "",
+            "categorias_nao_confirmadas": categorias_pendentes_mes,
         })
 
     dias_pos = 30 * len(competencias_validas)
