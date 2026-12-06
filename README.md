@@ -2,7 +2,7 @@
 
 Aplicativo desktop local para organizar CNIS, revisar dados contributivos e apoiar a análise previdenciária do RGPS.
 
-> **Versão de desenvolvimento publicada:** [v0.9.13-dev-ba1182c](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c), de 05/12/2026. É uma pré-versão: resultados e funcionalidades dependem de conferência documental e homologação jurídica e matemática.
+> **Versão de desenvolvimento publicada:** [v0.9.13-dev-73409b1](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-73409b1), de 06/12/2026. É uma pré-versão: resultados e funcionalidades dependem de conferência documental e homologação jurídica e matemática.
 
 ## Funcionalidades disponíveis
 
@@ -37,16 +37,22 @@ A RMI **não está homologada como cálculo profissional definitivo para todos o
 
 ## Instalação Windows
 
-O instalador EXE está na [página de Releases](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases), incluindo a [versão v0.9.13-dev-ba1182c](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c).
+O instalador EXE está na [página de Releases](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases), incluindo a [versão v0.9.13-dev-73409b1](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-73409b1).
 
 O fluxo de CI dessa versão compilou o instalador e passou pelo teste automatizado de instalação e desinstalação. Isso valida o pacote e o fluxo automatizado testado; não substitui a conferência visual e funcional em Windows limpo. A desinstalação deve preservar banco, documentos e backups por padrão; apagar esses dados exige confirmação explícita.
 
 ## Validação automatizada da versão publicada
 
-- **Python 3.12:** 431 testes aprovados, 2 avisos — [execução 47459967117](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47459967117).
-- **Windows:** compilação do EXE, teste de instalação e desinstalação aprovados — [execução 47459966980](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47459966980).
+- **Python 3.12:** 493 testes aprovados — [execução 47676067674](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067674).
+- **Windows:** compilação do EXE, teste de instalação e desinstalação aprovados — [execução 47676067605](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47459966980).
 
 Os testes automatizados aprovados não equivalem à homologação jurídica ou matemática de todos os cálculos.
+
+## Auditoria adicional de cálculos e CNIS — PR #39
+
+Está em validação uma auditoria que ainda **não faz parte da versão publicada**: [PR #39](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/39). O trabalho corrige a propagação de pendências do CNIS para a carência, impede confirmar a primeira filiação quando existe vínculo anterior bloqueado, bloqueia possíveis duplicidades salariais na prévia automática, exclui salários descartados dos somatórios de auditoria e usa margem conservadora de 31 dias por competência no otimizador de descarte. Também atualiza o aviso do Tema 1.499/STF e o status do catálogo de atividade especial.
+
+A PR ainda não foi integrada à versão principal e **não existe instalador novo dessa auditoria**. A RMI permanece bloqueada enquanto faltar homologação jurídica/matemática e bases oficiais completas. Consulte o estado do projeto antes de usar uma versão de desenvolvimento.
 
 ## Privacidade e segurança
 
