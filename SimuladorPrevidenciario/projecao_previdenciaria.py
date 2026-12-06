@@ -548,7 +548,7 @@ def simular_projecao(
             "A RMI estimada, quando disponível, é expressa em reais de hoje e depende de fatores MPS, salários mínimos, tetos e validação das competências históricas.",
             "A recuperação simples divide o custo apenas das contribuições futuras simuladas pelo valor mensal bruto estimado do benefício. Não inclui contribuições históricas, inflação, juros, valor do dinheiro no tempo, tributos, expectativa de vida nem reajustes futuros.",
             "A conversão de períodos especiais em tempo comum entra somente quando a opção correspondente está confirmada no histórico; isso não reconhece atividade especial nem habilita aposentadoria especial, rural, professor, PcD ou incapacidade.",
-            "A conversão histórica usa os fatores do art. 70, § 5º, do Decreto 3.048/1999 e somente o trabalho até 13/11/2019, inclusive. A carência permanece baseada nas competências efetivamente válidas.",
+            "A conversão histórica usa os fatores do art. 70, § 5º, do Decreto 3.048/1999 e somente o trabalho até 13/11/2019, inclusive. A conversão não aumenta carência: ela permanece baseada nas competências efetivamente válidas.",
             "A RMI do sistema permanece sem homologação jurídica, matemática e operacional; esta tela é uma estimativa para planejamento e não uma garantia de concessão.",
         ],
         "avisos": warnings,
