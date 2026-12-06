@@ -922,3 +922,42 @@ def test_integracao_mantem_salario_revisado_mas_bloqueia_carencia_de_ci_sem_vali
     assert result["carencia_meses"] == 0
     assert result["carencia_tem_pendencias"] is True
     assert result["carencia_competencias_pendentes_categoria"][0]["competencia"] == "2010-01"
+
+
+def test_integracao_bloqueia_salario_fora_do_vinculo_sem_excluir_o_tempo(tmp_path: Path) -> None:
+    db = Database(tmp_path / "salario-fora-vinculo.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Salário fora do vínculo",
+        cpf="52998224725",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2000-01-01', '2010-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '2012-01', 200000, 'REVISADO', 0, 0, ?, ?)""",
+            (client_id, link_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["tempo_dias"] > 0
+    assert result["remuneracoes_revisadas"] == 0
+    assert result["remuneracoes_fora_do_periodo_vinculo"] == 1
+    assert result["carencia_tem_pendencias"] is True
+    assert any("competência fora do período do vínculo" in aviso for aviso in result["avisos"])
