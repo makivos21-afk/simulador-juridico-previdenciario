@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 
-from motor_calculo import Periodo, Salario, Segurado, avaliar_regras
+from motor_calculo import Periodo, Salario, Segurado, avaliar_regras, dias_contribuicao
 
 
 MODALIDADES_SUPORTADAS = {
@@ -216,6 +216,18 @@ def simular_projecao(
         )
         for item in periodos_historicos
     ]
+
+    # Diferença de tempo histórico para auditoria da conversão selecionada.
+    tempo_historico_sem_conversao_dias = dias_contribuicao(periods, reference.isoformat())
+    tempo_historico_com_conversao_dias = dias_contribuicao(
+        periods, reference.isoformat(), converter_especial=True, sexo=sexo
+    )
+    vinculos_especiais_convertidos = sum(
+        1 for item in periodos_historicos
+        if str(item.get("categoria") or "").upper() == "ESPECIAL"
+        and bool(item.get("especial_conversao_confirmada"))
+        and item.get("especial_grau") in {15, 20, 25, "15", "20", "25"}
+    )
     salaries = [
         Salario(
             competencia=str(item["competencia"]),
@@ -502,6 +514,10 @@ def simular_projecao(
         "crescimento_real_anual_percentual": str(growth),
         "horizonte_anos": horizonte_anos,
         "competencias_historicas_utilizadas": base_salary_months,
+        "tempo_historico_sem_conversao_especial_dias": tempo_historico_sem_conversao_dias,
+        "tempo_historico_com_conversao_especial_dias": tempo_historico_com_conversao_dias,
+        "dias_acrescidos_conversao_especial_historica": tempo_historico_com_conversao_dias - tempo_historico_sem_conversao_dias,
+        "vinculos_especiais_com_conversao_confirmada": vinculos_especiais_convertidos,
         "competencias_futuras_simuladas": total_months,
         "custo_total_contribuicoes_futuras_centavos_no_horizonte": int(total_cost),
         "alternativas": alternatives,
@@ -531,7 +547,8 @@ def simular_projecao(
             "A DIB estimada é o primeiro dia do mês seguinte à última competência projetada; não é um requerimento protocolado.",
             "A RMI estimada, quando disponível, é expressa em reais de hoje e depende de fatores MPS, salários mínimos, tetos e validação das competências históricas.",
             "A recuperação simples divide o custo apenas das contribuições futuras simuladas pelo valor mensal bruto estimado do benefício. Não inclui contribuições históricas, inflação, juros, valor do dinheiro no tempo, tributos, expectativa de vida nem reajustes futuros.",
-            "Não estão integradas nesta projeção as modalidades especial, rural, professor, pessoa com deficiência e incapacidade. Elas continuam em módulos de triagem separados.",
+            "A conversão de períodos especiais em tempo comum entra somente quando a opção correspondente está confirmada no histórico; isso não reconhece atividade especial nem habilita aposentadoria especial, rural, professor, PcD ou incapacidade.",
+            "A conversão histórica usa os fatores do art. 70, § 5º, do Decreto 3.048/1999 e somente o trabalho até 13/11/2019, inclusive. A carência permanece baseada nas competências efetivamente válidas.",
             "A RMI do sistema permanece sem homologação jurídica, matemática e operacional; esta tela é uma estimativa para planejamento e não uma garantia de concessão.",
         ],
         "avisos": warnings,
