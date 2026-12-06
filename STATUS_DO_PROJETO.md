@@ -92,7 +92,7 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - PR [#35 — executar prévias de estudos avulsos sem cadastro](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/35) integrado à branch principal.
 - A correção de concomitância e do marco da conversão especial até 13/11/2019, inclusive, foi integrada pelo PR [#36](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/36).
 - A suíte Python da etapa de cálculo passou com **462 testes**; a compilação e o smoke test de instalação/desinstalação Windows também foram aprovados.
-- Release atual da branch principal: [v0.9.13-dev-cb4de26](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-cb4de26).
+- A etapa posterior de conversão especial foi publicada na Release [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014); esta seção registra a validação histórica dos PRs #35 e #36.
 
 ## Conversão especial em tempo comum — integrada pelo PR #37
 
@@ -105,9 +105,12 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 
 - PR [#38 — implementar módulo autônomo de aposentadoria especial](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/38), branch `feature/aposentadoria-especial-engine`.
 - A análise separa direito adquirido até 12/11/2019, transição do art. 21 e regra permanente do art. 19.
-- O art. 66 do Decreto 3.048/1999 é aplicado para a soma de atividades especiais de graus diferentes; concomitância do mesmo grau é unificada, enquanto sobreposição entre graus ou empate na atividade preponderante bloqueia a conversão automática.
+- O art. 66 do Decreto 3.048/1999 só converte atividades de graus diferentes quando nenhuma delas atingiu isoladamente o tempo mínimo próprio. Se um grau completa seu mínimo, o tempo é avaliado individualmente; se vários graus completam seus mínimos, o sistema exige escolha/revisão. Quando a conversão do art. 66 é aplicável, concomitância do mesmo grau é unificada, enquanto sobreposição entre graus ou empate na atividade preponderante bloqueia o cálculo automático.
+- Na regra de transição do art. 21, a pontuação soma idade e tempo total de contribuição sem multiplicador especial-em-comum.
+- Para direito adquirido de segurados inscritos até 24/07/1991, o módulo utiliza a tabela progressiva de carência do art. 142, com histórico anual de competências para identificar o ano em que todos os requisitos foram implementados; faltas nesse histórico geram pendência, não presunção.
 - Nova confirmação profissional é independente da conversão em tempo comum. Somente vínculo especial revisado, selecionado e com grau 15/20/25 confirmado entra no tempo de exposição; registros antigos recebem padrão desmarcado.
 - A leitura de PPP/LTCAT e a conferência de metadados permanecem evidência documental, não reconhecimento automático. O motor não avalia sozinho agente nocivo, limite, metodologia, habitualidade ou EPI/EPC.
 - O módulo considera a declaração de inconstitucionalidade da idade mínima do art. 19 na ADI 6.309/STF, mas marca a conclusão pós-Reforma como preliminar porque há embargos de declaração sob monitoramento.
+- A nova confirmação especial é independente da flag de conversão especial-em-comum; somente vínculos revisados, selecionados e bloqueios ausentes são contados.
 - Esta etapa não calcula RMI; cálculo, enquadramento e prova exigem validação profissional.
-- **Status:** PR aberto; aguardando CI Python e smoke test Windows.
+- **Status:** PR aberto; aguardando CI Python e smoke test Windows do commit mais recente.
