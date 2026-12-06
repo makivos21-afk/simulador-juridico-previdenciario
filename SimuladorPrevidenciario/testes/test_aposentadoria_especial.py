@@ -46,6 +46,7 @@ def test_atividade_preponderante_converte_graus_especiais_pelo_art_66():
     )
     tempo = result["tempo_especial"]
     assert tempo["grau_preponderante"] == 20
+    assert tempo["metodo_apuracao"] == "ART66_ATIVIDADE_PREPONDERANTE"
     assert tempo["fatores_aplicados"]["25"] == "0.80"
     expected = int(
         (
@@ -176,3 +177,26 @@ def test_rejeita_periodo_com_grau_invalido():
             tempo_contribuicao_dias=9000,
             carencia_meses=240,
         )
+
+
+def test_art66_so_converte_se_ninguem_atingiu_o_minimo_individual():
+    result = analisar_aposentadoria_especial(
+        [
+            _period("1990-01-01", "2011-01-01", 20),
+            _period("2012-01-01", "2034-01-01", 25),
+        ],
+        nascimento="1970-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2040-12-31",
+        tempo_contribuicao_dias=15000,
+        carencia_meses=300,
+        carencia_ate_reforma_meses=0,
+    )
+    tempo = result["tempo_especial"]
+    assert tempo["status"] == "APURADO"
+    assert tempo["metodo_apuracao"] == "TEMPO_INDIVIDUAL"
+    assert tempo["grau_enquadramento"] == 20
+    assert tempo["grau_preponderante"] is None
+    assert tempo["graus_individuais_qualificados"] == [20]
+    assert tempo["dias_equivalentes"] == tempo["dias_por_grau"]["20"]
+    assert "25" not in tempo["fatores_aplicados"]
