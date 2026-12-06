@@ -93,12 +93,12 @@ MODULES: tuple[ModuleDefinition, ...] = (
     ),
     ModuleDefinition(
         "especial", "CONCESSÃO E PLANEJAMENTO", "Atividade especial",
-        "Análise de agentes nocivos, PPP/LTCAT, enquadramento e conversões por período.",
-        "PLANEJADO", None, 4,
-        ("Cadastro de agentes e documentos técnicos", "Análise por legislação vigente em cada período",
-         "Conversão e tempo especial conforme marcos legais", "Requisitos de aposentadoria especial"),
-        ("Não reconhecer especialidade apenas por cargo", "Exigir prova e fundamento por período",
-         "Testar conversões antes e depois da EC 103/2019"),
+        "Motor preliminar autônomo de aposentadoria especial e conversão de tempo especial em comum, com confirmação expressa do profissional. A gestão probatória completa de PPP/LTCAT e a RMI ainda não estão homologadas.",
+        "PARCIAL", "calculos", 4,
+        ("Motor preliminar para direito adquirido, transição e regra permanente", "Confirmação separada entre reconhecimento especial e conversão para comum",
+         "Cobertura documental preliminar de PPP/LTCAT sem reconhecimento automático", "Memória das pendências e fundamentos legais"),
+        ("Não reconhecer especialidade apenas por cargo ou OCR", "Exigir revisão/confirmacão expressa e fundamento por período",
+         "Não liberar RMI nem conclusão definitiva sem homologação jurídica e matemática"),
     ),
     ModuleDefinition(
         "rural", "CONCESSÃO E PLANEJAMENTO", "Atividade rural e híbrida",
