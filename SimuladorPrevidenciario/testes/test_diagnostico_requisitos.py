@@ -153,3 +153,72 @@ def test_auditoria_carencia_lista_competencias_contadas_e_bloqueios():
     assert audit["quantidade_competencias_contadas"] == result["resumo"]["carencia_conservadora_meses"]
     assert result["auditoria_carencia_direito_adquirido"]["competencias_contadas"] == ["1999-12"]
     assert "não são tratadas como ausência de contribuição" in audit["observacao"]
+
+
+def test_diagnostico_aplica_carencia_progressiva_art142_e_mostra_ano():
+    person = Segurado("1935-01-01", "M", "1980-01-01")
+    periods = []
+    salaries = _salaries(1990, 1, 114)
+    rules = avaliar_regras(person, periods, salaries, "2019-11-12")
+    result = diagnosticar_requisitos_regras(
+        person, periods, salaries, "2019-11-12", {}, None, rules
+    )
+    acquired = _diag(result, "Direito adquirido — aposentadoria por idade")
+    requirement = _req(acquired, "CARENCIA")
+
+    assert acquired["elegivel"] is True
+    assert requirement["exigido"] == "114 competências"
+    assert requirement["apurado"] == "114 competências"
+    assert requirement["ano_requisitos_cumpridos"] == 2000
+    assert result["resumo"]["carencia_direito_adquirido_idade"]["art142_aplicavel"] is True
+
+
+def test_diagnostico_mostra_pendencia_nao_negativa_quando_art142_tem_cnis_incompleto():
+    person = Segurado("1935-01-01", "M", "1980-01-01")
+    periods = []
+    salaries = _salaries(1990, 1, 113)
+    rules = avaliar_regras(
+        person, periods, salaries, "2019-11-12",
+        carencia_tem_pendencias=True,
+    )
+    result = diagnosticar_requisitos_regras(
+        person, periods, salaries, "2019-11-12", {}, None, rules,
+        carencia_tem_pendencias=True,
+    )
+    acquired = _diag(result, "Direito adquirido — aposentadoria por idade")
+    requirement = _req(acquired, "CARENCIA")
+
+    assert acquired["elegivel"] is False
+    assert acquired["status"] == "DADOS_INSUFICIENTES"
+    assert requirement["status"] == "DADO_NAO_CONFIRMADO"
+    assert "não conclua pela negativa" in requirement["descricao"]
+
+
+def test_importador_ibge_manual_nao_confirma_origem_por_autodeclaracao():
+    import ast
+    from pathlib import Path
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    module = ast.parse(app_path.read_text(encoding="utf-8"))
+    methods = [
+        node
+        for class_node in module.body if isinstance(class_node, ast.ClassDef)
+        for node in class_node.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_import_ibge_mortality_table_xlsx"
+    ]
+    assert len(methods) == 1
+    manual_calls = [
+        node for node in ast.walk(methods[0])
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "importar_tabua_mortalidade_rgps_xlsx"
+    ]
+    assert len(manual_calls) == 1
+    assert any(
+        keyword.arg == "fonte_verificada"
+        and isinstance(keyword.value, ast.Constant)
+        and keyword.value.value is False
+        for keyword in manual_calls[0].keywords
+    )
+
