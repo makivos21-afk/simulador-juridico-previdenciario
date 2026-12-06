@@ -1624,7 +1624,11 @@ def otimizar_descarte(
         }
 
     margin_days = max(0, tempo_dias - tempo_minimo_dias)
-    max_competencies = margin_days // 30
+    # Sem os períodos diários por competência, usar 30 dias pode liberar
+    # o descarte de um mês que retire até 31 dias e viole o tempo mínimo.
+    # O limite de 31 dias é conservador: nunca autoriza mais competências
+    # do que a margem comprovada permite.
+    max_competencies = margin_days // 31
     if max_competencies <= 0:
         return {
             "status": "SEM_MARGEM_DE_TEMPO",
