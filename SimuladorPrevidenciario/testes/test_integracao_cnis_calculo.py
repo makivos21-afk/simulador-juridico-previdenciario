@@ -605,3 +605,34 @@ def test_conversao_especial_nao_confirmada_conta_apenas_de_data_a_data(tmp_path:
     assert result["dias_acrescidos_conversao_especial"] == 0
     assert result["vinculos_especiais_sem_conversao_confirmada"] == 1
 
+def test_base_projecao_preserva_confirmacao_de_conversao_especial(tmp_path: Path) -> None:
+    db = Database(tmp_path / "base-projecao-especial.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Segurado de teste",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, especial_grau,
+                especial_conversao_confirmada, incluir_calculo, status_revisao,
+                criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', '2000-01-01', '2000-12-31', 20, 1, 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True, incluir_base_projecao=True,
+    )
+
+    assert result["base_projecao"]["periodos"][0]["categoria"] == "ESPECIAL"
+    assert result["base_projecao"]["periodos"][0]["especial_grau"] == 20
+    assert result["base_projecao"]["periodos"][0]["especial_conversao_confirmada"] is True
+
