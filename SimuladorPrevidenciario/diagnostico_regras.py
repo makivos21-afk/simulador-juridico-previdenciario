@@ -101,7 +101,8 @@ def _auditar_carencia_documental(
             "exigem mínimo e confirmação específica da tempestividade; desde "
             "12/2019 aplica-se o mínimo mensal. Categoria ausente, salário "
             "mínimo oficial ausente ou confirmação insuficiente mantêm a "
-            "competência pendente. Lançamentos concomitantes formam uma só competência."
+            "competência pendente; competências sem lançamento não são tratadas como ausência de contribuição. "
+            "Lançamentos concomitantes formam uma só competência."
         ),
     }
 
