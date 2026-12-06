@@ -24,6 +24,7 @@ from motor_calculo import (
     _years_days,
     carencia_meses,
     analisar_carencia_meses,
+    analisar_tempo_contribuicao,
     dias_contribuicao,
     idade_decimal,
     idade_em,
@@ -130,7 +131,12 @@ def diagnosticar_requisitos_regras(
     if not isinstance(carencia_tem_pendencias, bool):
         raise ValueError("O indicador de pendências de carência deve ser booleano.")
     corte_reforma = REFORMA - timedelta(days=1)
-    tempo_dias = dias_contribuicao(periodos, data_referencia, converter_especial, sexo)
+    tempo_analysis = analisar_tempo_contribuicao(
+        periodos, salarios, minimos, data_referencia,
+        converter_especial=converter_especial, sexo=sexo,
+    )
+    tempo_dias = int(tempo_analysis["dias"])
+    tempo_tem_pendencias = bool(tempo_analysis["tem_pendencias"])
     tempo_anos = _years_days(tempo_dias)
     idade = idade_em(segurado.nascimento, data_referencia)
     idade_anos = idade_decimal(segurado.nascimento, data_referencia)
@@ -213,15 +219,37 @@ def diagnosticar_requisitos_regras(
             "faltante": faltante, "descricao": descricao, **extra,
         }
 
-    def tempo_req(nome: str, medido: Decimal, exigido: Decimal) -> dict[str, Any]:
+    def tempo_req(
+        nome: str,
+        medido: Decimal,
+        exigido: Decimal,
+        pendente: bool = True,
+    ) -> dict[str, Any]:
         falta = max(Decimal(0), exigido - medido)
+        status = (
+            "ATENDIDO" if falta == 0
+            else "DADO_NAO_CONFIRMADO" if pendente and tempo_tem_pendencias
+            else "PENDENTE"
+        )
+        descricao = (
+            f"{nome}: apurado {fmt(medido)} anos equivalentes; exigido {fmt(exigido)} anos."
+            + (f" Faltam {fmt(falta)} anos equivalentes." if falta else " Requisito atendido.")
+        )
+        if falta and pendente and tempo_tem_pendencias:
+            descricao += (
+                " Há competências pós-Reforma sem salário mínimo comprovado; a contagem atual "
+                "é um limite inferior e não conclua pela negativa antes de revisar remunerações e ajustes."
+            )
         return requisito(
             "TEMPO_CONTRIBUICAO", nome,
-            "ATENDIDO" if falta == 0 else "PENDENTE",
+            status,
             f"{fmt(medido)} anos equivalentes", f"{fmt(exigido)} anos",
-            f"{fmt(falta)} anos equivalentes" if falta else None,
-            f"{nome}: apurado {fmt(medido)} anos equivalentes; exigido {fmt(exigido)}."
-            + (f" Faltam {fmt(falta)} anos equivalentes." if falta else " Requisito atendido."),
+            (
+                "revisão das competências salariais pós-Reforma"
+                if falta and pendente and tempo_tem_pendencias
+                else f"{fmt(falta)} anos equivalentes" if falta else None
+            ),
+            descricao,
         )
 
     def carencia_req(
@@ -318,13 +346,29 @@ def diagnosticar_requisitos_regras(
 
     def pontos_req(exigidos: Decimal) -> dict[str, Any]:
         falta = max(Decimal(0), exigidos - pontos)
+        status = (
+            "ATENDIDO" if falta == 0
+            else "DADO_NAO_CONFIRMADO" if tempo_tem_pendencias
+            else "PENDENTE"
+        )
+        descricao = (
+            f"Pontuação apurada: {fmt(pontos)}; exigida: {fmt(exigidos)}."
+            + (f" Faltam {fmt(falta)} pontos." if falta else " Requisito atendido.")
+        )
+        if falta and tempo_tem_pendencias:
+            descricao += (
+                " A pontuação usa o tempo confirmado; há competências pós-Reforma pendentes "
+                "de validação do piso, portanto a conclusão não é definitiva."
+            )
         return requisito(
             "PONTUACAO", "Pontuação (idade + tempo)",
-            "ATENDIDO" if falta == 0 else "PENDENTE",
+            status,
             f"{fmt(pontos)} pontos", f"{fmt(exigidos)} pontos",
-            f"{fmt(falta)} pontos" if falta else None,
-            f"Pontuação apurada: {fmt(pontos)}; exigida: {fmt(exigidos)}."
-            + (f" Faltam {fmt(falta)} pontos." if falta else " Requisito atendido."),
+            (
+                "revisão das competências salariais pós-Reforma"
+                if falta and tempo_tem_pendencias else f"{fmt(falta)} pontos" if falta else None
+            ),
+            descricao,
         )
 
     def montar(nome: str, requisitos: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -354,7 +398,7 @@ def diagnosticar_requisitos_regras(
     afiliacao_pre = filiacao_req(True)
     diagnosticos = [
         montar("Direito adquirido — tempo de contribuição", [
-            tempo_req("Tempo até 12/11/2019", tempo_pre, tempo_minimo),
+            tempo_req("Tempo até 12/11/2019", tempo_pre, tempo_minimo, pendente=False),
             carencia_req(
                 int(carencia_art142_tempo["carencia_meses"]),
                 str(carencia_art142_tempo["data_referencia_carencia"]),
