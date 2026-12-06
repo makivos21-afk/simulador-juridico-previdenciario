@@ -94,6 +94,7 @@ def test_migracao_aditiva_schema16_preserva_vinculo_e_nao_reconhece_atividade(tm
 
     with database.connection() as conn:
         conn.execute("ALTER TABLE vinculos DROP COLUMN especial_reconhecimento_confirmado")
+        conn.execute("ALTER TABLE remuneracoes DROP COLUMN carencia_confirmada")
         conn.execute(
             "UPDATE app_meta SET valor='15' WHERE chave='schema_version'"
         )
@@ -122,7 +123,10 @@ def test_migracao_aditiva_schema16_preserva_vinculo_e_nao_reconhece_atividade(tm
 
     assert row["especial_conversao_confirmada"] == 1
     assert row["especial_reconhecimento_confirmado"] == 0
-    assert version == "16"
+    assert version == "17"
+    with database.connection() as conn:
+        new_columns = {row["name"] for row in conn.execute("PRAGMA table_info(remuneracoes)")}
+    assert "carencia_confirmada" in new_columns
 
 
 
