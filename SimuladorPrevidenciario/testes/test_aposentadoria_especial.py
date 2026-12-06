@@ -107,15 +107,16 @@ def test_direito_adquirido_exige_tempo_e_carencia_ate_12_11_2019():
 
 def test_carencia_de_direito_adquirido_e_verificada_no_corte_da_reforma():
     result = analisar_aposentadoria_especial(
-        [_period("1990-01-01", "2015-01-01", 25)],
+        [_period("1980-01-01", "2005-01-01", 25)],
         nascimento="1965-01-01",
-        primeira_filiacao="1990-01-01",
+        primeira_filiacao="1980-01-01",
         data_base="2026-12-31",
         tempo_contribuicao_dias=12000,
         carencia_meses=300,
         carencia_ate_reforma_meses=179,
         carencia_meses_por_ano={
-            "2014": 137, "2015": 143, "2016": 149, "2017": 155, "2018": 161, "2019": 179
+            "2004": 137, "2005": 143, "2006": 149, "2007": 155,
+            "2008": 161, "2009": 167, "2010": 173, "2011": 179
         },
     )
     assert result["direito_adquirido"]["elegivel"] is False
@@ -232,33 +233,36 @@ def test_multiplos_graus_individuais_qualificados_nao_escolhe_um_automaticamente
 
 def test_art142_aplica_carencia_progressiva_no_ano_em_que_completou_os_requisitos():
     result = analisar_aposentadoria_especial(
-        [_period("1990-01-01", "2015-01-01", 25)],
+        [_period("1980-01-01", "2005-01-01", 25)],
         nascimento="1965-01-01",
-        primeira_filiacao="1990-01-01",
+        primeira_filiacao="1980-01-01",
         data_base="2026-12-31",
         tempo_contribuicao_dias=12000,
         carencia_meses=300,
         carencia_ate_reforma_meses=138,
-        carencia_meses_por_ano={"2014": 138},
+        carencia_meses_por_ano={"2004": 138},
     )
     acquired = result["direito_adquirido"]
     assert acquired["elegivel"] is True
     assert acquired["status"] == "DIREITO_ADQUIRIDO_ART142"
     assert acquired["carencia_minima_meses"] == 138
     assert acquired["carencia_meses"] == 138
-    assert acquired["ano_requisitos_cumpridos"] == 2014
+    assert acquired["ano_requisitos_cumpridos"] == 2004
 
 
 def test_art142_nao_presume_carencia_quando_falta_historico_anual():
     result = analisar_aposentadoria_especial(
-        [_period("1990-01-01", "2015-01-01", 25)],
+        [_period("1980-01-01", "2005-01-01", 25)],
         nascimento="1965-01-01",
-        primeira_filiacao="1990-01-01",
+        primeira_filiacao="1980-01-01",
         data_base="2026-12-31",
         tempo_contribuicao_dias=12000,
         carencia_meses=300,
         carencia_ate_reforma_meses=179,
-        carencia_meses_por_ano={"2016": 149, "2017": 155, "2018": 161, "2019": 179},
+        carencia_meses_por_ano={
+            "2005": 143, "2006": 149, "2007": 155, "2008": 161,
+            "2009": 167, "2010": 173, "2011": 179
+        },
     )
     assert result["direito_adquirido"]["elegivel"] is None
     assert result["direito_adquirido"]["status"] == "PENDENTE_HISTORICO_CARENCIA_ART142"
