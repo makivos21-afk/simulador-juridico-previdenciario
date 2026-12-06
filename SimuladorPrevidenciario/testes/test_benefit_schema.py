@@ -63,3 +63,59 @@ def test_schema_cria_tabela_de_fatores_de_correcao_por_referencia(tmp_path):
     assert "fatores_correcao_salarios" in tables
     assert version == str(SCHEMA_VERSION)
     assert SCHEMA_VERSION >= 7
+
+def test_schema15_inclui_flag_de_conversao_especial_com_padrao_seguro(tmp_path):
+    database = Database(tmp_path / "cliente.sqlite3")
+    database.initialize(seed=False)
+
+    with database.connection() as conn:
+        columns = {
+            row["name"]: row
+            for row in conn.execute("PRAGMA table_info(vinculos)")
+        }
+
+    assert "especial_conversao_confirmada" in columns
+    assert str(columns["especial_conversao_confirmada"]["dflt_value"]).strip("()") == "0"
+
+
+def test_migracao_aditiva_schema15_preserva_vinculo_e_nao_confirma_conversao(tmp_path):
+    database = Database(tmp_path / "legado-v14.sqlite3")
+    database.initialize(seed=False)
+    now = Database._now()
+    client_id = database.add_client(
+        nome="Segurado legado",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+
+    with database.connection() as conn:
+        conn.execute("ALTER TABLE vinculos DROP COLUMN especial_conversao_confirmada")
+        conn.execute(
+            "UPDATE app_meta SET valor='14' WHERE chave='schema_version'"
+        )
+        cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', '2000-01-01', '2000-12-31', 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(cursor.lastrowid)
+
+    database.initialize(seed=False)
+
+    with database.connection() as conn:
+        row = conn.execute(
+            "SELECT especial_conversao_confirmada FROM vinculos WHERE id=?",
+            (link_id,),
+        ).fetchone()
+        version = conn.execute(
+            "SELECT valor FROM app_meta WHERE chave='schema_version'"
+        ).fetchone()["valor"]
+
+    assert row["especial_conversao_confirmada"] == 0
+    assert version == "15"
+
