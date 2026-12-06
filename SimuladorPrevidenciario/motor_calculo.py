@@ -290,25 +290,29 @@ def analisar_carencia_meses(
                 )
             continue
 
-        if categoria in empregados and competencia <= competencia_pre_reforma:
-            try:
-                inicio = date.fromisoformat(str(salario.inicio_vinculo or ""))
-            except (TypeError, ValueError):
-                pendente(competencia, "início do vínculo não identificado para aplicar a regra anterior à Reforma")
-                continue
-            if competencia < inicio.strftime("%Y-%m"):
-                pendente(
-                    competencia,
-                    "competência anterior ao início do vínculo associado; exige associação/revisão",
-                )
-                continue
-            if inicio >= inicio_reforma:
-                # Atividade iniciada em/apos 14/11/2019 não recebe a exceção do § 8º.
-                totais_por_competencia[competencia] = (
-                    totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
-                )
-            else:
-                elegiveis_sem_minimo.add(competencia)
+        if categoria in empregados:
+            if competencia <= competencia_pre_reforma:
+                try:
+                    inicio = date.fromisoformat(str(salario.inicio_vinculo or ""))
+                except (TypeError, ValueError):
+                    pendente(competencia, "início do vínculo não identificado para aplicar a regra anterior à Reforma")
+                    continue
+                if competencia < inicio.strftime("%Y-%m"):
+                    pendente(
+                        competencia,
+                        "competência anterior ao início do vínculo associado; exige associação/revisão",
+                    )
+                    continue
+                if inicio < inicio_reforma:
+                    # Exceção do art. 189, § 8º: atividade de empregado,
+                    # doméstico ou avulso já iniciada antes da EC 103.
+                    elegiveis_sem_minimo.add(competencia)
+                    continue
+            # Desde 14/11/2019, inclusive para empregados, domésticos e avulsos,
+            # a competência segue a regra geral de salário mínimo mensal.
+            totais_por_competencia[competencia] = (
+                totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
+            )
             continue
 
         if categoria in individuais:
