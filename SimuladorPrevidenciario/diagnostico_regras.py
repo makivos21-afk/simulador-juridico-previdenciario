@@ -18,6 +18,7 @@ from motor_calculo import (
     _add_calendar_months,
     _age_transition_art18,
     _d,
+    avaliar_carencia_direito_adquirido,
     _points_requirement,
     _progressive_age,
     _years_days,
@@ -112,6 +113,7 @@ def diagnosticar_requisitos_regras(
     regra_anual: Optional[dict[str, Any]],
     resultados: list[ResultadoRegra],
     converter_especial: bool=False,
+    carencia_tem_pendencias: bool=False,
 ) -> dict[str, Any]:
     """Retorna apurado, exigido e faltante para cada regra urbana já avaliada."""
     referencia = _d(data_referencia)
@@ -121,6 +123,8 @@ def diagnosticar_requisitos_regras(
         raise ValueError("Sexo deve ser M ou F para diagnosticar as regras gerais.")
 
     minimos = salario_minimo_por_competencia or {}
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
     corte_reforma = REFORMA - timedelta(days=1)
     tempo_dias = dias_contribuicao(periodos, data_referencia, converter_especial, sexo)
     tempo_anos = _years_days(tempo_dias)
@@ -155,6 +159,30 @@ def diagnosticar_requisitos_regras(
     primeira = _d(segurado.primeira_filiacao) if segurado.primeira_filiacao else None
     filiado_pre = bool(primeira and primeira < REFORMA)
     filiado_pos = bool(primeira and primeira >= REFORMA)
+    carencia_art142_tempo = avaliar_carencia_direito_adquirido(
+        nascimento=segurado.nascimento,
+        primeira_filiacao=segurado.primeira_filiacao,
+        periodos=periodos,
+        salarios=salarios,
+        salario_minimo_por_competencia=minimos,
+        data_corte=corte_reforma.isoformat(),
+        tempo_minimo_anos=Decimal(30 if sexo == "F" else 35),
+        converter_especial=converter_especial,
+        sexo=sexo,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+    )
+    carencia_art142_idade = avaliar_carencia_direito_adquirido(
+        nascimento=segurado.nascimento,
+        primeira_filiacao=segurado.primeira_filiacao,
+        periodos=periodos,
+        salarios=salarios,
+        salario_minimo_por_competencia=minimos,
+        data_corte=corte_reforma.isoformat(),
+        idade_minima_anos=Decimal(60 if sexo == "F" else 65),
+        converter_especial=converter_especial,
+        sexo=sexo,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+    )
 
     tempo_minimo = Decimal(30 if sexo == "F" else 35)
     pontos_minimos = Decimal(
@@ -192,17 +220,45 @@ def diagnosticar_requisitos_regras(
             + (f" Faltam {fmt(falta)} anos equivalentes." if falta else " Requisito atendido."),
         )
 
-    def carencia_req(medida: int, limite: Optional[str] = None) -> dict[str, Any]:
-        falta = max(0, 180 - int(medida))
-        nome = "Carência conservadora" + (f" até {limite}" if limite else "")
+    def carencia_req(
+        medida: int,
+        limite: Optional[str] = None,
+        exigida: int = 180,
+        pendente: bool = False,
+        ano_implemento: Optional[int] = None,
+        art142: bool = False,
+    ) -> dict[str, Any]:
+        falta = max(0, int(exigida) - int(medida))
+        nome = (
+            "Carência progressiva (art. 142)"
+            if art142 else "Carência conservadora"
+        ) + (f" até {limite}" if limite else "")
+        status = (
+            "DADO_NAO_CONFIRMADO" if pendente and falta > 0
+            else "ATENDIDO" if falta == 0
+            else "PENDENTE"
+        )
+        descricao = (
+            f"{nome}: {int(medida)} de {int(exigida)} competências identificadas; "
+            + (f"faltam {falta}." if falta else " requisito atendido.")
+            + " A contagem usa lançamentos salariais revisados."
+        )
+        if ano_implemento is not None:
+            descricao += f" Ano de implementação conjunta dos requisitos: {ano_implemento}."
+        if pendente and falta > 0:
+            descricao += " Há competências/salários pendentes; não conclua pela negativa até revisar o CNIS."
         return requisito(
-            "CARENCIA", nome,
-            "ATENDIDO" if falta == 0 else "PENDENTE",
-            f"{int(medida)} competências", "180 competências",
-            f"{falta} competências" if falta else None,
-            f"{nome}: {int(medida)} de 180 competências identificadas; "
-            + (f"faltam {falta}." if falta else " Requisito atendido.")
-            + " A contagem usa lançamentos salariais revisados.",
+            "CARENCIA", nome, status,
+            f"{int(medida)} competências",
+            f"{int(exigida)} competências",
+            (
+                "revisão de competências/salários pendentes"
+                if pendente and falta > 0
+                else f"{falta} competências" if falta else None
+            ),
+            descricao,
+            carencia_minima=int(exigida),
+            ano_requisitos_cumpridos=ano_implemento,
         )
 
     def idade_req(idade_minima: Decimal, marco: date, nome: str = "Idade mínima") -> dict[str, Any]:
@@ -295,13 +351,27 @@ def diagnosticar_requisitos_regras(
     diagnosticos = [
         montar("Direito adquirido — tempo de contribuição", [
             tempo_req("Tempo até 12/11/2019", tempo_pre, tempo_minimo),
-            carencia_req(carencia_pre, "31/10/2019"),
+            carencia_req(
+                int(carencia_art142_tempo["carencia_meses"]),
+                str(carencia_art142_tempo["data_referencia_carencia"]),
+                exigida=int(carencia_art142_tempo["carencia_minima_meses"]),
+                pendente=carencia_art142_tempo["elegivel"] is None,
+                ano_implemento=carencia_art142_tempo["ano_requisitos_cumpridos"],
+                art142=bool(carencia_art142_tempo["art142_aplicavel"]),
+            ),
             afiliacao_pre,
         ]),
         montar("Direito adquirido — aposentadoria por idade", [
             idade_req(Decimal(60 if sexo == "F" else 65), corte_reforma,
                       "Idade em 12/11/2019"),
-            carencia_req(carencia_pre, "31/10/2019"),
+            carencia_req(
+                int(carencia_art142_idade["carencia_meses"]),
+                str(carencia_art142_idade["data_referencia_carencia"]),
+                exigida=int(carencia_art142_idade["carencia_minima_meses"]),
+                pendente=carencia_art142_idade["elegivel"] is None,
+                ano_implemento=carencia_art142_idade["ano_requisitos_cumpridos"],
+                art142=bool(carencia_art142_idade["art142_aplicavel"]),
+            ),
             afiliacao_pre,
         ]),
         montar(f"Transição — pontos ({referencia.year})", [
@@ -378,6 +448,8 @@ def diagnosticar_requisitos_regras(
             "pontos_atual": fmt(pontos),
             "carencia_conservadora_meses": int(carencia),
             "carencia_conservadora_ate_10_2019": int(carencia_pre),
+            "carencia_direito_adquirido_tempo": carencia_art142_tempo,
+            "carencia_direito_adquirido_idade": carencia_art142_idade,
             "primeira_filiacao_confirmada": primeira.isoformat() if primeira else None,
         },
         "regras": diagnosticos,
