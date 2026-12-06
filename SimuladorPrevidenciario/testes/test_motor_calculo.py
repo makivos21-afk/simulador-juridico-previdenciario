@@ -1018,7 +1018,7 @@ def test_otimizador_preserva_descartes_manuais_preexistentes():
     assert resultado["media_otimizada"] >= resultado["media_original"]
 
 
-def test_otimizador_descarta_concomitantes_como_uma_competencia():
+def test_otimizador_nao_descarta_competencia_com_margem_de_apenas_30_dias():
     salarios = [
         Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
         Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
@@ -1028,6 +1028,23 @@ def test_otimizador_descarta_concomitantes_como_uma_competencia():
     ]
     resultado = otimizar_descarte(
         salarios, "1994-10-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30,
+        teto_por_competencia=_teto_otimizador(salarios),
+    )
+    assert resultado["status"] == "SEM_MARGEM_DE_TEMPO"
+    assert resultado["descartes"] == []
+    assert not any(item.descartar for item in salarios)
+
+
+def test_otimizador_descarta_concomitantes_em_bloco_com_margem_de_31_dias():
+    salarios = [
+        Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-09", 200_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-10", 300_000, indice_correcao=Decimal("1.00")),
+    ]
+    resultado = otimizar_descarte(
+        salarios, "1994-10-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 31,
         teto_por_competencia=_teto_otimizador(salarios),
     )
     assert len(resultado["descartes"]) <= 1
