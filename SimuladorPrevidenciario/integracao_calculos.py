@@ -1872,6 +1872,7 @@ def analisar_cliente(
                     "fim": item.fim,
                     "categoria": item.categoria,
                     "especial_grau": item.especial_grau,
+                    "especial_conversao_confirmada": item.especial_conversao_confirmada,
                     "contar": item.contar,
                     "observacao": item.observacao,
                 }
