@@ -151,9 +151,10 @@ def test_previa_usa_apenas_vinculos_c_e_salarios_revisados(tmp_path: Path) -> No
     now = Database._now()
     with db.connection() as conn:
         cur = conn.execute(
-            """INSERT INTO vinculos (cliente_id, categoria, empregador, data_inicio, data_fim,
-               incluir_calculo, status_revisao, criado_em, atualizado_em)
-               VALUES (?, 'COMUM', 'Vínculo selecionado', '1980-01-01', '2000-01-01', 1, 'REVISADO', ?, ?)""",
+            """INSERT INTO vinculos (cliente_id, categoria, empregador, tipo_filiado,
+               data_inicio, data_fim, incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'Vínculo selecionado', 'EMPREGADO',
+                       '1980-01-01', '2000-01-01', 1, 'REVISADO', ?, ?)""",
             (client_id, now, now),
         )
         selected_id = int(cur.lastrowid)
@@ -172,13 +173,13 @@ def test_previa_usa_apenas_vinculos_c_e_salarios_revisados(tmp_path: Path) -> No
         conn.execute(
             """INSERT INTO remuneracoes (cliente_id, vinculo_id, competencia, valor_centavos,
                origem, status_validacao, descartar, salario_contribuicao_ausente, criado_em, atualizado_em)
-               VALUES (?, ?, '2024-01', 150000, 'MANUAL', 'REVISADO', 0, 0, ?, ?)""",
+               VALUES (?, ?, '1999-01', 150000, 'MANUAL', 'REVISADO', 0, 0, ?, ?)""",
             (client_id, selected_id, now, now),
         )
         conn.execute(
             """INSERT INTO remuneracoes (cliente_id, vinculo_id, competencia, valor_centavos,
                origem, status_validacao, descartar, salario_contribuicao_ausente, criado_em, atualizado_em)
-               VALUES (?, ?, '2024-02', 150000, 'MANUAL', 'PENDENTE_CONFERENCIA', 0, 0, ?, ?)""",
+               VALUES (?, ?, '1999-02', 150000, 'MANUAL', 'PENDENTE_CONFERENCIA', 0, 0, ?, ?)""",
             (client_id, selected_id, now, now),
         )
 
@@ -734,7 +735,9 @@ def test_comparador_cenarios_projeta_tempo_sem_criar_carencia_ou_gravar_dados(tm
     first, second = comparison["cenarios"]
     assert first["data_referencia"] == "2027-01-01"
     assert second["data_referencia"] == "2029-01-01"
-    assert second["tempo_dias"] > first["tempo_dias"]
+    # O vínculo é aberto, mas não há salários pós-Reforma documentados.
+    # O comparador pode avançar idade, não pode inventar tempo ou carência.
+    assert second["tempo_dias"] == first["tempo_dias"] == 0
     assert second["idade"][0] > first["idade"][0]
     assert first["carencia_meses_registrados"] == 0
     assert second["carencia_meses_registrados"] == 0

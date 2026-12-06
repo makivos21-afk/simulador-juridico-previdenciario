@@ -11,7 +11,10 @@ from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 
-from motor_calculo import Periodo, Salario, Segurado, avaliar_regras, dias_contribuicao
+from motor_calculo import (
+    Periodo, Salario, Segurado, avaliar_regras, dias_contribuicao,
+    identificar_sobreposicoes_especial_graus,
+)
 
 
 MODALIDADES_SUPORTADAS = {
@@ -146,6 +149,8 @@ def simular_projecao(
     modalidade: str = "FACULTATIVO_20",
     regras_anuais: dict[int, dict[str, Any]] | None = None,
     declaracao_enquadramento: bool = False,
+    carencia_tem_pendencias: bool = False,
+    tempo_tem_pendencias_documentais: bool = False,
 ) -> dict[str, Any]:
     """Projeta regras urbanas comuns mês a mês, sem persistir contribuições futuras.
 
@@ -175,6 +180,11 @@ def simular_projecao(
     growth = _decimal(crescimento_real_anual_percentual, "Crescimento real anual")
     if growth < Decimal("-5") or growth > Decimal("10"):
         raise ValueError("Crescimento real anual deve ficar entre -5% e 10%.")
+
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
+    if not isinstance(tempo_tem_pendencias_documentais, bool):
+        raise ValueError("O indicador de pendências documentais de tempo deve ser booleano.")
 
     modality = MODALIDADES_SUPORTADAS[modalidade]
     aliquota = modality["aliquota"]
@@ -222,6 +232,9 @@ def simular_projecao(
     tempo_historico_com_conversao_dias = dias_contribuicao(
         periods, reference.isoformat(), converter_especial=True, sexo=sexo
     )
+    sobreposicoes_especial_graus_pendentes = identificar_sobreposicoes_especial_graus(
+        periods, reference.isoformat()
+    )
     vinculos_especiais_convertidos = sum(
         1 for item in periodos_historicos
         if str(item.get("categoria") or "").upper() == "ESPECIAL"
@@ -236,6 +249,12 @@ def simular_projecao(
             descartar=bool(item.get("descartar", False)),
             valido=bool(item.get("valido", True)),
             observacao="Base documental atual",
+            # Snapshots legados não traziam a categoria. Não usar o fallback
+            # de compatibilidade do motor puro: fotografia antiga sem categoria
+            # deve permanecer pendente de revisão profissional.
+            tipo_filiado=item.get("tipo_filiado") or "NAO_IDENTIFICADA",
+            inicio_vinculo=item.get("inicio_vinculo"),
+            carencia_confirmada=bool(item.get("carencia_confirmada", False)),
         )
         for item in salarios_historicos
     ]
@@ -279,6 +298,8 @@ def simular_projecao(
         piso_beneficio_centavos=minimum_current,
         teto_beneficio_centavos=ceiling_current,
         converter_especial=True,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+        tempo_tem_pendencias_documentais=tempo_tem_pendencias_documentais,
     )
     for rule in current_rules:
         if rule.elegivel and regra_permitida_na_modalidade(rule):
@@ -344,7 +365,12 @@ def simular_projecao(
                 Decimal(1),
                 False,
                 True,
-                "HIPOTESE_CONTRIBUICAO_FUTURA_NAO_PAGA",
+                "HIPOTESE_CONTRIBUICAO_FUTURA_NAO_PAGA — condicionada a pagamento tempestivo",
+                tipo_filiado=(
+                    "FACULTATIVO" if modalidade.startswith("FACULTATIVO")
+                    else "CONTRIBUINTE_INDIVIDUAL"
+                ),
+                carencia_confirmada=True,
             )
         )
         minimums[competence] = minimum_current
@@ -362,6 +388,12 @@ def simular_projecao(
             piso_beneficio_centavos=minimum_current,
             teto_beneficio_centavos=ceiling_current,
             converter_especial=True,
+            tempo_tem_pendencias_documentais=tempo_tem_pendencias_documentais,
+            # A projeção futura é um cenário condicional: usa apenas a carência
+            # comprovada na base e acrescenta competências futuras hipotéticas
+            # com pagamento tempestivo. As pendências históricas permanecem
+            # expostas no resultado e impedem tratar a data como definitiva.
+            carencia_tem_pendencias=False,
         )
         for rule in rules:
             if not rule.elegivel or not regra_permitida_na_modalidade(rule):
@@ -453,6 +485,11 @@ def simular_projecao(
             "dedicação exclusiva ao trabalho doméstico na própria residência, CadÚnico atualizado e renda familiar "
             "nos limites legais. O sistema não consulta nem valida o CadÚnico."
         )
+    if sobreposicoes_especial_graus_pendentes:
+        warnings.append(
+            "Conversão especial pendente: trechos concomitantes com graus diferentes "
+            "foram contados uma única vez sem multiplicador automático."
+        )
     if factor_missing:
         warnings.append(
             "RMI estimada bloqueada por falta de fator oficial MPS, na referência "
@@ -462,6 +499,17 @@ def simular_projecao(
     if not first_affiliation:
         warnings.append(
             "Primeira filiação não confirmada. As regras que dependem de filiação antes/depois da EC 103/2019 permanecem conservadoras."
+        )
+    if tempo_tem_pendencias_documentais:
+        warnings.append(
+            "Tempo histórico pendente de conferência documental: vínculos ou períodos "
+            "não revisados/bloqueados não foram somados; as datas projetadas permanecem "
+            "condicionais à conclusão da revisão."
+        )
+    if carencia_tem_pendencias:
+        warnings.append(
+            "Carência pendente de conferência documental: existem competências ou salários do CNIS não revisados/bloqueados. "
+            "A projeção não usa a ausência desses registros como negativa definitiva e pode manter regras sem data de elegibilidade até a revisão."
         )
     missing_annual = sorted({
         int(item["data_dib_estimada"][:4])
@@ -509,6 +557,8 @@ def simular_projecao(
         "aliquota_percentual": str(aliquota),
         "declaracao_enquadramento_confirmada": bool(declaracao_enquadramento),
         "regras_limitadas_a_aposentadoria_por_idade": bool(modality["somente_aposentadoria_por_idade"]),
+        "carencia_tem_pendencias": bool(carencia_tem_pendencias),
+        "tempo_tem_pendencias_documentais": bool(tempo_tem_pendencias_documentais),
         "fundamentos_modalidade": fundamentos_modalidade,
         "salario_contribuicao_inicial_centavos": initial_salary,
         "crescimento_real_anual_percentual": str(growth),
@@ -516,6 +566,7 @@ def simular_projecao(
         "competencias_historicas_utilizadas": base_salary_months,
         "tempo_historico_sem_conversao_especial_dias": tempo_historico_sem_conversao_dias,
         "tempo_historico_com_conversao_especial_dias": tempo_historico_com_conversao_dias,
+        "sobreposicoes_especial_graus_pendentes": sobreposicoes_especial_graus_pendentes,
         "dias_acrescidos_conversao_especial_historica": tempo_historico_com_conversao_dias - tempo_historico_sem_conversao_dias,
         "vinculos_especiais_com_conversao_confirmada": vinculos_especiais_convertidos,
         "competencias_futuras_simuladas": total_months,
@@ -626,6 +677,17 @@ def projetar_aposentadoria_cliente(
         modalidade=modalidade,
         regras_anuais=annual_rules,
         declaracao_enquadramento=declaracao_enquadramento,
+        carencia_tem_pendencias=bool(
+            base.get("carencia_tem_pendencias")
+            or analysis.get("carencia_tem_pendencias")
+            or analysis.get("competencias_pendentes_revisao")
+            or analysis.get("competencias_sem_salario_identificado")
+            or analysis.get("remuneracoes_cnis_bloqueadas")
+        ),
+        tempo_tem_pendencias_documentais=bool(
+            base.get("tempo_tem_pendencias_documentais")
+            or analysis.get("tempo_tem_pendencias_documentais")
+        ),
     )
     result["cliente_id"] = int(client_id)
     result["modo_historico"] = analysis.get("modo_analise")

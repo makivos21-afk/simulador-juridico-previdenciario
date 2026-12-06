@@ -17,6 +17,16 @@ def test_competencias_sem_salario_nao_entram_na_carencia_mesmo_revisadas(tmp_pat
         der="2010-12-01",
     )
     now = "2026-12-01T12:00:00-03:00"
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2000-01-01', '2015-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(cursor.lastrowid)
 
     rows = [
         # Competência válida e revisada: entra na carência.
@@ -37,9 +47,9 @@ def test_competencias_sem_salario_nao_entram_na_carencia_mesmo_revisadas(tmp_pat
                     (cliente_id, vinculo_id, competencia, valor_centavos,
                      status_validacao, descartar, salario_contribuicao_ausente,
                      criado_em, atualizado_em)
-                VALUES (?, NULL, ?, ?, ?, 0, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
                 """,
-                (client_id, competencia, valor, status, ausente, now, now),
+                (client_id, link_id, competencia, valor, status, ausente, now, now),
             )
 
     result = analisar_cliente(db, client_id, data_referencia="2010-12-01")
@@ -679,5 +689,621 @@ def test_previa_especial_so_computa_com_confirmacao_profissional_expressa(tmp_pa
     assert reviewed_special["tempo_especial"]["status"] == "APURADO"
     assert reviewed_special["tempo_especial"]["dias_equivalentes"] > 0
     assert reviewed_special["tempo_especial"]["dias_pendentes_revisao"] == 0
-    assert reviewed_special["direito_adquirido"]["status"] == "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA"
+    # Sem extrato de remunerações/carência nesta fixture, o motor não deve
+    # declarar carência definitivamente não cumprida: mantém pendência documental.
+    assert reviewed_special["direito_adquirido"]["status"] == "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS"
     assert reviewed_special["rmi_homologada"] is False
+
+
+def test_previa_expoe_carencia_pendente_para_projecao_sem_promover_dados(tmp_path: Path) -> None:
+    db = Database(tmp_path / "projecao-carencia-pendente.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Segurado com CNIS pendente",
+        cpf="12345678901",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, confianca_extracao, observacoes, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', '2000-01-01', NULL, 0, 'PENDENTE_CONFERENCIA',
+                       'BAIXA', ?, ?, ?)""",
+            (
+                client_id,
+                '{"documento_cnis_id":77,"confianca_extracao":"BAIXA","indicadores":[]}',
+                now, now,
+            ),
+        )
+        link_id = int(link.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos, status_validacao,
+                descartar, salario_contribuicao_ausente, observacoes, criado_em, atualizado_em)
+               VALUES (?, ?, '2020-01', 200000, 'PENDENTE_CONFERENCIA',
+                       0, 0, ?, ?, ?)""",
+            (
+                client_id, link_id,
+                '{"documento_cnis_id":77,"confianca_extracao":"BAIXA","indicadores":[]}',
+                now, now,
+            ),
+        )
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True, incluir_base_projecao=True,
+    )
+    assert result["carencia_tem_pendencias"] is True
+    assert result["base_projecao"]["carencia_tem_pendencias"] is True
+    assert result["vinculos_cnis_bloqueados"] == 1
+    with db.connection() as conn:
+        link_row = conn.execute(
+            "SELECT incluir_calculo, status_revisao FROM vinculos WHERE id=?",
+            (link_id,),
+        ).fetchone()
+        salary_row = conn.execute(
+            "SELECT status_validacao FROM remuneracoes WHERE cliente_id=?",
+            (client_id,),
+        ).fetchone()
+    assert tuple(link_row) == (0, "PENDENTE_CONFERENCIA")
+    assert salary_row["status_validacao"] == "PENDENTE_CONFERENCIA"
+
+def test_vinculo_cnis_mais_antigo_bloqueado_impede_confirmar_primeira_filiacao(tmp_path: Path) -> None:
+    db = Database(tmp_path / "primeira-filiacao-bloqueada.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com vínculo antigo bloqueado",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, confianca_extracao, observacoes, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', '1980-01-01', '1990-12-31', 0,
+                       'PENDENTE_CONFERENCIA', 'BAIXA', ?, ?, ?)""",
+            (
+                client_id,
+                '{"documento_cnis_id":91,"confianca_extracao":"BAIXA","indicadores":[]}',
+                now, now,
+            ),
+        )
+        reviewed = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', '2020-01-01', '2026-12-01', 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        reviewed_link_id = int(reviewed.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '2020-01', 200000, 'REVISADO', 0, 0, ?, ?)""",
+            (client_id, reviewed_link_id, now, now),
+        )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True,
+    )
+
+    assert result["primeira_filiacao"] == "1980-01-01"
+    assert result["primeira_filiacao_confirmada"] is None
+    assert result["vinculos_cnis_bloqueados"] == 1
+    assert any("vínculo CNIS mais antigo" in warning and "bloqueado" in warning
+               for warning in result["avisos"])
+    transition = next(
+        item for item in result["regras"]
+        if item.regra == "Transição — pontos (2026)"
+    )
+    assert transition.elegivel is False
+    assert any("Não foi confirmada filiação ao RGPS" in warning
+               for warning in transition.observacoes)
+
+
+def test_tempo_anos_decimal_integracao_usa_365_dias(tmp_path: Path) -> None:
+    from decimal import Decimal
+
+    db = Database(tmp_path / "tempo-anos-rgps.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Segurado tempo 365",
+        cpf="12345678901",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', '2000-01-01', '2000-12-30', 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+    assert result["tempo_anos_decimal"] == Decimal(result["tempo_dias"]) / Decimal("365")
+
+
+
+def test_previa_bloqueia_remuneracoes_duplicadas_sem_bloquear_tempo_do_vinculo(tmp_path: Path) -> None:
+    db = Database(tmp_path / "cnis-remuneracao-duplicada.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com remuneração duplicada",
+        cpf="12345678901",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', '2010-01-01', '2026-12-01', 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for _ in range(2):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, '2020-01', 200000, 'PENDENTE_CONFERENCIA',
+                           0, 0, ?, ?, ?)""",
+                (
+                    client_id, link_id,
+                    '{"documento_cnis_id":92,"confianca_extracao":"ALTA","indicadores":[]}',
+                    now, now,
+                ),
+            )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True,
+    )
+
+    assert result["tempo_dias"] > 0
+    assert result["remuneracoes_cnis_bloqueadas"] == 2
+    assert result["carencia_tem_pendencias"] is True
+    assert result["carencia_meses"] == 0
+
+
+def test_integracao_mantem_salario_revisado_mas_bloqueia_carencia_de_ci_sem_validacao(tmp_path: Path) -> None:
+    db = Database(tmp_path / "ci-carencia.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Contribuinte individual",
+        cpf="52998224725",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'RECOLHIMENTO', 'CONTRIBUINTE_INDIVIDUAL',
+                       '2000-01-01', '2010-12-31', 1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                categoria_contribuicao, carencia_confirmada,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '2010-01', 200000, 'REVISADO', 0, 0,
+                       'CONTRIBUINTE_INDIVIDUAL', 0, ?, ?)""",
+            (client_id, link_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["remuneracoes_revisadas"] == 1
+    assert result["carencia_meses"] == 0
+    assert result["carencia_tem_pendencias"] is True
+    assert result["carencia_competencias_pendentes_categoria"][0]["competencia"] == "2010-01"
+
+
+def test_integracao_bloqueia_salario_fora_do_vinculo_sem_excluir_o_tempo(tmp_path: Path) -> None:
+    db = Database(tmp_path / "salario-fora-vinculo.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Salário fora do vínculo",
+        cpf="52998224725",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2000-01-01', '2010-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '2012-01', 200000, 'REVISADO', 0, 0, ?, ?)""",
+            (client_id, link_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["tempo_dias"] > 0
+    assert result["remuneracoes_revisadas"] == 0
+    assert result["remuneracoes_fora_do_periodo_vinculo"] == 1
+    assert result["carencia_tem_pendencias"] is True
+    assert any("competência fora do período do vínculo" in aviso for aviso in result["avisos"])
+
+
+def test_conflito_de_salarios_bloqueia_apenas_competencia_e_preserva_tempo_e_outros_meses(tmp_path: Path) -> None:
+    db = Database(tmp_path / "cnis-salarios-conflitantes.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com salários conflitantes",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2010-01-01', '2026-12-01',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for value in (200000, 250000):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, '2020-01', ?, 'PENDENTE_CONFERENCIA',
+                           0, 0, ?, ?, ?)""",
+                (
+                    client_id, link_id, value,
+                    '{"documento_cnis_id":93,"confianca_extracao":"ALTA","indicadores":[]}',
+                    now, now,
+                ),
+            )
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '2020-02', 200000, 'REVISADO', 0, 0, ?, ?)""",
+            (client_id, link_id, now, now),
+        )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True,
+    )
+
+    assert result["tempo_dias"] > 0
+    assert result["remuneracoes_cnis_bloqueadas"] == 2
+    assert result["remuneracoes_revisadas"] == 1
+    assert result["carencia_tem_pendencias"] is True
+
+
+def test_lacuna_entre_remuneracoes_do_vinculo_mantem_carencia_pendente_sem_inventar_mes(tmp_path: Path) -> None:
+    db = Database(tmp_path / "cnis-lacuna-carencia.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com lacuna de remuneração",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        source_cursor = conn.execute(
+            """INSERT INTO fontes_dados
+               (codigo, orgao, titulo, url, data_consulta, oficial, observacoes)
+               VALUES ('TESTE_SALARIO_MINIMO_CARENCIA', 'TESTE', 'Fonte de fixture',
+                       'https://example.invalid/teste', '2026-12-06', 0,
+                       'Fonte sintética usada exclusivamente em testes automatizados')"""
+        )
+        source_id = int(source_cursor.lastrowid)
+        conjunto_id = db._insert_dataset(
+            conn,
+            code="TESTE_SALARIO_MINIMO_CARENCIA",
+            version="2020-fixture-v1",
+            description="Salário mínimo sintético para teste de lacuna de carência",
+            data_type="SALARIO_MINIMO",
+            period_start="2020-01",
+            period_end="2020-03",
+            source_id=source_id,
+            notes="Valores de fixture, não usar como base jurídica.",
+        )
+        for competence, amount in (("2020-01", 103900), ("2020-03", 104500)):
+            conn.execute(
+                """INSERT INTO salario_minimo
+                   (competencia, valor_centavos, conjunto_id, fonte_id)
+                   VALUES (?, ?, ?, ?)""",
+                (competence, amount, conjunto_id, source_id),
+            )
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2020-01-01', '2020-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for competence in ("2020-01", "2020-03"):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    criado_em, atualizado_em)
+                   VALUES (?, ?, ?, 200000, 'REVISADO', 0, 0, ?, ?)""",
+                (client_id, link_id, competence, now, now),
+            )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["carencia_meses"] == 2
+    assert result["carencia_tem_pendencias"] is True
+    assert len(result["carencia_lacunas_cnis_pendentes"]) == 1
+    assert "2020-02" in result["carencia_lacunas_cnis_pendentes"][0]["descricao"]
+    assert any("lacuna(s) de remuneração" in aviso for aviso in result["avisos"])
+
+
+def test_integracao_usa_competencias_integrais_pos_reforma_com_piso_e_bloqueia_abaixo_minimo(tmp_path: Path) -> None:
+    db = Database(tmp_path / "tempo-pos-reforma.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Tempo pós-Reforma com remunerações",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2020-02-11",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        source_cursor = conn.execute(
+            """INSERT INTO fontes_dados
+               (codigo, orgao, titulo, url, data_consulta, oficial, observacoes)
+               VALUES ('TESTE_TEMPO_EC103', 'TESTE', 'Fonte de fixture',
+                       'https://example.invalid/tempo', '2026-12-06', 0,
+                       'Fonte sintética exclusiva para teste automatizado')"""
+        )
+        source_id = int(source_cursor.lastrowid)
+        conjunto_id = db._insert_dataset(
+            conn,
+            code="TESTE_TEMPO_EC103",
+            version="2019-2020-fixture-v1",
+            description="Salários mínimos sintéticos para teste de tempo pós EC103",
+            data_type="SALARIO_MINIMO",
+            period_start="2019-11",
+            period_end="2020-02",
+            source_id=source_id,
+            notes="Dados sintéticos, não usar como base jurídica.",
+        )
+        for competence, amount in (
+            ("2019-11", 99800), ("2019-12", 99800),
+            ("2020-01", 104500), ("2020-02", 104500),
+        ):
+            conn.execute(
+                """INSERT INTO salario_minimo
+                   (competencia, valor_centavos, conjunto_id, fonte_id)
+                   VALUES (?, ?, ?, ?)""",
+                (competence, amount, conjunto_id, source_id),
+            )
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2019-11-20', '2020-02-10',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for competence, amount in (
+            ("2019-11", 50000), ("2019-12", 99800),
+            ("2020-01", 80000), ("2020-02", 104500),
+        ):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, 'REVISADO', 0, 0, ?, ?)""",
+                (client_id, link_id, competence, amount, now, now),
+            )
+
+    result = analisar_cliente(db, client_id, data_referencia="2020-02-11")
+
+    # Novembro e janeiro abaixo do mínimo não contam; dezembro e fevereiro
+    # contam 30 dias cada, inclusive competências com atividade parcial.
+    assert result["tempo_dias"] == 60
+    assert result["tempo_dias_pre_reforma"] == 0
+    assert result["tempo_dias_pos_reforma"] == 60
+    assert result["tempo_competencias_pos_reforma_validas"] == [
+        "2019-12", "2020-02"
+    ]
+    assert [x["competencia"] for x in result["tempo_competencias_pos_reforma_pendentes"]] == [
+        "2019-11", "2020-01"
+    ]
+    assert result["carencia_tem_pendencias"] is True
+
+
+def test_carencia_nao_declara_negativa_definitiva_quando_vinculo_revisado_nao_tem_remuneracoes(tmp_path: Path) -> None:
+    db = Database(tmp_path / "vinculo-sem-remuneracoes.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com vínculo sem remunerações",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2000-01-01', '2010-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["carencia_meses"] == 0
+    assert result["carencia_tem_pendencias"] is True
+    assert result["carencia_vinculos_sem_remuneracoes"] == [{
+        "vinculo_id": link_id,
+        "data_inicio": "2000-01-01",
+        "data_fim": "2010-12-31",
+        "tipo_filiado": "EMPREGADO",
+        "categoria": "COMUM",
+    }]
+    assert any("não possuem lançamentos de remuneração associados" in warning
+               for warning in result["avisos"])
+    points_rule = next(
+        rule for rule in result["diagnostico_requisitos"]["regras"]
+        if rule["regra"].startswith("Transição — pontos")
+    )
+    carencia_req = next(
+        item for item in points_rule["requisitos"]
+        if item["codigo"] == "CARENCIA"
+    )
+    assert carencia_req["status"] == "DADO_NAO_CONFIRMADO"
+    assert points_rule["status"] == "DADOS_INSUFICIENTES"
+
+
+def test_vinculo_selecionado_pendente_bloqueia_conclusao_negativa_de_tempo_mesmo_com_carencia_satisfeita(tmp_path: Path) -> None:
+    db = Database(tmp_path / "vinculo-pendente-tempo.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com período pendente",
+        cpf="52998224725",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2020-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        reviewed = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2000-01-01', '2014-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        reviewed_link_id = int(reviewed.lastrowid)
+        pending = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2015-01-01', '2020-12-01',
+                       1, 'PENDENTE_CONFERENCIA', ?, ?)""",
+            (client_id, now, now),
+        )
+        pending_link_id = int(pending.lastrowid)
+        year, month = 2000, 1
+        for _ in range(180):
+            competence = f"{year:04d}-{month:02d}"
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    categoria_contribuicao, criado_em, atualizado_em)
+                   VALUES (?, ?, ?, 150000, 'REVISADO', 0, 0,
+                           'EMPREGADO', ?, ?)""",
+                (client_id, reviewed_link_id, competence, now, now),
+            )
+            month += 1
+            if month == 13:
+                year, month = year + 1, 1
+
+    result = analisar_cliente(db, client_id, data_referencia="2020-12-01")
+
+    assert result["carencia_meses"] == 180
+    assert result["tempo_tem_pendencias_documentais"] is True
+    assert result["carencia_tem_pendencias"] is True
+    points_rule = next(
+        item for item in result["diagnostico_requisitos"]["regras"]
+        if item["regra"].startswith("Transição — pontos")
+    )
+    time_requirement = next(
+        item for item in points_rule["requisitos"]
+        if item["codigo"] == "TEMPO_CONTRIBUICAO"
+    )
+    carencia_requirement = next(
+        item for item in points_rule["requisitos"]
+        if item["codigo"] == "CARENCIA"
+    )
+    assert time_requirement["status"] == "DADO_NAO_CONFIRMADO"
+    assert carencia_requirement["status"] == "ATENDIDO"
+    assert points_rule["status"] == "DADOS_INSUFICIENTES"
+
+
+def test_vinculo_com_datas_invalidas_nao_gera_negativa_definitiva_de_carencia(tmp_path: Path) -> None:
+    db = Database(tmp_path / "vinculo-datas-invalidas.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com vínculo de data inválida",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', 'DATA-ILEGIVEL', '2010-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["carencia_meses"] == 0
+    assert result["carencia_tem_pendencias"] is True
+    assert result["tempo_tem_pendencias_documentais"] is True
+    assert any("datas inválidas" in warning for warning in result["avisos"])

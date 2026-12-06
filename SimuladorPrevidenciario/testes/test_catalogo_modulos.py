@@ -55,3 +55,12 @@ def test_planned_modules_have_deliverables_and_acceptance_criteria() -> None:
     for module in planned:
         assert module.deliverables
         assert module.acceptance_criteria
+
+
+def test_atividade_especial_reflete_o_motor_preliminar_ja_integrado() -> None:
+    module = get_module("especial")
+    assert module.status == "PARCIAL"
+    assert module.route == "calculos"
+    assert module.is_implemented
+    assert any("Motor preliminar" in item for item in module.deliverables)
+    assert any("RMI" in item for item in module.acceptance_criteria)

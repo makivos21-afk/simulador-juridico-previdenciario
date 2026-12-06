@@ -26,6 +26,8 @@ def _projection_base():
             "valor_centavos": 400000,
             "descartar": False,
             "valido": True,
+            "tipo_filiado": "EMPREGADO",
+            "inicio_vinculo": "2000-01-01",
         })
         factors[competence] = Decimal("1")
         if competence >= "2019-11":
@@ -316,3 +318,59 @@ def test_projecao_nao_aplica_conversao_especial_sem_confirmacao():
     assert result["dias_acrescidos_conversao_especial_historica"] == 0
     assert result["vinculos_especiais_com_conversao_confirmada"] == 0
 
+
+
+def test_projecao_mantem_carencia_pendente_e_expoe_bloqueio():
+    salaries, factors, minimums, ceilings = _projection_base()
+    # Mantém apenas 120 competências históricas revisadas; a integração
+    # informa que há outros salários/competências do CNIS ainda pendentes.
+    salaries = salaries[-120:]
+    result = simular_projecao(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="2000-01-01",
+        periodos_historicos=[{
+            "inicio": "2000-01-01", "fim": None, "categoria": "COMUM",
+            "especial_grau": None, "contar": True,
+        }],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=400000,
+        crescimento_real_anual_percentual=0,
+        horizonte_anos=5,
+        modalidade="FACULTATIVO_20",
+        carencia_tem_pendencias=True,
+    )
+    assert result["carencia_tem_pendencias"] is True
+    assert any("Carência pendente de conferência documental" in aviso for aviso in result["avisos"])
+    assert result["contribuicoes_futuras_persistidas"] is False
+    # O status pendente não deve virar uma negativa definitiva apenas porque
+    # a projeção começou com 120 competências aceitas no CNIS.
+    assert result["alternativas"]
+    assert all(item["data_dib_estimada"] >= "2031-01-01" for item in result["alternativas"])
+
+
+
+def test_projecao_preserva_pendencia_documental_de_tempo_em_todos_os_cenarios():
+    salaries, factors, minimums, ceilings = _projection_base()
+    result = simular_projecao(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="2000-01-01",
+        periodos_historicos=[],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=400000,
+        horizonte_anos=2,
+        tempo_tem_pendencias_documentais=True,
+    )
+
+    assert result["tempo_tem_pendencias_documentais"] is True
+    assert any("Tempo histórico pendente de conferência documental" in warning
+               for warning in result["avisos"])

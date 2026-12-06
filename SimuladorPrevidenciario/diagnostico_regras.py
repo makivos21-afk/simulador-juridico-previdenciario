@@ -18,10 +18,13 @@ from motor_calculo import (
     _add_calendar_months,
     _age_transition_art18,
     _d,
+    avaliar_carencia_direito_adquirido,
     _points_requirement,
     _progressive_age,
     _years_days,
     carencia_meses,
+    analisar_carencia_meses,
+    analisar_tempo_contribuicao,
     dias_contribuicao,
     idade_decimal,
     idade_em,
@@ -33,51 +36,48 @@ def _auditar_carencia_documental(
     salario_minimo_por_competencia: dict[str, int],
     ate: str,
 ) -> dict[str, Any]:
-    """Expõe as competências que compõem a contagem conservadora de carência.
+    """Expõe as competências que compõem a contagem legal de carência.
 
-    Replica os filtros de carencia_meses: salário válido, positivo, não
-    descartado, até a data-limite; competências desde 11/2019 também precisam
-    alcançar o salário mínimo cadastrado. Não presume contribuição em mês
-    sem lançamento e não transforma ausência de tabela em valor zero.
+    A auditoria usa o mesmo núcleo do motor para impedir divergência entre
+    diagnóstico e elegibilidade. Mantém totais, concomitância e motivos de
+    pendência por categoria, mínimo e confirmação de tempestividade.
     """
     limite_competencia = _d(ate).strftime("%Y-%m")
     totais: dict[str, int] = {}
     lancamentos_por_competencia: dict[str, int] = {}
     lancamentos_positivos = 0
-
     for salario in salarios:
         competencia = str(salario.competencia)
         valor = int(salario.valor_centavos)
         if (
-            not salario.valido
-            or salario.descartar
-            or competencia > limite_competencia
-            or valor <= 0
+            not salario.valido or salario.descartar
+            or competencia > limite_competencia or valor <= 0
         ):
             continue
         totais[competencia] = totais.get(competencia, 0) + valor
-        lancamentos_por_competencia[competencia] = (
-            lancamentos_por_competencia.get(competencia, 0) + 1
-        )
+        lancamentos_por_competencia[competencia] = lancamentos_por_competencia.get(competencia, 0) + 1
         lancamentos_positivos += 1
 
-    contadas: list[str] = []
-    abaixo_minimo: list[str] = []
-    sem_minimo: list[str] = []
-    for competencia, total in sorted(totais.items()):
-        if competencia >= "2019-11":
-            minimo = salario_minimo_por_competencia.get(competencia)
-            if minimo is None:
-                sem_minimo.append(competencia)
-                continue
-            if total < int(minimo):
-                abaixo_minimo.append(competencia)
-                continue
-        contadas.append(competencia)
-
+    apuracao = analisar_carencia_meses(
+        salarios, salario_minimo_por_competencia, ate
+    )
+    contadas = list(apuracao["competencias_validas"])
+    pendentes = list(apuracao["competencias_pendentes"])
+    abaixo_minimo = sorted({
+        item["competencia"]
+        for item in pendentes
+        if any(
+            "abaixo do mínimo" in motivo or "abaixo do salário mínimo" in motivo
+            for motivo in item["motivos"]
+        )
+    })
+    sem_minimo = sorted({
+        item["competencia"]
+        for item in pendentes
+        if any("salário mínimo oficial" in motivo for motivo in item["motivos"])
+    })
     concomitantes = sorted(
-        competencia
-        for competencia, quantidade in lancamentos_por_competencia.items()
+        competencia for competencia, quantidade in lancamentos_por_competencia.items()
         if quantidade > 1
     )
     return {
@@ -88,19 +88,25 @@ def _auditar_carencia_documental(
         "quantidade_competencias_contadas": len(contadas),
         "quantidade_competencias_abaixo_minimo": len(abaixo_minimo),
         "quantidade_competencias_sem_salario_minimo": len(sem_minimo),
+        "quantidade_competencias_pendentes_categoria": len(pendentes),
         "quantidade_competencias_concomitantes": len(concomitantes),
         "competencias_contadas": contadas,
         "competencias_abaixo_minimo": abaixo_minimo,
         "competencias_sem_salario_minimo": sem_minimo,
+        "competencias_pendentes_categoria": pendentes,
         "competencias_concomitantes": concomitantes,
         "observacao": (
-            "A lista reproduz a contagem conservadora do motor com os salários "
-            "válidos recebidos nesta análise. Competências sem lançamento não "
-            "são tratadas como ausência de contribuição; competências sem "
-            "salário mínimo cadastrado ou abaixo do mínimo não entram nesta "
-            "contagem. Lançamentos concomitantes formam uma única competência."
+            "A lista usa a mesma apuração legal do motor. Empregado, doméstico "
+            "e avulso com atividade iniciada antes de 14/11/2019 podem contar "
+            "competências até 11/2019 mesmo abaixo do mínimo; CI/facultativo "
+            "exigem mínimo e confirmação específica da tempestividade; desde "
+            "12/2019 aplica-se o mínimo mensal. Categoria ausente, salário "
+            "mínimo oficial ausente ou confirmação insuficiente mantêm a "
+            "competência pendente; competências sem lançamento não são tratadas como ausência de contribuição. "
+            "Lançamentos concomitantes formam uma só competência."
         ),
     }
+
 
 
 def diagnosticar_requisitos_regras(
@@ -112,6 +118,8 @@ def diagnosticar_requisitos_regras(
     regra_anual: Optional[dict[str, Any]],
     resultados: list[ResultadoRegra],
     converter_especial: bool=False,
+    carencia_tem_pendencias: bool=False,
+    tempo_tem_pendencias_documentais: bool=False,
 ) -> dict[str, Any]:
     """Retorna apurado, exigido e faltante para cada regra urbana já avaliada."""
     referencia = _d(data_referencia)
@@ -121,8 +129,24 @@ def diagnosticar_requisitos_regras(
         raise ValueError("Sexo deve ser M ou F para diagnosticar as regras gerais.")
 
     minimos = salario_minimo_por_competencia or {}
-    corte_reforma = REFORMA - timedelta(days=1)
-    tempo_dias = dias_contribuicao(periodos, data_referencia, converter_especial, sexo)
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
+    if not isinstance(tempo_tem_pendencias_documentais, bool):
+        raise ValueError("O indicador de pendências documentais de tempo deve ser booleano.")
+    corte_reforma = min(referencia, REFORMA - timedelta(days=1))
+    carencia_corte = (
+        date(2019, 10, 31)
+        if corte_reforma.year == 2019 and corte_reforma.month >= 11
+        else corte_reforma
+    )
+    tempo_analysis = analisar_tempo_contribuicao(
+        periodos, salarios, minimos, data_referencia,
+        converter_especial=converter_especial, sexo=sexo,
+    )
+    tempo_dias = int(tempo_analysis["dias"])
+    tempo_tem_pendencias = bool(
+        tempo_analysis["tem_pendencias"] or tempo_tem_pendencias_documentais
+    )
     tempo_anos = _years_days(tempo_dias)
     idade = idade_em(segurado.nascimento, data_referencia)
     idade_anos = idade_decimal(segurado.nascimento, data_referencia)
@@ -144,17 +168,43 @@ def diagnosticar_requisitos_regras(
     tempo_pre_dias = dias_contribuicao(anteriores, corte_reforma.isoformat(), converter_especial, sexo)
     tempo_pre = _years_days(tempo_pre_dias)
     carencia = carencia_meses(salarios, minimos, data_referencia)
-    carencia_pre = carencia_meses(salarios, minimos, "2019-10-31")
+    carencia_pre = carencia_meses(salarios, minimos, carencia_corte.isoformat())
     auditoria_carencia = _auditar_carencia_documental(salarios, minimos, data_referencia)
-    auditoria_carencia_pre = _auditar_carencia_documental(salarios, minimos, "2019-10-31")
+    auditoria_carencia_pre = _auditar_carencia_documental(
+        salarios, minimos, carencia_corte.isoformat()
+    )
     if auditoria_carencia["quantidade_competencias_contadas"] != carencia:
         raise AssertionError("A auditoria documental divergiu da contagem de carência do motor.")
     if auditoria_carencia_pre["quantidade_competencias_contadas"] != carencia_pre:
         raise AssertionError("A auditoria pré-reforma divergiu da contagem de carência do motor.")
 
     primeira = _d(segurado.primeira_filiacao) if segurado.primeira_filiacao else None
-    filiado_pre = bool(primeira and primeira < REFORMA)
-    filiado_pos = bool(primeira and primeira >= REFORMA)
+    filiado_pre = bool(primeira and primeira <= corte_reforma)
+    filiado_pos = bool(primeira and REFORMA <= primeira <= referencia)
+    carencia_art142_tempo = avaliar_carencia_direito_adquirido(
+        nascimento=segurado.nascimento,
+        primeira_filiacao=segurado.primeira_filiacao,
+        periodos=periodos,
+        salarios=salarios,
+        salario_minimo_por_competencia=minimos,
+        data_corte=corte_reforma.isoformat(),
+        tempo_minimo_anos=Decimal(30 if sexo == "F" else 35),
+        converter_especial=converter_especial,
+        sexo=sexo,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+    )
+    carencia_art142_idade = avaliar_carencia_direito_adquirido(
+        nascimento=segurado.nascimento,
+        primeira_filiacao=segurado.primeira_filiacao,
+        periodos=periodos,
+        salarios=salarios,
+        salario_minimo_por_competencia=minimos,
+        data_corte=corte_reforma.isoformat(),
+        idade_minima_anos=Decimal(60 if sexo == "F" else 65),
+        converter_especial=converter_especial,
+        sexo=sexo,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+    )
 
     tempo_minimo = Decimal(30 if sexo == "F" else 35)
     pontos_minimos = Decimal(
@@ -181,28 +231,78 @@ def diagnosticar_requisitos_regras(
             "faltante": faltante, "descricao": descricao, **extra,
         }
 
-    def tempo_req(nome: str, medido: Decimal, exigido: Decimal) -> dict[str, Any]:
+    def tempo_req(
+        nome: str,
+        medido: Decimal,
+        exigido: Decimal,
+        pendente: bool = True,
+    ) -> dict[str, Any]:
         falta = max(Decimal(0), exigido - medido)
+        status = (
+            "ATENDIDO" if falta == 0
+            else "DADO_NAO_CONFIRMADO" if pendente and tempo_tem_pendencias
+            else "PENDENTE"
+        )
+        descricao = (
+            f"{nome}: apurado {fmt(medido)} anos equivalentes; exigido {fmt(exigido)} anos."
+            + (f" Faltam {fmt(falta)} anos equivalentes." if falta else " Requisito atendido.")
+        )
+        if falta and pendente and tempo_tem_pendencias:
+            descricao += (
+                " Há competências pós-Reforma sem salário mínimo comprovado; a contagem atual "
+                "é um limite inferior e não conclua pela negativa antes de revisar remunerações e ajustes."
+            )
         return requisito(
             "TEMPO_CONTRIBUICAO", nome,
-            "ATENDIDO" if falta == 0 else "PENDENTE",
+            status,
             f"{fmt(medido)} anos equivalentes", f"{fmt(exigido)} anos",
             f"{fmt(falta)} anos equivalentes" if falta else None,
-            f"{nome}: apurado {fmt(medido)} anos equivalentes; exigido {fmt(exigido)}."
-            + (f" Faltam {fmt(falta)} anos equivalentes." if falta else " Requisito atendido."),
+            descricao,
+            motivo_pendencia=(
+                "revisão das competências salariais pós-Reforma"
+                if falta and pendente and tempo_tem_pendencias else None
+            ),
         )
 
-    def carencia_req(medida: int, limite: Optional[str] = None) -> dict[str, Any]:
-        falta = max(0, 180 - int(medida))
-        nome = "Carência conservadora" + (f" até {limite}" if limite else "")
+    def carencia_req(
+        medida: int,
+        limite: Optional[str] = None,
+        exigida: int = 180,
+        pendente: bool = False,
+        ano_implemento: Optional[int] = None,
+        art142: bool = False,
+    ) -> dict[str, Any]:
+        falta = max(0, int(exigida) - int(medida))
+        nome = (
+            "Carência progressiva (art. 142)"
+            if art142 else "Carência conservadora"
+        ) + (f" até {limite}" if limite else "")
+        status = (
+            "DADO_NAO_CONFIRMADO" if pendente and falta > 0
+            else "ATENDIDO" if falta == 0
+            else "PENDENTE"
+        )
+        descricao = (
+            f"{nome}: {int(medida)} de {int(exigida)} competências identificadas; "
+            + (f"faltam {falta}." if falta else " requisito atendido.")
+            + " A contagem usa lançamentos salariais revisados."
+        )
+        if ano_implemento is not None:
+            descricao += f" Ano de implementação conjunta dos requisitos: {ano_implemento}."
+        if pendente and falta > 0:
+            descricao += " Há competências/salários pendentes; não conclua pela negativa até revisar o CNIS."
         return requisito(
-            "CARENCIA", nome,
-            "ATENDIDO" if falta == 0 else "PENDENTE",
-            f"{int(medida)} competências", "180 competências",
+            "CARENCIA", nome, status,
+            f"{int(medida)} competências",
+            f"{int(exigida)} competências",
             f"{falta} competências" if falta else None,
-            f"{nome}: {int(medida)} de 180 competências identificadas; "
-            + (f"faltam {falta}." if falta else " Requisito atendido.")
-            + " A contagem usa lançamentos salariais revisados.",
+            descricao,
+            motivo_pendencia=(
+                "revisão de competências/salários pendentes"
+                if pendente and falta > 0 else None
+            ),
+            carencia_minima=int(exigida),
+            ano_requisitos_cumpridos=ano_implemento,
         )
 
     def idade_req(idade_minima: Decimal, marco: date, nome: str = "Idade mínima") -> dict[str, Any]:
@@ -258,13 +358,30 @@ def diagnosticar_requisitos_regras(
 
     def pontos_req(exigidos: Decimal) -> dict[str, Any]:
         falta = max(Decimal(0), exigidos - pontos)
+        status = (
+            "ATENDIDO" if falta == 0
+            else "DADO_NAO_CONFIRMADO" if tempo_tem_pendencias
+            else "PENDENTE"
+        )
+        descricao = (
+            f"Pontuação apurada: {fmt(pontos)}; exigida: {fmt(exigidos)}."
+            + (f" Faltam {fmt(falta)} pontos." if falta else " Requisito atendido.")
+        )
+        if falta and tempo_tem_pendencias:
+            descricao += (
+                " A pontuação usa o tempo confirmado; há competências pós-Reforma pendentes "
+                "de validação do piso, portanto a conclusão não é definitiva."
+            )
         return requisito(
             "PONTUACAO", "Pontuação (idade + tempo)",
-            "ATENDIDO" if falta == 0 else "PENDENTE",
+            status,
             f"{fmt(pontos)} pontos", f"{fmt(exigidos)} pontos",
             f"{fmt(falta)} pontos" if falta else None,
-            f"Pontuação apurada: {fmt(pontos)}; exigida: {fmt(exigidos)}."
-            + (f" Faltam {fmt(falta)} pontos." if falta else " Requisito atendido."),
+            descricao,
+            motivo_pendencia=(
+                "revisão das competências salariais pós-Reforma"
+                if falta and tempo_tem_pendencias else None
+            ),
         )
 
     def montar(nome: str, requisitos: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -294,26 +411,45 @@ def diagnosticar_requisitos_regras(
     afiliacao_pre = filiacao_req(True)
     diagnosticos = [
         montar("Direito adquirido — tempo de contribuição", [
-            tempo_req("Tempo até 12/11/2019", tempo_pre, tempo_minimo),
-            carencia_req(carencia_pre, "31/10/2019"),
+            tempo_req(
+                f"Tempo até {corte_reforma.strftime('%d/%m/%Y')}",
+                tempo_pre, tempo_minimo, pendente=False,
+            ),
+            carencia_req(
+                int(carencia_art142_tempo["carencia_meses"]),
+                str(carencia_art142_tempo["data_referencia_carencia"]),
+                exigida=int(carencia_art142_tempo["carencia_minima_meses"]),
+                pendente=carencia_art142_tempo["elegivel"] is None,
+                ano_implemento=carencia_art142_tempo["ano_requisitos_cumpridos"],
+                art142=bool(carencia_art142_tempo["art142_aplicavel"]),
+            ),
             afiliacao_pre,
         ]),
         montar("Direito adquirido — aposentadoria por idade", [
-            idade_req(Decimal(60 if sexo == "F" else 65), corte_reforma,
-                      "Idade em 12/11/2019"),
-            carencia_req(carencia_pre, "31/10/2019"),
+            idade_req(
+                Decimal(60 if sexo == "F" else 65), corte_reforma,
+                f"Idade em {corte_reforma.strftime('%d/%m/%Y')}",
+            ),
+            carencia_req(
+                int(carencia_art142_idade["carencia_meses"]),
+                str(carencia_art142_idade["data_referencia_carencia"]),
+                exigida=int(carencia_art142_idade["carencia_minima_meses"]),
+                pendente=carencia_art142_idade["elegivel"] is None,
+                ano_implemento=carencia_art142_idade["ano_requisitos_cumpridos"],
+                art142=bool(carencia_art142_idade["art142_aplicavel"]),
+            ),
             afiliacao_pre,
         ]),
         montar(f"Transição — pontos ({referencia.year})", [
             tempo_req("Tempo total", tempo_anos, tempo_minimo),
             pontos_req(pontos_minimos),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
         montar(f"Transição — idade mínima progressiva ({referencia.year})", [
             tempo_req("Tempo total", tempo_anos, tempo_minimo),
             idade_req(idade_progressiva, referencia),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
     ]
@@ -341,51 +477,69 @@ def diagnosticar_requisitos_regras(
             regra_janela,
             tempo_req("Tempo com pedágio de 50%", tempo_anos,
                       tempo_minimo + faltante_na_reforma * Decimal("0.5")),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
         montar("Transição — pedágio de 100%", [
             tempo_req("Tempo total com pedágio de 100%", tempo_anos,
                       tempo_minimo + faltante_na_reforma),
             idade_req(Decimal(57 if sexo == "F" else 60), referencia),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
         montar(f"Transição — aposentadoria por idade (art. 18, {referencia.year})", [
             idade_req(idade_art18, referencia),
             tempo_req("Tempo de contribuição", tempo_anos, Decimal(15)),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             afiliacao_pre,
         ]),
         montar("Regra permanente — aposentadoria urbana por idade (art. 19)", [
             idade_req(Decimal(62 if sexo == "F" else 65), referencia),
             tempo_req("Tempo de contribuição", tempo_anos, Decimal(15 if sexo == "F" else 20)),
-            carencia_req(carencia),
+            carencia_req(carencia, pendente=carencia_tem_pendencias),
             filiacao_req(False),
         ]),
     ]
     diagnosticos.extend(item for item in diagnostics_more if item is not None)
 
+    avisos_conversao_especial = []
+    if tempo_analysis.get("sobreposicoes_especial_graus_pendentes"):
+        avisos_conversao_especial.append(
+            "Conversão especial pendente: trechos concomitantes com graus diferentes "
+            "foram contados uma única vez sem multiplicador automático."
+        )
     return {
         "data_referencia": referencia.isoformat(),
+        "avisos": avisos_conversao_especial,
+        "tempo_tem_pendencias_documentais": bool(tempo_tem_pendencias_documentais),
         "resumo": {
+            "sobreposicoes_especial_graus_pendentes": tempo_analysis.get(
+                "sobreposicoes_especial_graus_pendentes", []
+            ),
             "tempo_dias": int(tempo_dias),
             "tempo_anos_equivalentes": fmt(tempo_anos),
+            "data_corte_direito_adquirido": corte_reforma.isoformat(),
             "tempo_dias_ate_12_11_2019": int(tempo_pre_dias),
             "tempo_anos_ate_12_11_2019": fmt(tempo_pre),
+            "tempo_dias_ate_corte_direito_adquirido": int(tempo_pre_dias),
+            "tempo_anos_ate_corte_direito_adquirido": fmt(tempo_pre),
             "idade_anos_meses_dias": list(idade),
             "idade_decimal": fmt(idade_anos),
             "pontos_atual": fmt(pontos),
             "carencia_conservadora_meses": int(carencia),
             "carencia_conservadora_ate_10_2019": int(carencia_pre),
+            "carencia_direito_adquirido_tempo": carencia_art142_tempo,
+            "carencia_direito_adquirido_idade": carencia_art142_idade,
             "primeira_filiacao_confirmada": primeira.isoformat() if primeira else None,
         },
         "regras": diagnosticos,
         "auditoria_carencia": auditoria_carencia,
         "auditoria_carencia_direito_adquirido": auditoria_carencia_pre,
         "observacao": (
-            "Diagnóstico calculado somente com vínculos e remunerações validados. "
-            "Não projeta contribuições futuras; data de idade mínima não é data "
-            "de aposentadoria. A RMI continua sujeita à homologação independente."
+            "Diagnóstico calculado com os registros efetivamente considerados pela prévia, "
+            "incluindo importações automáticas que passaram pelos bloqueios de segurança e dados revisados. "
+            "Categorias e competências pendentes ficam identificadas como dados não confirmados. "
+            "Não projeta contribuições futuras; data de idade mínima não é data de aposentadoria. "
+            "A RMI continua sujeita à homologação independente."
         ),
     }

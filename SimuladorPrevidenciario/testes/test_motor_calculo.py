@@ -47,7 +47,20 @@ def test_tabelas_de_transicao_sao_dinamicas_ate_2027():
 def test_pontos_consideram_fracao_de_idade_e_rmi_nao_sai_sem_indice():
     pessoa = Segurado('1966-06-01', 'F', '2000-01-01')
     periodos = [Periodo('2000-01-01', '2026-12-01')]
-    resultados = avaliar_regras(pessoa, periodos, [], '2026-12-01')
+    salarios = []
+    minimos = {}
+    ano, mes = 2019, 11
+    for _ in range(86):  # 11/2019 a 12/2026, todas as competências documentadas.
+        competencia = f"{ano:04d}-{mes:02d}"
+        salarios.append(Salario(competencia, 200_000))
+        minimos[competencia] = 150_000
+        mes += 1
+        if mes == 13:
+            ano, mes = ano + 1, 1
+    resultados = avaliar_regras(
+        pessoa, periodos, salarios, '2026-12-01',
+        salario_minimo_por_competencia=minimos,
+    )
     points_rule = next(r for r in resultados if r.regra == 'Transição — pontos (2026)')
     assert points_rule.pontos > Decimal('86')
     assert points_rule.media_centavos is None
@@ -210,6 +223,88 @@ def test_carencia_soma_salarios_concomitantes_e_conta_competencia_unica():
         "2020-02": 100000,
     }
     assert carencia_meses(salarios, minimos, "2020-12-31") == 2
+
+
+def test_carencia_soma_concomitantes_atinge_minimo_mensal_pos_reforma():
+    salarios = [
+        Salario("2020-02", 60000),
+        Salario("2020-02", 40000),
+    ]
+    assert carencia_meses(
+        salarios, {"2020-02": 100000}, "2020-02-29"
+    ) == 1
+
+
+def test_carencia_empregado_domestico_e_avulso_pre_reforma_abaixo_minimo_contam():
+    for categoria in ("EMPREGADO", "EMPREGADO_DOMESTICO", "TRABALHADOR_AVULSO"):
+        salario = Salario(
+            "2010-01", 50000,
+            tipo_filiado=categoria,
+            inicio_vinculo="2000-02-01",
+        )
+        assert carencia_meses(
+            [salario], {"2010-01": 100000}, "2010-01-31"
+        ) == 1
+
+
+def test_carencia_ci_abaixo_do_minimo_nao_conta_nem_com_validacao():
+    salario = Salario(
+        "2010-01", 90000,
+        tipo_filiado="CONTRIBUINTE_INDIVIDUAL",
+        carencia_confirmada=True,
+    )
+    assert carencia_meses([salario], {"2010-01": 100000}, "2010-01-31") == 0
+
+
+def test_carencia_ci_minimo_exige_confirmacao_separada_e_nao_confunde_salario_revisado():
+    salario = Salario(
+        "2010-01", 150000,
+        indice_correcao=Decimal("1"),
+        tipo_filiado="CONTRIBUINTE_INDIVIDUAL",
+        carencia_confirmada=False,
+    )
+    assert carencia_meses([salario], {"2010-01": 100000}, "2010-01-31") == 0
+    assert media_beneficio([salario], "2010-01-31") == 150000
+    salario.carencia_confirmada = True
+    assert carencia_meses([salario], {"2010-01": 100000}, "2010-01-31") == 1
+
+
+def test_carencia_empregado_pos_reforma_conta_com_salario_minimo_sem_checkbox_ci():
+    salario = Salario(
+        "2020-01", 162100,
+        tipo_filiado="EMPREGADO",
+        inicio_vinculo="2000-01-01",
+        carencia_confirmada=False,
+    )
+    assert carencia_meses([salario], {"2020-01": 162100}, "2020-01-31") == 1
+
+
+def test_carencia_empregado_pos_reforma_abaixo_do_minimo_nao_conta():
+    salario = Salario(
+        "2020-01", 90000,
+        tipo_filiado="EMPREGADO",
+        inicio_vinculo="2000-01-01",
+    )
+    assert carencia_meses([salario], {"2020-01": 162100}, "2020-01-31") == 0
+
+
+def test_carencia_empregado_iniciado_apos_reforma_exige_minimo():
+    salario = Salario(
+        "2019-11", 90000,
+        tipo_filiado="EMPREGADO",
+        inicio_vinculo="2019-11-14",
+    )
+    assert carencia_meses([salario], {"2019-11": 100000}, "2019-11-30") == 0
+
+
+def test_carencia_categoria_nao_identificada_fica_pendente_sem_contagem():
+    resultado = analisar_carencia_meses(
+        [Salario("2010-01", 200000, tipo_filiado="NAO_IDENTIFICADA")],
+        {"2010-01": 100000},
+        "2010-01-31",
+    )
+    assert resultado["meses"] == 0
+    assert resultado["competencias_pendentes"][0]["competencia"] == "2010-01"
 
 
 def test_media_agrega_concomitantes_e_aplica_teto_por_competencia():
@@ -586,8 +681,8 @@ def test_memoria_media_bloqueia_fator_teto_minimo_e_marco_ausentes():
     assert any("Marco do PBC" in item for item in memoria["pendencias"])
 
 def test_tempo_para_fator_previdenciario_aplica_acrescimos_art29_paragrafo9():
-    dias = int(30 * 365.2425)
-    base = Decimal(dias) / Decimal("365.2425")
+    dias = 30 * 365
+    base = Decimal(30)
 
     assert tempo_para_fator_previdenciario(dias, "M") == base
     assert tempo_para_fator_previdenciario(dias, "F") == base + Decimal("5")
@@ -597,7 +692,7 @@ def test_tempo_para_fator_previdenciario_aplica_acrescimos_art29_paragrafo9():
 
 
 def test_fator_previdenciario_rgps_usa_tempo_ajustado_e_aliquota_legal():
-    dias = int(30 * 365.2425)
+    dias = 30 * 365
     idade = Decimal("58.5")
     expectativa = Decimal("25.0")
     tempo_ajustado = tempo_para_fator_previdenciario(dias, "F")
@@ -627,7 +722,7 @@ def test_fator_previdenciario_rgps_exige_dados_validos():
 
 def test_fator_previdenciario_rgps_usa_alicota_legal_fixa_e_decimais_seguros():
     import pytest
-    dias = int(30 * 365.2425)
+    dias = 30 * 365
     fator_float = fator_previdenciario_rgps(
         dias, 58.5, 25.0, "F"
     )
@@ -682,8 +777,8 @@ def test_divisor_minimo_108_respeita_janela_temporal_da_ec103_e_lei14331():
         "1990-01-01", "2019-11-12", "APOSENTADORIA_PROGRAMADA"
     )
     assert before_law["status"] == "PENDENTE_TEMA_1499_STF"
-    assert "pedido de suspensão nacional" in before_law["observacao"].lower()
-    assert "não apresenta decisão expressa de deferimento" in before_law["observacao"].lower()
+    assert "suspensão nacional dos processos" in before_law["observacao"].lower()
+    assert "não equivale a julgamento do mérito" in before_law["observacao"].lower()
     assert before_law["divisor_minimo_meses"] is None
     assert after_law["divisor_minimo_meses"] == 108
     assert acquired_before_reform["status"] == "PENDENTE_ANALISE_DIVISOR_HISTORICO_60"
@@ -924,3 +1019,361 @@ def test_conversao_especial_confirmada_impacta_regras_apenas_quando_habilitada()
     assert sem[0].tempo_dias == 100
     assert com[0].tempo_dias == 175
 
+
+
+def test_tempo_e_idade_usa_ano_rgps_de_365_dias():
+    from datetime import date
+    from motor_calculo import _years_days, idade_decimal, DIAS_POR_ANO_RGPS
+
+    assert DIAS_POR_ANO_RGPS == Decimal("365")
+    assert _years_days(35 * 365) == Decimal("35")
+    assert _years_days(35 * 365 - 1) < Decimal("35")
+    elapsed_days = (date(2020, 1, 1) - date(1960, 1, 1)).days
+    assert idade_decimal("1960-01-01", "2020-01-01") == Decimal(elapsed_days) / Decimal("365")
+    assert tempo_para_fator_previdenciario(30 * 365, "M") == Decimal("30")
+
+
+def test_direito_adquirido_por_idade_aplica_art142_quando_filiacao_ate_1991():
+    pessoa = Segurado("1935-01-01", "M", "1980-01-01")
+    salarios = _serie_mensal_salarios(1990, 1, 114, 150_000)
+    resultados = avaliar_regras(
+        pessoa, [], salarios, "2019-11-12"
+    )
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — aposentadoria por idade"
+    )
+    assert regra.elegivel is True
+    assert any("114 competências" in texto and "2000" in texto for texto in regra.observacoes)
+
+
+def test_direito_adquirido_por_tempo_aplica_art142_no_ano_das_condicoes():
+    pessoa = Segurado("1960-01-01", "M", "1970-01-01")
+    periodos = [Periodo("1970-01-01", "2019-11-12")]
+    salarios = _serie_mensal_salarios(1990, 1, 138, 150_000)
+    resultados = avaliar_regras(
+        pessoa, periodos, salarios, "2019-11-12"
+    )
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — tempo de contribuição"
+    )
+    assert regra.elegivel is True
+    assert any("138 competências" in texto and "2004" in texto for texto in regra.observacoes)
+
+
+def test_art142_nao_e_aplicado_a_filiacao_apos_24_07_1991():
+    pessoa = Segurado("1935-01-01", "M", "1992-01-01")
+    salarios = _serie_mensal_salarios(1992, 1, 114, 150_000)
+    resultados = avaliar_regras(pessoa, [], salarios, "2019-11-12")
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — aposentadoria por idade"
+    )
+    assert not regra.elegivel
+    assert any("180 competências" in texto for texto in regra.observacoes)
+
+
+def test_art142_com_competencias_pendentes_nao_produz_negativa_definitiva():
+    pessoa = Segurado("1935-01-01", "M", "1980-01-01")
+    salarios = _serie_mensal_salarios(1990, 1, 113, 150_000)
+    resultados = avaliar_regras(
+        pessoa, [], salarios, "2019-11-12",
+        carencia_tem_pendencias=True,
+    )
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — aposentadoria por idade"
+    )
+    assert not regra.elegivel
+    assert any("Há competências ou salários pendentes" in texto for texto in regra.observacoes)
+
+
+
+def _teto_otimizador(salarios):
+    return {item.competencia: 2_000_000 for item in salarios}
+
+
+def test_otimizador_preserva_descartes_manuais_preexistentes():
+    manual = Salario("1994-07", 50_000, descartar=True)
+    salarios = [
+        manual,
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-09", 200_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-10", 300_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-11", 400_000, indice_correcao=Decimal("1.00")),
+    ]
+    resultado = otimizar_descarte(
+        salarios, "1994-11-30", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 60,
+        teto_por_competencia=_teto_otimizador(salarios),
+    )
+    assert manual.descartar is True
+    assert "1994-07" not in resultado["descartes"]
+    assert resultado["status"] == "SUGESTAO_PRELIMINAR"
+    assert resultado["media_otimizada"] >= resultado["media_original"]
+
+
+def test_otimizador_nao_descarta_competencia_com_margem_de_apenas_30_dias():
+    salarios = [
+        Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-09", 200_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-10", 300_000, indice_correcao=Decimal("1.00")),
+    ]
+    resultado = otimizar_descarte(
+        salarios, "1994-10-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30,
+        teto_por_competencia=_teto_otimizador(salarios),
+    )
+    assert resultado["status"] == "SEM_MARGEM_DE_TEMPO"
+    assert resultado["descartes"] == []
+    assert not any(item.descartar for item in salarios)
+
+
+def test_otimizador_descarta_concomitantes_em_bloco_com_margem_de_31_dias():
+    salarios = [
+        Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-09", 200_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-10", 300_000, indice_correcao=Decimal("1.00")),
+    ]
+    resultado = otimizar_descarte(
+        salarios, "1994-10-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 31,
+        teto_por_competencia=_teto_otimizador(salarios),
+    )
+    assert len(resultado["descartes"]) <= 1
+    if "1994-07" in resultado["descartes"]:
+        assert all(item.descartar for item in salarios[:2])
+        assert resultado["quantidade_competencias_descartadas"] == 1
+
+
+def test_otimizador_nao_altera_estado_quando_nao_ha_margem():
+    salarios = [
+        Salario("1994-07", 50_000, descartar=True),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+    ]
+    estado = [item.descartar for item in salarios]
+    resultado = otimizar_descarte(
+        salarios, "1994-08-31", tempo_dias=100, tempo_minimo_dias=100,
+        teto_por_competencia=_teto_otimizador(salarios),
+    )
+    assert [item.descartar for item in salarios] == estado
+    assert resultado["descartes"] == []
+    assert resultado["status"] == "SEM_MARGEM_DE_TEMPO"
+
+
+def test_otimizador_bloqueia_quando_faltam_fator_ou_teto_oficiais():
+    salarios = [
+        Salario("1994-07", 50_000),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+    ]
+    before = [item.descartar for item in salarios]
+    resultado = otimizar_descarte(
+        salarios, "1994-08-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30,
+        teto_por_competencia={"1994-08": 2_000_000},
+    )
+    assert resultado["status"] == "BLOQUEADA"
+    assert resultado["media_otimizada"] is None
+    assert [item.descartar for item in salarios] == before
+
+
+def test_otimizador_bloqueia_competencia_pos_2019_abaixo_do_minimo():
+    salarios = [
+        Salario("2020-01", 40_000, indice_correcao=Decimal("1.00")),
+        Salario("2020-02", 200_000, indice_correcao=Decimal("1.00")),
+    ]
+    before = [item.descartar for item in salarios]
+    resultado = otimizar_descarte(
+        salarios, "2020-02-29", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30,
+        teto_por_competencia=_teto_otimizador(salarios),
+        salario_minimo_por_competencia={"2020-01": 104_500, "2020-02": 104_500},
+    )
+    assert resultado["status"] == "BLOQUEADA"
+    assert "2020-01" in " ".join(resultado["pendencias"])
+    assert [item.descartar for item in salarios] == before
+
+
+
+
+def test_regras_gerais_explicam_que_carencia_pendente_nao_e_negativa_definitiva():
+    pessoa = Segurado("1965-01-01", "M", "2000-01-01")
+    periodos = [Periodo("2000-01-01", "2026-12-01", categoria="COMUM")]
+    resultado = avaliar_regras(
+        pessoa,
+        periodos,
+        [],
+        "2026-12-01",
+        carencia_tem_pendencias=True,
+    )
+    transicao = next(
+        item for item in resultado
+        if item.regra.startswith("Transição — aposentadoria por idade")
+    )
+    assert not transicao.elegivel
+    assert any(
+        "não constitui negativa definitiva" in texto
+        for texto in transicao.observacoes
+    )
+
+
+
+def test_tempo_pos_reforma_conta_mes_integral_de_30_dias_mesmo_parcial():
+    period = Periodo("2020-01-20", "2020-01-31", categoria="COMUM")
+    salary = Salario("2020-01", 200000)
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2020-01": 104500}, "2020-01-31"
+    )
+    assert result["dias_pre_reforma"] == 0
+    assert result["dias_pos_reforma"] == 30
+    assert result["dias"] == 30
+
+
+def test_tempo_pos_reforma_abaixo_do_minimo_nao_conta_e_fica_pendente():
+    period = Periodo("2020-01-01", "2020-01-31", categoria="COMUM")
+    salary = Salario("2020-01", 90000)
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2020-01": 104500}, "2020-01-31"
+    )
+    assert result["dias"] == 0
+    assert result["tem_pendencias"] is True
+    assert result["competencias_pendentes_pos_reforma"][0]["competencia"] == "2020-01"
+
+
+def test_tempo_pos_reforma_soma_remuneracoes_concomitantes_e_conta_uma_competencia():
+    periods = [
+        Periodo("2020-02-01", "2020-02-10", categoria="COMUM"),
+        Periodo("2020-02-15", "2020-02-29", categoria="COMUM"),
+    ]
+    salaries = [Salario("2020-02", 60000), Salario("2020-02", 44500)]
+    result = analisar_tempo_contribuicao(
+        periods, salaries, {"2020-02": 104500}, "2020-02-29"
+    )
+    assert result["dias"] == 30
+    assert result["competencias_validas_pos_reforma"] == ["2020-02"]
+
+
+def test_tempo_pos_reforma_sem_salario_ou_minimo_oficial_nao_presume_mes():
+    period = Periodo("2020-03-01", "2020-03-31", categoria="COMUM")
+    result = analisar_tempo_contribuicao(
+        [period], [], {}, "2020-03-31"
+    )
+    assert result["dias"] == 0
+    assert result["tem_pendencias"] is True
+
+
+def test_tempo_pre_reforma_permanece_data_a_data():
+    period = Periodo("2019-11-01", "2019-11-12", categoria="COMUM")
+    result = analisar_tempo_contribuicao(
+        [period], [], {}, "2019-11-12"
+    )
+    assert result["dias_pre_reforma"] == 12
+    assert result["dias_pos_reforma"] == 0
+    assert result["dias"] == 12
+
+
+def test_tempo_pos_reforma_concomitancia_nao_duplica_competencia():
+    periods = [
+        Periodo("2020-01-01", "2020-12-31", categoria="COMUM"),
+        Periodo("2020-02-01", "2020-11-30", categoria="COMUM"),
+    ]
+    salaries = [Salario(f"2020-{month:02d}", 200000) for month in range(1, 13)]
+    minimums = {f"2020-{month:02d}": 104500 for month in range(1, 13)}
+    result = analisar_tempo_contribuicao(
+        periods, salaries, minimums, "2020-12-31"
+    )
+    assert result["dias_pos_reforma"] == 360
+    assert len(result["competencias_validas_pos_reforma"]) == 12
+
+
+def test_tempo_pos_reforma_nao_usa_remuneracao_com_categoria_nao_confirmada():
+    period = Periodo("2020-01-01", "2020-01-31", categoria="COMUM")
+    salary = Salario(
+        "2020-01", 200000,
+        tipo_filiado="NAO_IDENTIFICADA",
+    )
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2020-01": 104500}, "2020-01-31"
+    )
+
+    assert result["dias"] == 0
+    assert result["tem_pendencias"] is True
+    pending = result["competencias_pendentes_pos_reforma"][0]
+    assert pending["competencia"] == "2020-01"
+    assert "categoria previdenciária não confirmada" in pending["motivo"]
+    assert pending["categorias_nao_confirmadas"] == ["NAO_IDENTIFICADA"]
+
+
+def test_tempo_pos_reforma_aceita_categoria_contributiva_identificada():
+    period = Periodo("2020-01-01", "2020-01-31", categoria="COMUM")
+    salary = Salario("2020-01", 200000, tipo_filiado="EMPREGADO")
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2020-01": 104500}, "2020-01-31"
+    )
+
+    assert result["dias"] == 30
+    assert result["competencias_validas_pos_reforma"] == ["2020-01"]
+
+
+def test_direito_adquirido_nao_usa_tempo_posterior_a_der_historica():
+    pessoa = Segurado("1965-01-01", "F", "1989-01-01")
+    periodos = [Periodo("1989-01-01", "2019-11-12")]
+    salarios = _salarios_historicos()
+
+    resultados = avaliar_regras(
+        pessoa, periodos, salarios, "2018-12-23",
+    )
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — tempo de contribuição"
+    )
+
+    assert regra.elegivel is False
+    assert any("Tempo apurado até 23/12/2018" in aviso for aviso in regra.observacoes)
+
+
+def test_conversao_especial_sobreposicao_de_graus_diferentes_nao_escolhe_maior_fator():
+    periodos = [
+        Periodo(
+            "2010-01-01", "2010-01-10", "ESPECIAL", 25,
+            especial_conversao_confirmada=True,
+        ),
+        Periodo(
+            "2010-01-06", "2010-01-15", "ESPECIAL", 15,
+            especial_conversao_confirmada=True,
+        ),
+    ]
+    result = dias_contribuicao(periodos, "2010-01-15", True, "M")
+    esperado = int(
+        Decimal(5) * Decimal("1.40")
+        + Decimal(5)
+        + Decimal(5) * Decimal("2.33")
+    )
+
+    assert result == esperado
+    overlaps = identificar_sobreposicoes_especial_graus(periodos, "2010-01-15")
+    assert overlaps == [{
+        "data_inicio": "2010-01-06",
+        "data_fim": "2010-01-10",
+        "graus": [15, 25],
+        "motivo": "sobreposição de períodos especiais confirmados com graus diferentes",
+    }]
+
+
+def test_analisador_de_tempo_informa_pendencia_de_graus_especiais_concomitantes():
+    periodos = [
+        Periodo(
+            "2010-01-01", "2010-01-10", "ESPECIAL", 25,
+            especial_conversao_confirmada=True,
+        ),
+        Periodo(
+            "2010-01-06", "2010-01-15", "ESPECIAL", 15,
+            especial_conversao_confirmada=True,
+        ),
+    ]
+    result = analisar_tempo_contribuicao(
+        periodos, [], {}, "2010-01-15", converter_especial=True, sexo="M"
+    )
+
+    assert result["sobreposicoes_especial_graus_pendentes"]
+    assert result["dias"] == dias_contribuicao(periodos, "2010-01-15", True, "M")

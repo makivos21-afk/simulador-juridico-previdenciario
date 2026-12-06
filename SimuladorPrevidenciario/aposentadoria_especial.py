@@ -11,9 +11,11 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Iterable
 
+from motor_calculo import DIAS_POR_ANO_RGPS
+
 DATA_ENTRADA_EC103 = date(2019, 11, 13)
 DATA_CORTE_DIREITO_ADQUIRIDO = date(2019, 11, 12)
-DIAS_POR_ANO = Decimal("365.2425")
+DIAS_POR_ANO = DIAS_POR_ANO_RGPS
 CARÊNCIA_ESPECIAL = 180
 DATA_LIMITE_ART142 = date(1991, 7, 24)
 TABELA_CARENCIA_ART142 = {

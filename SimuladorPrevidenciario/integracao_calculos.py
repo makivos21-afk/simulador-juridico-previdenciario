@@ -24,9 +24,12 @@ from motor_calculo import (
     avaliar_divisor_minimo_108,
     avaliar_divisor_historico_60,
     carencia_meses,
+    analisar_carencia_meses,
+    analisar_tempo_contribuicao,
     dias_contribuicao,
     fim_mes_anterior,
     idade_em,
+    _years_days,
 )
 
 CATEGORIAS_URBANAS_GERAIS = {"COMUM", "RECOLHIMENTO"}
@@ -944,6 +947,10 @@ def _auto_cnis_indicators_allow_preview(
 def _audit_finding_blocks_preview(finding: dict[str, Any]) -> bool:
     """Aplica o bloqueio por escopo; para indicadores, respeita o catálogo."""
     code = str(finding.get("codigo") or "").upper()
+    if code == "POSSIVEL_REMUNERACAO_DUPLICADA":
+        # Não some duas vezes um possível lançamento repetido na prévia.
+        # O bloqueio é restrito à competência salarial, não ao vínculo.
+        return True
     if code.startswith("INDICADOR_CNIS_"):
         indicator = str(finding.get("indicador") or "")
         metadata = interpretar_indicador_cnis(
@@ -1281,8 +1288,25 @@ def analisar_cliente(
     audit_blocked_link_ids: set[int] = set()
     audit_blocked_salary_ids: set[int] = set()
     audit_blocked_sequences: set[int] = set()
+    audit_blocked_salary_competences: set[tuple[int, str]] = set()
+    audit_blocked_salary_sequence_competences: set[tuple[int, str]] = set()
     for finding in cnis_audit:
         if not _audit_finding_blocks_preview(finding):
+            continue
+        finding_code = str(finding.get("codigo") or "")
+        if finding_code in {
+            "POSSIVEL_REMUNERACAO_DUPLICADA",
+            "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
+        }:
+            competence = str(finding.get("competencia") or "")
+            if competence and finding.get("vinculo_id") is not None:
+                audit_blocked_salary_competences.add(
+                    (int(finding["vinculo_id"]), competence)
+                )
+            elif competence and finding.get("sequencia_cnis") is not None:
+                audit_blocked_salary_sequence_competences.add(
+                    (int(finding["sequencia_cnis"]), competence)
+                )
             continue
         if finding.get("remuneracao_id") is not None:
             audit_blocked_salary_ids.add(int(finding["remuneracao_id"]))
@@ -1311,6 +1335,7 @@ def analisar_cliente(
 
     first_dates: list[str] = []
     confirmed_first_dates: list[str] = []
+    audit_blocked_first_dates: list[str] = []
     selected_link_ids: set[int] = set()
     periods: list[Periodo] = []
     excluded_links = 0
@@ -1332,6 +1357,18 @@ def analisar_cliente(
         if audit_blocked:
             if _json_observation(row).get("documento_cnis_id"):
                 automatic_links_blocked += 1
+            # Um vínculo bloqueado por auditoria continua sendo uma pista de
+            # histórico anterior. Não pode desaparecer e fazer um vínculo
+            # posterior parecer a primeira filiação confirmada.
+            blocked_start = row.get("data_inicio")
+            if blocked_start and str(row.get("categoria") or "").upper() != "BENEFICIO":
+                try:
+                    normalized_blocked_start = date.fromisoformat(str(blocked_start)).isoformat()
+                except (TypeError, ValueError):
+                    pass
+                else:
+                    first_dates.append(normalized_blocked_start)
+                    audit_blocked_first_dates.append(normalized_blocked_start)
             continue
         is_imported_pending = (
             modo_automatico
@@ -1462,11 +1499,16 @@ def analisar_cliente(
     # Competência salarial, mesmo revisada, não comprova a data da primeira
     # filiação. Competências anteriores ao primeiro vínculo são indícios de
     # histórico anterior ainda não reconciliado e também bloqueiam a confirmação.
+    blocked_earlier_first_affiliation = bool(
+        earliest_confirmed_link
+        and any(item < earliest_confirmed_link for item in audit_blocked_first_dates)
+    )
     if (
         first_affiliation
         and earliest_confirmed_link
         and earliest_confirmed_link == first_affiliation
         and not salary_competencies_before_first_link
+        and not blocked_earlier_first_affiliation
     ):
         confirmed_first_affiliation = earliest_confirmed_link
     else:
@@ -1479,6 +1521,14 @@ def analisar_cliente(
         and r.get("competencia")
         for r in all_salaries
     )
+    if blocked_earlier_first_affiliation:
+        blocked_examples = ", ".join(sorted(set(audit_blocked_first_dates))[:6])
+        warnings.append(
+            "Há vínculo CNIS mais antigo com data inicial "
+            + blocked_examples
+            + " bloqueado por baixa confiança, indicador ou inconsistência. "
+            "Esse registro impede confirmar automaticamente a primeira filiação até revisão documental."
+        )
     if first_affiliation:
         warnings.append(f"Primeira filiação extraída dos registros: {first_affiliation}. Confira se o CNIS/documentos anteriores estão completos.")
         if not confirmed_first_affiliation:
@@ -1519,13 +1569,24 @@ def analisar_cliente(
     missing_salary_values = 0
     automatic_salaries_included = 0
     automatic_salaries_blocked = 0
+    salaries_outside_link_period = 0
     for row in all_salaries:
         salary_link_id = int(row["vinculo_id"]) if row.get("vinculo_id") is not None else None
         salary_sequence = _cnis_sequence(row)
+        salary_competence = str(row.get("competencia") or "")
         audit_blocked = modo_automatico and (
             int(row.get("id") or 0) in audit_blocked_salary_ids
             or (salary_link_id is not None and salary_link_id in audit_blocked_link_ids)
             or (salary_sequence is not None and salary_sequence in audit_blocked_sequences)
+            or (
+                salary_link_id is not None
+                and (salary_link_id, salary_competence) in audit_blocked_salary_competences
+            )
+            or (
+                salary_sequence is not None
+                and (salary_sequence, salary_competence)
+                in audit_blocked_salary_sequence_competences
+            )
         )
         if audit_blocked:
             if not row.get("descartar") and _json_observation(row).get("documento_cnis_id"):
@@ -1562,6 +1623,40 @@ def analisar_cliente(
         link_id = row.get("vinculo_id")
         if link_id is not None and int(link_id) not in selected_link_ids and int(link_id) not in automatic_link_ids:
             continue
+        if link_id is not None:
+            linked_period = links_by_id_for_preview.get(int(link_id)) or {}
+            try:
+                salary_month_start = date.fromisoformat(salary_competence + "-01")
+                next_month = (
+                    date(salary_month_start.year + 1, 1, 1)
+                    if salary_month_start.month == 12
+                    else date(salary_month_start.year, salary_month_start.month + 1, 1)
+                )
+                salary_month_end = next_month - timedelta(days=1)
+                link_start = date.fromisoformat(str(linked_period.get("data_inicio") or ""))
+                link_end = (
+                    date.fromisoformat(str(linked_period.get("data_fim")))
+                    if linked_period.get("data_fim") else None
+                )
+            except (TypeError, ValueError):
+                salary_month_start = None
+                salary_month_end = None
+                link_start = None
+                link_end = None
+            if (
+                salary_month_start is None
+                or link_start is None
+                or salary_month_end < link_start
+                or (link_end is not None and salary_month_start > link_end)
+            ):
+                salaries_outside_link_period += 1
+                if (
+                    modo_automatico
+                    and _json_observation(row).get("documento_cnis_id")
+                    and (is_auto_salary or row.get("status_validacao") == "REVISADO")
+                ):
+                    automatic_salaries_blocked += 1
+                continue
 
         # Conta a ausência mesmo quando o registro ainda está pendente de revisão.
         # A marcação REVISADO, por si só, nunca transforma salário ausente em zero válido.
@@ -1577,6 +1672,15 @@ def analisar_cliente(
         if salary_missing:
             continue
 
+        linked_salary = (
+            links_by_id_for_preview.get(int(salary_link_id))
+            if salary_link_id is not None else None
+        ) or {}
+        salary_category = (
+            row.get("categoria_contribuicao")
+            or linked_salary.get("tipo_filiado")
+            or "NAO_IDENTIFICADA"
+        )
         salaries.append(Salario(
             competencia=row["competencia"],
             valor_centavos=int(row["valor_centavos"]),
@@ -1584,10 +1688,18 @@ def analisar_cliente(
             descartar=False,
             valido=True,
             observacao=row.get("observacoes") or "",
+            tipo_filiado=str(salary_category),
+            inicio_vinculo=linked_salary.get("data_inicio"),
+            carencia_confirmada=bool(row.get("carencia_confirmada")),
         ))
         if is_auto_salary:
             automatic_salaries_included += 1
 
+    if salaries_outside_link_period:
+        warnings.append(
+            f"{salaries_outside_link_period} remuneração(ões) têm competência fora do período do vínculo associado "
+            "e foram bloqueadas até conferência/reassociação."
+        )
     if pending_salaries:
         warnings.append(f"{pending_salaries} competência(s) não revisada(s) foram excluídas da prévia de carência e salário.")
     if excluded_salaries:
@@ -1636,10 +1748,119 @@ def analisar_cliente(
         )
     segurado = Segurado(client["data_nascimento"], client["sexo"], confirmed_first_affiliation)
     age = idade_em(client["data_nascimento"], referencia)
-    days_without_special_conversion = dias_contribuicao(periods, referencia)
-    days = dias_contribuicao(periods, referencia, True, client["sexo"])
+    tempo_comum = analisar_tempo_contribuicao(
+        periods, salaries, minimums, referencia,
+        converter_especial=False, sexo=client["sexo"],
+    )
+    tempo_com_conversao = analisar_tempo_contribuicao(
+        periods, salaries, minimums, referencia,
+        converter_especial=True, sexo=client["sexo"],
+    )
+    days_without_special_conversion = int(tempo_comum["dias"])
+    days = int(tempo_com_conversao["dias"])
     days_added_by_special_conversion = days - days_without_special_conversion
-    months = carencia_meses(salaries, minimums, referencia)
+    sobreposicoes_especial_graus_pendentes = list(
+        tempo_com_conversao.get("sobreposicoes_especial_graus_pendentes") or []
+    )
+    if sobreposicoes_especial_graus_pendentes:
+        warnings.append(
+            f"{len(sobreposicoes_especial_graus_pendentes)} trecho(s) com graus especiais diferentes "
+            "se sobrepõem. O(s) dia(s) concomitante(s) foi/foram contado(s) uma única vez, sem fator "
+            "automático de conversão, até revisão profissional."
+        )
+    tempo_competencias_pendentes = list(
+        tempo_com_conversao["competencias_pendentes_pos_reforma"]
+    )
+    tempo_has_pending = bool(tempo_competencias_pendentes)
+    if tempo_has_pending:
+        exemplos_tempo = ", ".join(
+            item["competencia"] for item in tempo_competencias_pendentes[:8]
+        )
+        warnings.append(
+            f"{len(tempo_competencias_pendentes)} competência(s) pós-EC103 não foram contadas como tempo "
+            f"porque faltou comprovação de remuneração igual ao mínimo ({exemplos_tempo}). "
+            "Analise complementação, agrupamento ou utilização de excedente; não há ajuste automático."
+        )
+    carencia_analysis = analisar_carencia_meses(salaries, minimums, referencia)
+    months = int(carencia_analysis["meses"])
+    carencia_category_pending = list(carencia_analysis["competencias_pendentes"])
+    if carencia_category_pending:
+        examples = ", ".join(
+            str(item["competencia"]) for item in carencia_category_pending[:8]
+        )
+        warnings.append(
+            f"{len(carencia_category_pending)} competência(s) não foram contadas na carência "
+            f"por categoria, mínimo ou tempestividade ainda não confirmados ({examples}). "
+            "A remuneração revisada permanece disponível para a média, sem ser presumida como carência."
+        )
+    included_link_ids_for_carency = selected_link_ids | automatic_link_ids
+    carencia_gap_findings = [
+        dict(finding)
+        for finding in cnis_audit
+        if finding.get("codigo") == "LACUNA_COMPETENCIAS_REMUNERACAO"
+        and finding.get("vinculo_id") is not None
+        and int(finding["vinculo_id"]) in included_link_ids_for_carency
+    ]
+    if carencia_gap_findings:
+        warnings.append(
+            f"{len(carencia_gap_findings)} lacuna(s) de remuneração foram identificadas "
+            "entre competências com salário no(s) vínculo(s) incluído(s). "
+            "As competências sem lançamento não foram contadas nem presumidas como ausência definitiva; "
+            "confira CNIS, afastamentos e documentos."
+        )
+    salary_link_ids = {
+        int(row["vinculo_id"])
+        for row in all_salaries
+        if row.get("vinculo_id") is not None
+    }
+    carencia_vinculos_sem_remuneracoes = []
+    for link_id in sorted(included_link_ids_for_carency):
+        if link_id in salary_link_ids:
+            continue
+        linked = links_by_id_for_preview.get(link_id) or {}
+        try:
+            link_start = date.fromisoformat(str(linked.get("data_inicio") or ""))
+            link_end = (
+                date.fromisoformat(str(linked.get("data_fim")))
+                if linked.get("data_fim") else None
+            )
+        except (TypeError, ValueError):
+            continue
+        if link_start > date.fromisoformat(referencia):
+            continue
+        if link_end is not None and link_end < link_start:
+            continue
+        carencia_vinculos_sem_remuneracoes.append({
+            "vinculo_id": link_id,
+            "data_inicio": link_start.isoformat(),
+            "data_fim": link_end.isoformat() if link_end else None,
+            "tipo_filiado": linked.get("tipo_filiado"),
+            "categoria": linked.get("categoria"),
+        })
+    if carencia_vinculos_sem_remuneracoes:
+        warnings.append(
+            f"{len(carencia_vinculos_sem_remuneracoes)} vínculo(s) selecionado(s) e revisado(s) "
+            "não possuem lançamentos de remuneração associados. Nenhuma competência foi presumida; "
+            "a carência permanece pendente de conferência do CNIS, CTPS, holerites ou outros documentos."
+        )
+    tempo_documentos_tem_pendencias = bool(
+        pending_links or automatic_links_blocked or invalid_periods
+        or pending_salaries or automatic_salaries_blocked
+        or salaries_outside_link_period
+    )
+    if tempo_documentos_tem_pendencias:
+        warnings.append(
+            "Tempo de contribuição pendente de revisão: há vínculo(s) selecionado(s) "
+            "ainda não revisados, bloqueados ou com datas inválidas. Não entraram no "
+            "tempo confirmado; não conclua pela negativa até revisar esses períodos."
+        )
+    carencia_has_pending = bool(
+        pending_links or invalid_periods or pending_salaries
+        or automatic_salaries_blocked or automatic_links_blocked
+        or missing_salary_values or salaries_outside_link_period
+        or carencia_category_pending or carencia_gap_findings
+        or carencia_vinculos_sem_remuneracoes or tempo_has_pending
+    )
     special_periods: list[PeriodoEspecial] = []
     invalid_special_periods = 0
     for special_row in all_links:
@@ -1715,9 +1936,7 @@ def analisar_cliente(
             carencia_meses_por_ano=special_carency_by_year,
             # Não concluir ausência de carência enquanto houver salários/competências
             # pendentes, sem valor ou bloqueados que possam alterar a contagem.
-            carencia_tem_pendencias=bool(
-                pending_salaries or automatic_salaries_blocked or missing_salary_values
-            ),
+            carencia_tem_pendencias=carencia_has_pending,
         )
     except (TypeError, ValueError) as exc:
         special_retirement = {
@@ -1778,10 +1997,14 @@ def analisar_cliente(
         piso_beneficio_centavos=piso_beneficio,
         teto_beneficio_centavos=teto_beneficio,
         converter_especial=True,
+        carencia_tem_pendencias=carencia_has_pending,
+        tempo_tem_pendencias_documentais=tempo_documentos_tem_pendencias,
     )
     diagnostico_requisitos = diagnosticar_requisitos_regras(
         segurado, periods, salaries, referencia, minimums, annual_rule, rules,
         converter_especial=True,
+        carencia_tem_pendencias=carencia_has_pending,
+        tempo_tem_pendencias_documentais=tempo_documentos_tem_pendencias,
     )
     # Não deixar um valor interno do motor escapar para a prévia/histórico.
     # Cada regra mantém seus requisitos, média técnica e observações, mas a RMI
@@ -1905,16 +2128,22 @@ def analisar_cliente(
         "idade": age,
         "tempo_dias": days,
         "tempo_dias_sem_conversao_especial": days_without_special_conversion,
+        "tempo_dias_pre_reforma": tempo_com_conversao["dias_pre_reforma"],
+        "tempo_dias_pos_reforma": tempo_com_conversao["dias_pos_reforma"],
+        "tempo_competencias_pos_reforma_validas": tempo_com_conversao["competencias_validas_pos_reforma"],
+        "tempo_competencias_pos_reforma_pendentes": tempo_competencias_pendentes,
         "dias_acrescidos_conversao_especial": days_added_by_special_conversion,
+        "sobreposicoes_especial_graus_pendentes": sobreposicoes_especial_graus_pendentes,
         "vinculos_especiais_com_conversao_confirmada": special_conversion_selected,
         "vinculos_especiais_sem_conversao_confirmada": special_conversion_unconfirmed,
-        "tempo_anos_decimal": Decimal(days) / Decimal("365.2425"),
+        "tempo_anos_decimal": _years_days(days),
         "carencia_meses": months,
         "vinculos_selecionados": len(periods),
         "vinculos_pendentes": pending_links,
         "remuneracoes_revisadas": len(salaries),
         "competencias_pendentes_revisao": pending_salaries,
         "competencias_sem_salario_identificado": missing_salary_values,
+        "remuneracoes_fora_do_periodo_vinculo": salaries_outside_link_period,
         "competencias_excluidas": excluded_salaries,
         "fatores_correcao_disponiveis": len(correction_factors),
         "fatores_correcao_ausentes": missing_correction_factors,
@@ -1944,6 +2173,11 @@ def analisar_cliente(
         "vinculos_cnis_bloqueados": automatic_links_blocked,
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
+        "carencia_tem_pendencias": carencia_has_pending,
+        "tempo_tem_pendencias_documentais": tempo_documentos_tem_pendencias,
+        "carencia_competencias_pendentes_categoria": carencia_category_pending,
+        "carencia_lacunas_cnis_pendentes": carencia_gap_findings,
+        "carencia_vinculos_sem_remuneracoes": carencia_vinculos_sem_remuneracoes,
     }
     if cenario_metadata:
         resultado["cenario_acerto"] = {
@@ -1962,6 +2196,10 @@ def analisar_cliente(
         resultado["base_projecao"] = {
             "nascimento": client["data_nascimento"],
             "sexo": client["sexo"],
+            "carencia_tem_pendencias": carencia_has_pending,
+            "tempo_tem_pendencias_documentais": tempo_documentos_tem_pendencias,
+            "carencia_competencias_pendentes_categoria": carencia_category_pending,
+        "carencia_lacunas_cnis_pendentes": carencia_gap_findings,
             "primeira_filiacao_confirmada": confirmed_first_affiliation,
             "periodos": [
                 {
@@ -1981,6 +2219,9 @@ def analisar_cliente(
                     "valor_centavos": int(item.valor_centavos),
                     "descartar": bool(item.descartar),
                     "valido": bool(item.valido),
+                    "tipo_filiado": item.tipo_filiado,
+                    "inicio_vinculo": item.inicio_vinculo,
+                    "carencia_confirmada": bool(item.carencia_confirmada),
                 }
                 for item in salaries
             ],

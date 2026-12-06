@@ -30,7 +30,7 @@ from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, ex
 from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
-from motor_calculo import VERSAO_MOTOR
+from motor_calculo import VERSAO_MOTOR, _years_days
 from projecao_previdenciaria import projetar_aposentadoria_cliente
 from gerador_pdf import gerar_relatorio_previdenciario, gerar_relatorio_comparacao_cenarios, gerar_relatorio_auditoria_cnis
 from restauracao_backup import restaurar_backup
@@ -2609,7 +2609,8 @@ class PrevidenciarioApp:
             {"key": "data_pagamento", "label": "Data de pagamento", "hint": "Formato brasileiro DD/MM/AAAA, se disponível."},
             {"key": "valor_contribuicao", "label": "Valor da contribuição", "hint": "Ex.: 165,00"},
             {"key": "aliquota_percentual", "label": "Alíquota (%)", "hint": "Ex.: 5, 11 ou 20. A alíquota válida depende da categoria e da competência."},
-            {"key": "categoria_contribuicao", "label": "Categoria do recolhimento", "type": "combo", "values": ["", "CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "MEI", "EMPREGADO", "DOMESTICO", "AVULSO", "SEGURADO_ESPECIAL", "NAO_IDENTIFICADA"]},
+            {"key": "categoria_contribuicao", "label": "Categoria do recolhimento", "type": "combo", "values": ["", "CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "MEI", "EMPREGADO", "DOMESTICO", "AVULSO", "SEGURADO_ESPECIAL", "SEGURADO_ESPECIAL_FACULTATIVO", "NAO_IDENTIFICADA"]},
+            {"key": "carencia_confirmada", "label": "Confirmar uso desta contribuição na carência", "type": "check", "check_text": "Conferi a tempestividade do primeiro recolhimento e a regularidade aplicável (art. 27, II, Lei 8.213/91)", "hint": "Validação separada da revisão do valor. Necessária para CI/facultativo e segurado especial que recolhe facultativamente. Marque somente após conferir datas de pagamento, primeira contribuição sem atraso e regularidade das competências."},
             {"key": "plano_contribuicao", "label": "Plano de contribuição", "type": "combo", "values": ["", "NORMAL_20", "SIMPLIFICADO_11", "BAIXA_RENDA_5", "OUTRO_OU_NAO_IDENTIFICADO"]},
             {"key": "salario_contribuicao", "label": "Salário de contribuição", "hint": "Ex.: 1.500,00"},
             {"key": "indicador_cnis", "label": "Indicadores CNIS"},
@@ -2618,6 +2619,7 @@ class PrevidenciarioApp:
             {"key": "observacoes", "label": "Observações", "type": "text"},
         ]
         form_initial = dict(initial or {"tipo_lancamento": "REMUNERACAO"})
+        form_initial["carencia_confirmada"] = bool(form_initial.get("carencia_confirmada"))
         if form_initial.get("data_pagamento"):
             form_initial["data_pagamento"] = formatar_data_br(form_initial["data_pagamento"], "")
         form_initial["vinculo_opcao"] = selected_option
@@ -2660,13 +2662,14 @@ class PrevidenciarioApp:
                        (cliente_id, vinculo_id, competencia, valor_centavos, indicador_cnis, origem,
                         status_validacao, descartar, salario_contribuicao_ausente, observacoes,
                         criado_em, atualizado_em, data_pagamento, valor_contribuicao_centavos, tipo_lancamento,
-                        aliquota_bps, categoria_contribuicao, plano_contribuicao)
-                       VALUES (?, ?, ?, ?, ?, 'MANUAL', 'PENDENTE_CONFERENCIA', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        aliquota_bps, categoria_contribuicao, plano_contribuicao, carencia_confirmada)
+                       VALUES (?, ?, ?, ?, ?, 'MANUAL', 'PENDENTE_CONFERENCIA', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (self.selected_client_id, vinculo_id, comp, salary, str(data.get("indicador_cnis", "")).strip() or None,
                      int(bool(data.get("descartar"))), str(data.get("observacoes", "")).strip() or None,
                      now, now, payment, contribution, str(data.get("tipo_lancamento", "REMUNERACAO")),
                      aliquota_bps, str(data.get("categoria_contribuicao", "")).strip() or None,
-                     str(data.get("plano_contribuicao", "")).strip() or None),
+                     str(data.get("plano_contribuicao", "")).strip() or None,
+                     int(bool(data.get("carencia_confirmada")))),
                 )
                 record_id = int(cursor.lastrowid)
                 after = conn.execute("SELECT * FROM remuneracoes WHERE id=?", (record_id,)).fetchone()
@@ -2710,6 +2713,7 @@ class PrevidenciarioApp:
                 "valor_contribuicao_centavos": contribution,
                 "aliquota_bps": aliquota_bps,
                 "categoria_contribuicao": str(data.get("categoria_contribuicao", "")).strip() or None,
+                "carencia_confirmada": int(bool(data.get("carencia_confirmada"))),
                 "plano_contribuicao": str(data.get("plano_contribuicao", "")).strip() or None,
                 "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
                 "tipo_lancamento": str(data.get("tipo_lancamento", "REMUNERACAO")),
@@ -3311,43 +3315,6 @@ class PrevidenciarioApp:
             "Como o arquivo foi escolhido manualmente, a origem não foi confirmada "
             "pelo aplicativo. Essa série fica pendente e NÃO pode ser usada no fator. "
             "Use a opção de download direto do IBGE para verificar a fonte.",
-            parent=self.root,
-        )
-        self.navigate("regras")
-
-    def _import_ibge_mortality_table_xlsx(self) -> None:
-        path = filedialog.askopenfilename(
-            parent=self.root,
-            title="Selecionar tábua IBGE 2025 — ambos os sexos",
-            filetypes=[("Planilha Excel", "*.xlsx"), ("Todos os arquivos", "*.*")],
-        )
-        if not path:
-            return
-        approved = messagebox.askyesno(
-            "Importar tábua oficial do IBGE",
-            "Confirme que o arquivo foi obtido da página oficial do IBGE e corresponde à "
-            "planilha 'ambos os sexos' de 2025. A importação exige todas as idades exatas "
-            "de 0 a 80, sem lacunas. A série será armazenada separadamente e não liberará "
-            "a RMI automaticamente.",
-            parent=self.root,
-        )
-        if not approved:
-            return
-        try:
-            result = importar_tabua_mortalidade_rgps_xlsx(self.db, path, ano_tabu=2025)
-        except Exception as exc:
-            messagebox.showerror(
-                "Importação recusada",
-                f"{type(exc).__name__}: {exc}",
-                parent=self.root,
-            )
-            return
-        messagebox.showinfo(
-            "Tábua importada",
-            f"Foram importadas {result['registros_importados']} idades da tábua "
-            f"unissex IBGE {result['ano_tabu']}.\nSHA-256: {result['sha256']}\n\n"
-            "A expectativa de sobrevida ainda depende da validação da metodologia "
-            "da idade no fator previdenciário. A RMI continua bloqueada.",
             parent=self.root,
         )
         self.navigate("regras")
@@ -4510,6 +4477,8 @@ class PrevidenciarioApp:
                 {"key":"valor","label":"Salário de contribuição","hint":"Informe em reais, ex.: 1.650,00; não use zero para salário ilegível."},
                 {"key":"vinculo","label":"Vínculo associado","type":"combo","values":options,"default":options[0]},
                 {"key":"indicador_cnis","label":"Indicador CNIS (código exato)"},
+                {"key":"categoria_contribuicao","label":"Categoria do recolhimento","type":"combo","values":["","CONTRIBUINTE_INDIVIDUAL","FACULTATIVO","MEI","EMPREGADO","DOMESTICO","AVULSO","SEGURADO_ESPECIAL","SEGURADO_ESPECIAL_FACULTATIVO","NAO_IDENTIFICADA"]},
+                {"key":"carencia_confirmada","label":"Confirmar carência para CI/facultativo após conferir tempestividade","type":"check","check_text":"Conferi a primeira contribuição tempestiva e a regularidade legal aplicável"},
                 {"key":"origem","label":"Origem do registro","type":"combo","values":["MANUAL","CNIS","DOCUMENTO","IMPORTADO","OUTRO"],"default":"MANUAL"},
                 {"key":"status_validacao","label":"Conferência","type":"combo","values":["PENDENTE","REVISADO","DIVERGENTE","BLOQUEADO"],"default":"PENDENTE"},
                 {"key":"descartar","label":"Descarte","type":"check","check_text":"Excluir esta competência da média"},
@@ -4521,6 +4490,8 @@ class PrevidenciarioApp:
                 "valor":self.db.cents_to_reais(int(initial.get("valor_centavos") or 0)).replace("R$ ",""),
                 "vinculo":selected_link,
                 "indicador_cnis":initial.get("indicador_cnis") or "",
+                "categoria_contribuicao":initial.get("categoria_contribuicao") or "",
+                "carencia_confirmada":bool(initial.get("carencia_confirmada")),
                 "origem":initial.get("origem") or "MANUAL",
                 "status_validacao":initial.get("status_validacao") or "PENDENTE",
                 "descartar":bool(initial.get("descartar")),
@@ -4548,6 +4519,8 @@ class PrevidenciarioApp:
                     "competencia":competence,"valor_centavos":cents,
                     "vinculo_id":link_id,
                     "indicador_cnis":str(values.get("indicador_cnis") or "").strip() or None,
+                    "categoria_contribuicao":str(values.get("categoria_contribuicao") or "").strip() or None,
+                    "carencia_confirmada":1 if values.get("carencia_confirmada") else 0,
                     "origem":str(values.get("origem") or "MANUAL").upper(),
                     "status_validacao":str(values.get("status_validacao") or "PENDENTE").upper(),
                     "descartar":1 if values.get("descartar") else 0,
@@ -5414,7 +5387,7 @@ class PrevidenciarioApp:
                 pending = int(diagnostic.get("quantidade_pendencias", 0))
                 status = f"{pending} pendência(s)" if diagnostic else "Conferir dados"
             points = f"{rule.pontos:.2f}".replace(".", ",")
-            time_years = f"{rule.tempo_dias / 365.2425:.2f}".replace(".", ",")
+            time_years = f"{_years_days(rule.tempo_dias):.2f}".replace(".", ",")
             self.calc_tree.insert("", "end", iid=iid, values=(
                 rule.regra, status, time_years + " anos", f"{rule.idade_anos} anos", points, "Não calculada",
             ), tags=("yes" if rule.elegivel else "no",))

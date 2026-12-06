@@ -55,7 +55,7 @@ def test_schema_14_creates_studies_and_version_tables_idempotently(tmp_path):
         "snapshot_json", "snapshot_sha256", "criado_em",
     } <= version_columns
     assert version == str(SCHEMA_VERSION)
-    assert SCHEMA_VERSION == 16
+    assert SCHEMA_VERSION == 17
 
 
 def test_create_and_read_standalone_study_without_client(tmp_path):
@@ -430,6 +430,7 @@ def test_editing_study_snapshot_creates_version_and_never_updates_original_clien
     changed = json.loads(json.dumps(study["snapshot"]))
     changed["vinculos"][0]["empregador"] = "EMPREGADOR HIPOTÉTICO"
     changed["remuneracoes"][0]["valor_centavos"] = 275000
+    changed["remuneracoes"][0]["carencia_confirmada"] = 1
     new_hash = db.update_calculation_study_inputs(
         study_id, changed, expected_sha256=study["snapshot_sha256"],
         motivo="Hipótese de acerto de vínculo e salário",
@@ -442,6 +443,7 @@ def test_editing_study_snapshot_creates_version_and_never_updates_original_clien
     assert saved["snapshot_sha256"] == new_hash
     assert saved["snapshot"]["vinculos"][0]["empregador"] == "EMPREGADOR HIPOTÉTICO"
     assert saved["snapshot"]["remuneracoes"][0]["valor_centavos"] == 275000
+    assert saved["snapshot"]["remuneracoes"][0]["carencia_confirmada"] == 1
     assert saved["resultado"] is None
     assert saved["status"] == "RASCUNHO"
     assert by_number[1]["snapshot"]["remuneracoes"][0]["valor_centavos"] == 150000

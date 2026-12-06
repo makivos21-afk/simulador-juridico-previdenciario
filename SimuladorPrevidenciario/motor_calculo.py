@@ -1,6 +1,6 @@
 """Motor previdenciário RGPS — núcleo de regras e cálculos.
 
-Versão 0.4.0. Datas em ISO (AAAA-MM-DD), valores monetários em centavos.
+Versão 0.5.1. Datas em ISO (AAAA-MM-DD), valores monetários em centavos.
 Este módulo é ferramenta de simulação: não substitui análise documental,
 reconhecimento administrativo/judicial nem cálculo oficial do INSS.
 """
@@ -12,8 +12,17 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional, Iterable
 import json
 
-VERSAO_MOTOR = "0.5.0"
+VERSAO_MOTOR = "0.5.1"
+DIAS_POR_ANO_RGPS = Decimal("365")
 REFORMA = date(2019, 11, 13)
+DATA_LIMITE_ART142 = date(1991, 7, 24)
+TABELA_CARENCIA_ART142 = {
+    1991: 60, 1992: 60, 1993: 66, 1994: 72, 1995: 78,
+    1996: 90, 1997: 96, 1998: 102, 1999: 108, 2000: 114,
+    2001: 120, 2002: 126, 2003: 132, 2004: 138, 2005: 144,
+    2006: 150, 2007: 156, 2008: 162, 2009: 168, 2010: 174,
+    2011: 180,
+}
 DATA_LIMITE_CONVERSAO_ESPECIAL = date(2019, 11, 13)
 FATORES_CONVERSAO_ESPECIAL = {
     # Art. 70, § 5º, do Decreto 3.048/1999: conversão para 30 anos (mulher)
@@ -40,6 +49,12 @@ class Salario:
     descartar: bool = False
     valido: bool = True
     observacao: str = ""
+    # A categoria legal é mantida separada da categoria genérica do vínculo.
+    # None preserva compatibilidade de chamadas antigas do motor; a integração
+    # com o CNIS sempre fornece categoria explícita, inclusive NAO_IDENTIFICADA.
+    tipo_filiado: Optional[str] = None
+    inicio_vinculo: Optional[str] = None
+    carencia_confirmada: bool = False
 
 @dataclass
 class Segurado:
@@ -108,6 +123,51 @@ def _union_days(periodos: Iterable[Periodo], ate: str, categoria: Optional[str]=
         elif b > merged[-1][1]: merged[-1][1]=b
     return [(a,b) for a,b in merged]
 
+def identificar_sobreposicoes_especial_graus(
+    periodos: Iterable[Periodo],
+    ate: str,
+) -> list[dict[str, Any]]:
+    """Identifica trechos simultâneos de conversão confirmada com graus distintos."""
+    limite = min(_d(ate), DATA_LIMITE_CONVERSAO_ESPECIAL)
+    spans: list[tuple[date, date, int]] = []
+    for periodo in periodos:
+        if (
+            not periodo.contar
+            or periodo.categoria != "ESPECIAL"
+            or not periodo.especial_conversao_confirmada
+            or periodo.especial_grau not in {15, 20, 25}
+        ):
+            continue
+        inicio = _d(periodo.inicio)
+        fim = min(_d(periodo.fim) if periodo.fim else limite, limite)
+        if inicio <= fim:
+            spans.append((inicio, fim, int(periodo.especial_grau)))
+
+    overlaps: set[tuple[str, str, int, int]] = set()
+    for index, (inicio, fim, grau) in enumerate(spans):
+        for outro_inicio, outro_fim, outro_grau in spans[index + 1:]:
+            if grau == outro_grau:
+                continue
+            sobre_inicio = max(inicio, outro_inicio)
+            sobre_fim = min(fim, outro_fim)
+            if sobre_inicio <= sobre_fim:
+                overlaps.add((
+                    sobre_inicio.isoformat(),
+                    sobre_fim.isoformat(),
+                    min(grau, outro_grau),
+                    max(grau, outro_grau),
+                ))
+    return [
+        {
+            "data_inicio": inicio,
+            "data_fim": fim,
+            "graus": [grau_a, grau_b],
+            "motivo": "sobreposição de períodos especiais confirmados com graus diferentes",
+        }
+        for inicio, fim, grau_a, grau_b in sorted(overlaps)
+    ]
+
+
 def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial: bool=False, sexo: str="M") -> int:
     """Conta a união de períodos e aplica fatores especiais somente quando confirmados.
 
@@ -128,14 +188,19 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
         raise ValueError("Sexo deve ser M ou F para converter atividade especial.")
 
     limite = _d(ate)
-    eventos: dict[date, list[tuple[Decimal, int]]] = {}
+    eventos: dict[date, list[tuple[Decimal, int, Optional[int]]]] = {}
 
-    def adicionar_intervalo(inicio: date, fim: date, multiplicador: Decimal) -> None:
+    def adicionar_intervalo(
+        inicio: date,
+        fim: date,
+        multiplicador: Decimal,
+        grau_especial: Optional[int] = None,
+    ) -> None:
         if inicio > fim:
             return
         fim_exclusivo = fim + timedelta(days=1)
-        eventos.setdefault(inicio, []).append((multiplicador, 1))
-        eventos.setdefault(fim_exclusivo, []).append((multiplicador, -1))
+        eventos.setdefault(inicio, []).append((multiplicador, 1, grau_especial))
+        eventos.setdefault(fim_exclusivo, []).append((multiplicador, -1, grau_especial))
 
     for periodo in periodos:
         if not periodo.contar:
@@ -158,7 +223,10 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
             fim_convertivel = min(fim, DATA_LIMITE_CONVERSAO_ESPECIAL)
             if inicio <= fim_convertivel:
                 multiplicador = FATORES_CONVERSAO_ESPECIAL[sexo_limpo][periodo.especial_grau]
-                adicionar_intervalo(inicio, fim_convertivel, multiplicador)
+                adicionar_intervalo(
+                    inicio, fim_convertivel, multiplicador,
+                    grau_especial=int(periodo.especial_grau),
+                )
 
             inicio_pos_reforma = max(
                 inicio, DATA_LIMITE_CONVERSAO_ESPECIAL + timedelta(days=1)
@@ -173,59 +241,377 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
     if not eventos:
         return 0
 
-    # Varredura por eventos: para cada trecho, conta a união dos períodos
-    # ativos usando o maior multiplicador confirmado, sem somar vínculos em dobro.
+    # A união nunca duplica dias. Graus especiais distintos concomitantes
+    # não recebem multiplicador automático no trecho ambíguo.
     datas = sorted(eventos)
     ativos: dict[Decimal, int] = {}
+    graus_ativos: dict[int, int] = {}
     total_dias = Decimal(0)
     for indice, data_atual in enumerate(datas):
-        for multiplicador, delta in eventos[data_atual]:
+        for multiplicador, delta, grau_especial in eventos[data_atual]:
             quantidade = ativos.get(multiplicador, 0) + delta
             if quantidade > 0:
                 ativos[multiplicador] = quantidade
             else:
                 ativos.pop(multiplicador, None)
+            if grau_especial is not None:
+                quantidade_grau = graus_ativos.get(grau_especial, 0) + delta
+                if quantidade_grau > 0:
+                    graus_ativos[grau_especial] = quantidade_grau
+                else:
+                    graus_ativos.pop(grau_especial, None)
 
         if indice + 1 >= len(datas):
             continue
         proxima_data = datas[indice + 1]
         if ativos and proxima_data > data_atual:
             dias_trecho = (proxima_data - data_atual).days
-            total_dias += Decimal(dias_trecho) * max(ativos)
+            graus_concomitantes = sum(
+                1 for quantidade in graus_ativos.values() if quantidade > 0
+            )
+            multiplicador_trecho = Decimal("1") if graus_concomitantes > 1 else max(ativos)
+            total_dias += Decimal(dias_trecho) * multiplicador_trecho
 
     return int(total_dias)
+
+def analisar_tempo_contribuicao(
+    periodos: Iterable[Periodo],
+    salarios: Iterable[Salario],
+    salario_minimo_por_competencia: dict[str, int],
+    ate: str,
+    converter_especial: bool = False,
+    sexo: str = "M",
+) -> dict[str, Any]:
+    """Apura o tempo RGPS sem presumir competências pós-EC103 abaixo do mínimo.
+
+    Até 12/11/2019, mantém a contagem de data a data e as conversões
+    expressamente confirmadas. A partir da competência 11/2019, conta cada
+    competência uma única vez, como 30 dias, desde que a soma dos salários
+    de contribuição válidos alcance o mínimo mensal (IN 128/2022, arts. 145,
+    206-209 e 207, parágrafo único). Competências sem salário válido, com
+    salário abaixo do mínimo ou sem piso oficial ficam pendentes e não
+    aumentam o tempo confirmado. Complementação, agrupamento e utilização
+    de excedente não são simulados automaticamente nesta etapa.
+    """
+    limite = _d(ate)
+    sexo_limpo = str(sexo or "").upper()
+    if sexo_limpo not in {"M", "F"}:
+        raise ValueError("Sexo deve ser M ou F para apurar tempo de contribuição.")
+    corte_pre_reforma = REFORMA - timedelta(days=1)
+    competencia_limite = limite.strftime("%Y-%m")
+
+    periodos = list(periodos)
+    salarios = list(salarios)
+    sobreposicoes_especial_graus_pendentes = (
+        identificar_sobreposicoes_especial_graus(periodos, limite.isoformat())
+        if converter_especial else []
+    )
+
+    # A parte anterior à Reforma continua sendo contada de data a data.
+    dias_pre = 0
+    if limite <= corte_pre_reforma:
+        dias_pre = dias_contribuicao(
+            periodos, limite.isoformat(), converter_especial, sexo_limpo
+        )
+    else:
+        periodos_pre: list[Periodo] = []
+        for periodo in periodos:
+            if not periodo.contar:
+                continue
+            inicio = _d(periodo.inicio)
+            if inicio > corte_pre_reforma:
+                continue
+            fim_original = _d(periodo.fim) if periodo.fim else corte_pre_reforma
+            fim = min(fim_original, corte_pre_reforma)
+            if fim < inicio:
+                continue
+            periodos_pre.append(Periodo(
+                inicio.isoformat(),
+                fim.isoformat(),
+                periodo.categoria,
+                periodo.especial_grau,
+                periodo.contar,
+                periodo.observacao,
+                periodo.especial_conversao_confirmada,
+            ))
+        dias_pre = dias_contribuicao(
+            periodos_pre,
+            corte_pre_reforma.isoformat(),
+            converter_especial,
+            sexo_limpo,
+        )
+
+    # Pós-Reforma, uma competência vale 30 dias, mesmo em mês parcial,
+    # desde que haja atividade abrangida e remuneração mensal igual ao mínimo.
+    competencias_candidatas: set[str] = set()
+    inicio_pos_reforma = REFORMA
+    for periodo in periodos:
+        if not periodo.contar:
+            continue
+        inicio_original = _d(periodo.inicio)
+        fim_original = _d(periodo.fim) if periodo.fim else limite
+        inicio = max(inicio_original, inicio_pos_reforma)
+        fim = min(fim_original, limite)
+        if inicio > fim:
+            continue
+        competencia_atual = date(inicio.year, inicio.month, 1)
+        ultima_competencia = date(fim.year, fim.month, 1)
+        while competencia_atual <= ultima_competencia:
+            competencias_candidatas.add(competencia_atual.strftime("%Y-%m"))
+            if competencia_atual.month == 12:
+                competencia_atual = date(competencia_atual.year + 1, 1, 1)
+            else:
+                competencia_atual = date(
+                    competencia_atual.year, competencia_atual.month + 1, 1
+                )
+
+    totais_por_competencia: dict[str, int] = {}
+    categorias_nao_confirmadas: dict[str, set[str]] = {}
+    categorias_temporais_validas = {
+        "EMPREGADO",
+        "EMPREGADO_DOMESTICO",
+        "TRABALHADOR_AVULSO",
+        "CONTRIBUINTE_INDIVIDUAL",
+        "FACULTATIVO",
+        "SEGURADO_ESPECIAL_FACULTATIVO",
+    }
+    for salario in salarios:
+        competencia = str(salario.competencia or "")
+        valor = int(salario.valor_centavos)
+        if not (
+            salario.valido
+            and not salario.descartar
+            and valor > 0
+            and "2019-11" <= competencia <= competencia_limite
+        ):
+            continue
+
+        categoria = _normalizar_categoria_carencia(salario.tipo_filiado)
+        # Chamadas antigas do motor puro podem omitir tipo_filiado; esse modo
+        # permanece compatível. Na integração do CNIS a categoria ausente é
+        # explícita (NAO_IDENTIFICADA) e não pode comprovar tempo pós-Reforma.
+        if salario.tipo_filiado is not None and categoria not in categorias_temporais_validas:
+            categorias_nao_confirmadas.setdefault(competencia, set()).add(
+                categoria or "NAO_IDENTIFICADA"
+            )
+            continue
+
+        totais_por_competencia[competencia] = (
+            totais_por_competencia.get(competencia, 0) + valor
+        )
+
+    competencias_validas: list[str] = []
+    competencias_pendentes: list[dict[str, str]] = []
+    for competencia in sorted(competencias_candidatas):
+        total = totais_por_competencia.get(competencia, 0)
+        minimo = salario_minimo_por_competencia.get(competencia)
+        categorias_pendentes_mes = sorted(categorias_nao_confirmadas.get(competencia, set()))
+        if minimo is None:
+            motivo = "salário mínimo oficial da competência não cadastrado"
+        elif total >= int(minimo):
+            competencias_validas.append(competencia)
+            continue
+        elif categorias_pendentes_mes:
+            motivo = (
+                "há remuneração em categoria previdenciária não confirmada "
+                f"({', '.join(categorias_pendentes_mes)}); revisar o vínculo antes de usar o valor no tempo"
+            )
+        elif total <= 0:
+            motivo = "não há remuneração positiva revisada para a competência"
+        else:
+            motivo = (
+                f"somatório salarial abaixo do mínimo ({total} < {int(minimo)} centavos); "
+                "analisar complementação, agrupamento ou utilização"
+            )
+        competencias_pendentes.append({
+            "competencia": competencia,
+            "motivo": motivo,
+            "salarios_centavos": str(total),
+            "minimo_centavos": str(minimo) if minimo is not None else "",
+            "categorias_nao_confirmadas": categorias_pendentes_mes,
+        })
+
+    dias_pos = 30 * len(competencias_validas)
+    return {
+        "dias": dias_pre + dias_pos,
+        "dias_pre_reforma": dias_pre,
+        "dias_pos_reforma": dias_pos,
+        "competencias_candidatas_pos_reforma": sorted(competencias_candidatas),
+        "competencias_validas_pos_reforma": competencias_validas,
+        "competencias_pendentes_pos_reforma": competencias_pendentes,
+        "sobreposicoes_especial_graus_pendentes": sobreposicoes_especial_graus_pendentes,
+        "tem_pendencias": bool(competencias_pendentes),
+    }
+
+
+def _normalizar_categoria_carencia(value: Optional[str]) -> Optional[str]:
+    raw = str(value or "").strip().upper()
+    if not raw:
+        return None
+    aliases = {
+        "DOMESTICO": "EMPREGADO_DOMESTICO",
+        "EMPREGADO DOMESTICO": "EMPREGADO_DOMESTICO",
+        "AVULSO": "TRABALHADOR_AVULSO",
+        "EMPREGADO": "EMPREGADO",
+        "TRABALHADOR AVULSO": "TRABALHADOR_AVULSO",
+        "CONTRIBUINTE INDIVIDUAL": "CONTRIBUINTE_INDIVIDUAL",
+        "MEI": "CONTRIBUINTE_INDIVIDUAL",
+        "MICROEMPREENDEDOR INDIVIDUAL": "CONTRIBUINTE_INDIVIDUAL",
+        "FACULTATIVO": "FACULTATIVO",
+        "SEGURADO_ESPECIAL FACULTATIVO": "SEGURADO_ESPECIAL_FACULTATIVO",
+    }
+    return aliases.get(raw, raw.replace(" ", "_"))
+
+
+def analisar_carencia_meses(
+    salarios: Iterable[Salario],
+    salario_minimo_por_competencia: dict[str, int],
+    ate: str,
+) -> dict[str, Any]:
+    """Apura carência por competência sem confundir salário válido com carência válida.
+
+    IN PRES/INSS 128/2022, art. 189, §§ 7º a 9º:
+    - empregado, doméstico e avulso com atividade iniciada antes de 14/11/2019
+      podem contar competências até 11/2019 mesmo abaixo do mínimo;
+    - contribuinte individual, facultativo e segurado especial que recolhe
+      facultativamente dependem do mínimo também antes da Reforma;
+    - desde 14/11/2019, o mínimo mensal é exigido para todas as categorias.
+    
+    Para CI/facultativo, carencia_confirmada é uma validação profissional
+    separada da revisão do valor, que pressupõe conferência do primeiro
+    recolhimento tempestivo e da regularidade exigida pelo art. 27, II, da
+    Lei 8.213/1991. Salários não elegíveis à carência continuam disponíveis
+    para a média quando foram revisados.
+    """
+    limite = str(ate or "").strip()
+    if len(limite) < 7:
+        raise ValueError("Data limite de carência inválida.")
+    limite_competencia = limite[:7]
+    competencia_pre_reforma = "2019-11"
+    inicio_reforma = date(2019, 11, 14)
+    empregados = {"EMPREGADO", "EMPREGADO_DOMESTICO", "TRABALHADOR_AVULSO"}
+    individuais = {"CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "SEGURADO_ESPECIAL_FACULTATIVO"}
+    totais_por_competencia: dict[str, int] = {}
+    elegiveis_sem_minimo: set[str] = set()
+    legado_pre_reforma: set[str] = set()
+    pendencias: dict[str, set[str]] = {}
+
+    def pendente(competencia: str, motivo: str) -> None:
+        pendencias.setdefault(competencia, set()).add(motivo)
+
+    for salario in salarios:
+        competencia = str(salario.competencia or "")
+        if (
+            not salario.valido
+            or salario.descartar
+            or competencia > limite_competencia
+            or int(salario.valor_centavos) <= 0
+        ):
+            continue
+        categoria = _normalizar_categoria_carencia(salario.tipo_filiado)
+        # Compatibilidade do motor puro: uma chamada antiga sem categoria
+        # mantém a regra anterior. A integração do produto não usa esse caminho:
+        # ela converte ausência de categoria em NAO_IDENTIFICADA e deixa pendente.
+        if categoria is None:
+            if competencia <= competencia_pre_reforma:
+                # Compatibilidade para o motor puro e cenários antigos que não
+                # recebem categoria. A integração do aplicativo nunca usa esse
+                # caminho: registros reais sem categoria são NAO_IDENTIFICADA.
+                legado_pre_reforma.add(competencia)
+            else:
+                totais_por_competencia[competencia] = (
+                    totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
+                )
+            continue
+
+        if categoria in empregados:
+            if competencia <= competencia_pre_reforma:
+                try:
+                    inicio = date.fromisoformat(str(salario.inicio_vinculo or ""))
+                except (TypeError, ValueError):
+                    pendente(competencia, "início do vínculo não identificado para aplicar a regra anterior à Reforma")
+                    continue
+                if competencia < inicio.strftime("%Y-%m"):
+                    pendente(
+                        competencia,
+                        "competência anterior ao início do vínculo associado; exige associação/revisão",
+                    )
+                    continue
+                if inicio < inicio_reforma:
+                    # Exceção do art. 189, § 8º: atividade de empregado,
+                    # doméstico ou avulso já iniciada antes da EC 103.
+                    elegiveis_sem_minimo.add(competencia)
+                    continue
+            # Desde 14/11/2019, inclusive para empregados, domésticos e avulsos,
+            # a competência segue a regra geral de salário mínimo mensal.
+            totais_por_competencia[competencia] = (
+                totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
+            )
+            continue
+
+        if categoria in individuais:
+            if not salario.carencia_confirmada:
+                pendente(
+                    competencia,
+                    "CI/facultativo sem confirmação específica do primeiro recolhimento tempestivo e da regularidade para carência",
+                )
+                continue
+            totais_por_competencia[competencia] = (
+                totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
+            )
+            continue
+
+        # Categoria não identificada ou modalidade não abrangida pelo motor urbano.
+        pendente(
+            competencia,
+            f"categoria previdenciária não confirmada para carência ({categoria})",
+        )
+
+    meses_validos = set(elegiveis_sem_minimo) | set(legado_pre_reforma)
+    for competencia, total_centavos in totais_por_competencia.items():
+        minimo = salario_minimo_por_competencia.get(competencia)
+        if competencia > competencia_pre_reforma:
+            if minimo is None or total_centavos < int(minimo):
+                if minimo is None:
+                    pendente(competencia, "salário mínimo oficial da competência não cadastrado")
+                else:
+                    pendente(competencia, "somatório mensal abaixo do salário mínimo")
+                continue
+        elif competencia in elegiveis_sem_minimo or competencia in legado_pre_reforma:
+            # O empregado com atividade anterior a 14/11/2019 conta até 11/2019,
+            # ainda que o salário esteja abaixo do mínimo (§ 8º). O legado sem
+            # categoria preserva a regra conservadora anterior do motor puro.
+            continue
+        else:
+            # CI/facultativo exigem o mínimo mesmo nas competências antigas (§ 9º).
+            if minimo is None or total_centavos < int(minimo):
+                if minimo is None:
+                    pendente(competencia, "salário mínimo oficial da competência não cadastrado")
+                else:
+                    pendente(competencia, "contribuição de CI/facultativo abaixo do mínimo")
+                continue
+        meses_validos.add(competencia)
+
+    return {
+        "meses": len(meses_validos),
+        "competencias_validas": sorted(meses_validos),
+        "competencias_pendentes": [
+            {"competencia": competencia, "motivos": sorted(motivos)}
+            for competencia, motivos in sorted(pendencias.items())
+            if competencia not in meses_validos
+        ],
+    }
+
 
 def carencia_meses(
     salarios: Iterable[Salario],
     salario_minimo_por_competencia: dict[str, int],
     ate: str,
 ) -> int:
-    """Conta competências únicas, somando antes os salários concomitantes do mês.
-
-    Desde a competência 11/2019, a soma mensal precisa atingir o mínimo
-    informado. A ausência do salário mínimo daquele mês mantém a competência
-    fora da contagem conservadora.
-    """
-    totais: dict[str, int] = {}
-    for salario in salarios:
-        competencia = salario.competencia
-        if (
-            not salario.valido
-            or salario.descartar
-            or competencia > ate[:7]
-            or int(salario.valor_centavos) <= 0
-        ):
-            continue
-        totais[competencia] = totais.get(competencia, 0) + int(salario.valor_centavos)
-
-    meses_validos: set[str] = set()
-    for competencia, total_centavos in totais.items():
-        if competencia >= "2019-11":
-            minimo = salario_minimo_por_competencia.get(competencia)
-            if minimo is None or total_centavos < int(minimo):
-                continue
-        meses_validos.add(competencia)
-    return len(meses_validos)
+    """Retorna competências únicas legalmente qualificáveis para carência."""
+    return int(analisar_carencia_meses(
+        salarios, salario_minimo_por_competencia, ate
+    )["meses"])
 
 
 def somar_salarios_concomitantes(
@@ -434,12 +820,11 @@ def avaliar_divisor_minimo_108(
                 "Para fatos geradores de 13/11/2019 a 04/05/2022, a TNU (Tema 353) e "
                 "a Segunda Turma do STJ (REsp 2.193.427/RS) afastaram o divisor mínimo. "
                 "Contudo, o STF reconheceu repercussão geral no Tema 1.499 (RE 1.624.991). "
-                "O andamento público consultado em 02/12/2026 registra o reconhecimento em "
-                "14/11/2026 e um pedido de suspensão nacional, mas a última movimentação "
-                "listada é de 27/11/2026 e não apresenta decisão expressa de deferimento "
-                "da suspensão nem julgamento de mérito. O pedido não é tratado como decisão. "
-                "O sistema não fixa divisor de 60% ou 108 meses "
-                "como conclusão definitiva; exige revisão jurídica do caso e mantém a RMI bloqueada."
+                "Em 19/11/2026, o STF determinou a suspensão nacional dos processos que discutem "
+                "a controvérsia (RE 1.624.991, Tema 1.499). A suspensão processual não equivale "
+                "a julgamento do mérito nem define, por si só, o divisor aplicável no cálculo "
+                "administrativo ou judicial do benefício. Até a fixação da tese, o sistema não "
+                "conclui pela aplicação ou afastamento do divisor mínimo e mantém a RMI bloqueada."
             ),
         }
     if filiation > DIVISOR_108_ULTIMA_FILIACAO:
@@ -801,13 +1186,13 @@ def memoria_media_beneficio(
 def coeficiente_ec103(tempo_dias: int, sexo: str) -> Decimal:
     """Coeficiente do art. 26, § 2º, da EC 103/2019.
 
-    O texto constitucional não estabelece teto de 100% para o coeficiente
-    dos casos ali enumerados (incluídas as regras dos arts. 15, 16, 18 e 19).
-    O resultado final do benefício continua limitado ao teto do RGPS na DIB.
+    O tempo do RGPS é convertido em anos de 365 dias, conforme o art. 207,
+    parágrafo único, da IN PRES/INSS 128/2022. O coeficiente não recebe teto
+    interno de 100%; o valor final do benefício respeita o teto RGPS da DIB.
     Para mulheres filiadas ao RGPS, o § 5º aplica o excedente sobre 15 anos;
     para homens, o § 2º usa 20 anos.
     """
-    anos = Decimal(tempo_dias) / Decimal("365.2425")
+    anos = Decimal(tempo_dias) / DIAS_POR_ANO_RGPS
     excedente = max(
         Decimal(0),
         anos - (Decimal(15) if sexo == "F" else Decimal(20)),
@@ -838,7 +1223,7 @@ def tempo_para_fator_previdenciario(
     if not isinstance(professor_exclusivo, bool):
         raise ValueError("A confirmação de magistério exclusivo deve ser booleana.")
 
-    tempo_anos = Decimal(tempo_dias) / Decimal("365.2425")
+    tempo_anos = Decimal(tempo_dias) / DIAS_POR_ANO_RGPS
     if professor_exclusivo:
         acrescimo = Decimal("10") if sexo_limpo == "F" else Decimal("5")
     else:
@@ -881,13 +1266,23 @@ def fator_previdenciario_rgps(
     )
 
 
-def _years_days(dias:int)->Decimal: return Decimal(dias)/Decimal("365.2425")
+def _years_days(dias: int) -> Decimal:
+    """Converte dias em anos de 365 dias, padrão de contagem do RGPS."""
+    if isinstance(dias, bool) or not isinstance(dias, int) or dias < 0:
+        raise ValueError("A quantidade de dias deve ser um inteiro não negativo.")
+    return Decimal(dias) / DIAS_POR_ANO_RGPS
+
+
 def idade_decimal(nascimento: str, na_data: str) -> Decimal:
-    """Idade cronológica em fração de anos, sem truncar anos completos."""
+    """Converte idade cronológica em dias para fração de anos de 365 dias.
+
+    Na pontuação constitucional, idade e tempo são computados em dias. A
+    idade completa em anos/meses/dias para exibição continua em `idade_em`.
+    """
     dias = (_d(na_data) - _d(nascimento)).days
     if dias < 0:
         raise ValueError("A data de referência não pode ser anterior ao nascimento.")
-    return Decimal(dias) / Decimal("365.2425")
+    return Decimal(dias) / DIAS_POR_ANO_RGPS
 
 
 def _meets_minimum_age(nascimento: str, na_data: str, idade_minima: Decimal) -> bool:
@@ -906,6 +1301,179 @@ def _meets_minimum_age(nascimento: str, na_data: str, idade_minima: Decimal) -> 
     month = (birth.month - 1 + months) % 12 + 1
     day = min(birth.day, calendar.monthrange(year, month)[1])
     return reference >= date(year, month, day)
+
+
+
+def avaliar_carencia_direito_adquirido(
+    *,
+    nascimento: str,
+    primeira_filiacao: str | None,
+    periodos: list[Periodo],
+    salarios: list[Salario],
+    salario_minimo_por_competencia: dict[str, int] | None,
+    data_corte: str = "2019-11-12",
+    tempo_minimo_anos: Decimal | None = None,
+    idade_minima_anos: Decimal | None = None,
+    converter_especial: bool = False,
+    sexo: str = "M",
+    carencia_tem_pendencias: bool = False,
+) -> dict[str, Any]:
+    """Apura carência exigida no direito adquirido, inclusive a tabela do art. 142.
+
+    A tabela progressiva é aplicada somente a quem tinha inscrição até
+    24/07/1991. O ano considerado é aquele em que os demais requisitos da
+    regra e a carência progressiva foram implementados conjuntamente.
+    Para 2019, a contagem de carência permanece conservadora até 10/2019,
+    separada do corte de tempo e idade em 12/11/2019.
+    """
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
+    if not isinstance(converter_especial, bool):
+        raise ValueError("A opção de conversão especial deve ser booleana.")
+    sexo_limpo = str(sexo or "").upper()
+    if sexo_limpo not in {"M", "F"}:
+        raise ValueError("Sexo deve ser M ou F para avaliar direito adquirido.")
+    if tempo_minimo_anos is None and idade_minima_anos is None:
+        raise ValueError("Informe tempo mínimo ou idade mínima para avaliar a carência.")
+    for label, value in (
+        ("Tempo mínimo", tempo_minimo_anos),
+        ("Idade mínima", idade_minima_anos),
+    ):
+        if value is not None and (not isinstance(value, Decimal) or not value.is_finite() or value < 0):
+            raise ValueError(f"{label} inválido.")
+    cutoff = _d(data_corte)
+    first = _d(primeira_filiacao) if primeira_filiacao else None
+    minimums = salario_minimo_por_competencia or {}
+
+    def competence_cutoff(year_end: date) -> date:
+        # O direito adquirido na Reforma é conferido até 12/11; a contagem
+        # conservadora de carência para novembro/2019 encerra em outubro.
+        if year_end.year == 2019 and year_end.month >= 11:
+            return date(2019, 10, 31)
+        return year_end
+
+    final_carence_date = competence_cutoff(cutoff)
+    final_available = carencia_meses(salarios, minimums, final_carence_date.isoformat())
+    if first is None:
+        return {
+            "status": "PENDENTE_PRIMEIRA_FILIACAO",
+            "elegivel": None,
+            "art142_aplicavel": None,
+            "carencia_meses": final_available,
+            "carencia_minima_meses": 180,
+            "ano_requisitos_cumpridos": None,
+            "data_referencia_carencia": final_carence_date.isoformat(),
+            "motivo": "A primeira filiação não foi confirmada; não é possível definir a regra de carência do direito adquirido.",
+        }
+    if first > cutoff:
+        return {
+            "status": "NAO_SE_APLICA_DIREITO_ADQUIRIDO",
+            "elegivel": False,
+            "art142_aplicavel": False,
+            "carencia_meses": final_available,
+            "carencia_minima_meses": 180,
+            "ano_requisitos_cumpridos": None,
+            "data_referencia_carencia": final_carence_date.isoformat(),
+            "motivo": "A primeira filiação ocorreu após o corte do direito adquirido.",
+        }
+
+    use_art142 = first <= DATA_LIMITE_ART142
+    if not use_art142:
+        satisfied = final_available >= 180
+        pending = not satisfied and carencia_tem_pendencias
+        return {
+            "status": (
+                "DIREITO_ADQUIRIDO_CARENCIA_180" if satisfied
+                else "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS" if pending
+                else "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA"
+            ),
+            "elegivel": True if satisfied else None if pending else False,
+            "art142_aplicavel": False,
+            "carencia_meses": final_available,
+            "carencia_minima_meses": 180,
+            "ano_requisitos_cumpridos": cutoff.year if satisfied else None,
+            "data_referencia_carencia": final_carence_date.isoformat(),
+            "motivo": (
+                "Foram identificadas 180 competências de carência até o corte."
+                if satisfied else
+                "Há registros pendentes que podem alterar a carência; a conclusão permanece suspensa."
+                if pending else
+                "Para filiação posterior a 24/07/1991, não foi comprovada a carência de 180 competências até a Reforma."
+            ),
+        }
+
+    last_candidate: dict[str, Any] | None = None
+    for year in range(1991, cutoff.year + 1):
+        year_end = min(date(year, 12, 31), cutoff)
+        carence_end = competence_cutoff(year_end)
+        days = dias_contribuicao(
+            periodos, year_end.isoformat(),
+            converter_especial=converter_especial, sexo=sexo_limpo,
+        )
+        time_ok = (
+            tempo_minimo_anos is None
+            or _years_days(days) >= tempo_minimo_anos
+        )
+        age_ok = (
+            idade_minima_anos is None
+            or _meets_minimum_age(nascimento, year_end.isoformat(), idade_minima_anos)
+        )
+        if not time_ok or not age_ok:
+            continue
+        required = TABELA_CARENCIA_ART142.get(year, 180)
+        available = carencia_meses(salarios, minimums, carence_end.isoformat())
+        last_candidate = {
+            "year": year,
+            "days": days,
+            "available": available,
+            "required": required,
+            "carence_end": carence_end,
+        }
+        if available >= required:
+            return {
+                "status": "DIREITO_ADQUIRIDO_ART142",
+                "elegivel": True,
+                "art142_aplicavel": True,
+                "carencia_meses": available,
+                "carencia_minima_meses": required,
+                "ano_requisitos_cumpridos": year,
+                "data_referencia_carencia": carence_end.isoformat(),
+                "tempo_dias_no_ano": days,
+                "motivo": (
+                    f"Tempo/idade e carência progressiva de {required} competências "
+                    f"cumpridos em {year}, nos termos do art. 142 da Lei 8.213/1991."
+                ),
+            }
+
+    if last_candidate is None:
+        return {
+            "status": "REQUISITOS_DE_TEMPO_OU_IDADE_NAO_CUMPRIDOS_ATE_REFORMA",
+            "elegivel": False,
+            "art142_aplicavel": True,
+            "carencia_meses": final_available,
+            "carencia_minima_meses": TABELA_CARENCIA_ART142.get(cutoff.year, 180),
+            "ano_requisitos_cumpridos": None,
+            "data_referencia_carencia": final_carence_date.isoformat(),
+            "motivo": "Os requisitos de idade ou tempo da regra não foram implementados até o corte do direito adquirido.",
+        }
+
+    pending = carencia_tem_pendencias
+    return {
+        "status": "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS" if pending else "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA",
+        "elegivel": None if pending else False,
+        "art142_aplicavel": True,
+        "carencia_meses": int(last_candidate["available"]),
+        "carencia_minima_meses": int(last_candidate["required"]),
+        "ano_requisitos_cumpridos": int(last_candidate["year"]),
+        "data_referencia_carencia": last_candidate["carence_end"].isoformat(),
+        "motivo": (
+            "Há competências ou salários pendentes que podem alterar a carência progressiva. "
+            "Revise o CNIS antes de concluir que o requisito não foi cumprido."
+            if pending else
+            f"No ano de {last_candidate['year']} foram apuradas {last_candidate['available']} "
+            f"competências; a tabela do art. 142 exigia {last_candidate['required']}."
+        ),
+    }
 
 
 def _points_requirement(sexo: str, ano: int) -> Decimal:
@@ -941,7 +1509,9 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                    pbc_media_habilitada: bool=True,
                    piso_beneficio_centavos: Optional[int]=None,
                    teto_beneficio_centavos: Optional[int]=None,
-                   converter_especial: bool=False) -> list[ResultadoRegra]:
+                   converter_especial: bool=False,
+                   carencia_tem_pendencias: bool=False,
+                   tempo_tem_pendencias_documentais: bool=False) -> list[ResultadoRegra]:
     """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
 
     A elegibilidade é uma triagem baseada nos dados fornecidos. A RMI permanece
@@ -976,17 +1546,27 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         piso_beneficio is not None
         and teto_beneficio is not None
     )
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
+    if not isinstance(tempo_tem_pendencias_documentais, bool):
+        raise ValueError("O indicador de pendências documentais de tempo deve ser booleano.")
     sexo = segurado.sexo.upper()
     if sexo not in {"M", "F"}:
         raise ValueError("Sexo deve ser M ou F para avaliar as regras gerais.")
 
     idade, _, _ = idade_em(segurado.nascimento, der)
     idade_exata = idade_decimal(segurado.nascimento, der)
-    dias = dias_contribuicao(periodos, der, converter_especial, sexo)
+    tempo_apurado = analisar_tempo_contribuicao(
+        periodos, salarios, minimo, der,
+        converter_especial=converter_especial, sexo=sexo,
+    )
+    dias = int(tempo_apurado["dias"])
     anos = _years_days(dias)
     points = idade_exata + anos
 
-    corte_reforma = (REFORMA - timedelta(days=1)).isoformat()
+    corte_reforma = min(
+        _d(der), REFORMA - timedelta(days=1)
+    ).isoformat()
     periodos_ate_reforma = [
         Periodo(
             p.inicio,
@@ -1004,20 +1584,25 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     tempo_pre = _years_days(dias_pre)
     car = carencia_meses(salarios, minimo, der)
 
-    # Para verificar direito adquirido, a carência deve estar implementada até
-    # o último dia anterior à EC 103. Novembro/2019 fica fora desta contagem
-    # conservadora, pois a reforma entrou em vigor em 13/11/2019.
-    car_pre = carencia_meses(salarios, minimo, "2019-10-31")
+    # A data-base histórica nunca pode ser posterior à DER analisada.
+    # Para DER a partir de novembro/2019, a carência pré-Reforma fica limitada
+    # a outubro; para DER anterior, usa-se a própria data de referência.
+    carencia_corte = (
+        date(2019, 10, 31)
+        if _d(corte_reforma).year == 2019 and _d(corte_reforma).month >= 11
+        else _d(corte_reforma)
+    )
+    car_pre = carencia_meses(salarios, minimo, carencia_corte.isoformat())
     idade_reforma = idade_decimal(segurado.nascimento, corte_reforma)
     # As regras de transição e o direito adquirido pressupõem filiação ao RGPS
     # até 12/11/2019. Não presumir esse requisito quando a data é desconhecida.
     filiado_ate_reforma = bool(
         segurado.primeira_filiacao
-        and _d(segurado.primeira_filiacao) < REFORMA
+        and _d(segurado.primeira_filiacao) <= _d(corte_reforma)
     )
     filiado_pos_reforma_confirmado = bool(
         segurado.primeira_filiacao
-        and _d(segurado.primeira_filiacao) >= REFORMA
+        and REFORMA <= _d(segurado.primeira_filiacao) <= _d(der)
     )
     filiacao_transitoria_obs = [] if filiado_ate_reforma else [
         "Não foi confirmada filiação ao RGPS até 12/11/2019. As regras de transição e o direito adquirido não podem ser marcados como preenchidos sem essa comprovação."
@@ -1145,8 +1730,43 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         ))
 
     tmin = Decimal(30 if sexo == "F" else 35)
-    # Direito adquirido: condições e filiação comprovadas até 12/11/2019.
-    tc_ok = filiado_ate_reforma and tempo_pre >= tmin and car_pre >= 180
+    # Direito adquirido: a carência do art. 142 depende do ano em que
+    # tempo/idade e carência foram implementados em conjunto para filiados
+    # até 24/07/1991; para as demais filiações, exige-se 180 competências.
+    carencia_direito_tempo = avaliar_carencia_direito_adquirido(
+        nascimento=segurado.nascimento,
+        primeira_filiacao=segurado.primeira_filiacao,
+        periodos=periodos,
+        salarios=salarios,
+        salario_minimo_por_competencia=minimo,
+        data_corte=corte_reforma,
+        tempo_minimo_anos=tmin,
+        converter_especial=converter_especial,
+        sexo=sexo,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+    )
+    carencia_direito_idade = avaliar_carencia_direito_adquirido(
+        nascimento=segurado.nascimento,
+        primeira_filiacao=segurado.primeira_filiacao,
+        periodos=periodos,
+        salarios=salarios,
+        salario_minimo_por_competencia=minimo,
+        data_corte=corte_reforma,
+        idade_minima_anos=Decimal(60 if sexo == "F" else 65),
+        converter_especial=converter_especial,
+        sexo=sexo,
+        carencia_tem_pendencias=carencia_tem_pendencias,
+    )
+    tc_ok = (
+        filiado_ate_reforma
+        and tempo_pre >= tmin
+        and carencia_direito_tempo["elegivel"] is True
+    )
+    carencia_tempo_obs = [
+        "Carência — " + str(carencia_direito_tempo["motivo"])
+        + f" Mínimo: {carencia_direito_tempo['carencia_minima_meses']} competências; "
+        + f"ano de implementação: {carencia_direito_tempo['ano_requisitos_cumpridos'] or 'não comprovado'}."
+    ]
     add(
         "Direito adquirido — tempo de contribuição",
         tc_ok,
@@ -1154,9 +1774,10 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         None,
         None,
         [
-            f"Tempo apurado até 12/11/2019: {tempo_pre:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
+            f"Tempo apurado até {_d(corte_reforma).strftime('%d/%m/%Y')}: {tempo_pre:.4f} anos; "
+            f"carência até {carencia_corte.strftime('%m/%Y')}: {car_pre} meses.",
             "A aplicação do fator previdenciário e da regra de pontos 85/95 exige análise específica; RMI não liberada nesta versão.",
-        ] + filiacao_transitoria_obs,
+        ] + carencia_tempo_obs + filiacao_transitoria_obs,
         rmi_enabled=False,
     )
 
@@ -1164,8 +1785,13 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     idade_adquirida_ok = (
         filiado_ate_reforma
         and _meets_minimum_age(segurado.nascimento, corte_reforma, idade_ant)
-        and car_pre >= 180
+        and carencia_direito_idade["elegivel"] is True
     )
+    carencia_idade_obs = [
+        "Carência — " + str(carencia_direito_idade["motivo"])
+        + f" Mínimo: {carencia_direito_idade['carencia_minima_meses']} competências; "
+        + f"ano de implementação: {carencia_direito_idade['ano_requisitos_cumpridos'] or 'não comprovado'}."
+    ]
     add(
         "Direito adquirido — aposentadoria por idade",
         idade_adquirida_ok,
@@ -1173,9 +1799,10 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         None,
         None,
         [
-            f"Idade em 12/11/2019: {idade_reforma:.4f} anos; carência conservadora até 10/2019: {car_pre} meses.",
+            f"Idade em {_d(corte_reforma).strftime('%d/%m/%Y')}: {idade_reforma:.4f} anos; "
+            f"carência até {carencia_corte.strftime('%m/%Y')}: {car_pre} meses.",
             "Coeficiente e cálculo histórico não são exibidos sem validação integral da média e do histórico contributivo.",
-        ] + filiacao_transitoria_obs,
+        ] + carencia_idade_obs + filiacao_transitoria_obs,
         rmi_enabled=False,
     )
 
@@ -1279,28 +1906,220 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         for r in out:
             if "fator previdenciário" in " ".join(r.observacoes).lower():
                 r.observacoes.append("Fator não calculado: falta tábua IBGE integral para a idade exata e a data de referência.")
+    if tempo_apurado["tem_pendencias"]:
+        pending_months = [
+            item["competencia"]
+            for item in tempo_apurado["competencias_pendentes_pos_reforma"]
+        ]
+        note = (
+            "TEMPO PÓS-EC103 PENDENTE — competências mensais sem salário mínimo "
+            "comprovado não foram convertidas em 30 dias. Analise complementação, "
+            "agrupamento, utilização de excedente e os registros do CNIS: "
+            + ", ".join(pending_months[:8])
+            + ("…" if len(pending_months) > 8 else "")
+            + ". A contagem atual é um limite inferior e não constitui negativa definitiva."
+        )
+        for r in out:
+            if not r.elegivel:
+                r.observacoes.append(note)
+    if tempo_tem_pendencias_documentais:
+        document_note = (
+            "TEMPO PENDENTE DE REVISÃO DOCUMENTAL — há vínculo(s) ou período(s) "
+            "selecionado(s) ainda não revisados, bloqueados por inconsistência ou "
+            "com datas inválidas. Esses períodos não foram somados; a conclusão de "
+            "tempo insuficiente não é definitiva até concluir a revisão."
+        )
+        for r in out:
+            if not r.elegivel:
+                r.observacoes.append(document_note)
+    if tempo_apurado.get("sobreposicoes_especial_graus_pendentes"):
+        overlap_note = (
+            "CONVERSÃO ESPECIAL PENDENTE — foram encontrados trechos concomitantes "
+            "com graus especiais diferentes. Esses dias foram contados uma única vez "
+            "sem multiplicador automático até revisão profissional do enquadramento."
+        )
+        for resultado in out:
+            resultado.observacoes.append(overlap_note)
+    if carencia_tem_pendencias and car < 180:
+        note = (
+            f"CARÊNCIA PENDENTE — a base revisada contém {car} competência(s) computável(is), "
+            "mas há salários, vínculos, categorias ou lacunas do CNIS aguardando conferência. "
+            "O resultado abaixo representa apenas os requisitos comprovados na base atual e "
+            "não constitui negativa definitiva; a carência pode mudar após a análise dos documentos."
+        )
+        for r in out:
+            if not r.elegivel:
+                r.observacoes.append(note)
     return out
 
-def otimizar_descarte(salarios: list[Salario], der: str, tempo_dias: int, tempo_minimo_dias: int) -> dict:
-    """Testa descarte crescente de menores salários; respeita margem temporal informada.
+def otimizar_descarte(
+    salarios: list[Salario],
+    der: str,
+    tempo_dias: int,
+    tempo_minimo_dias: int,
+    *,
+    teto_por_competencia: Optional[dict[str, int]] = None,
+    salario_minimo_por_competencia: Optional[dict[str, int]] = None,
+) -> dict:
+    """Propõe descarte por competência sem sobrescrever escolhas manuais.
 
-    O chamador deve fornecer tempo_dias e tempo_minimo_dias já apurados segundo a regra.
-    Não descarta meses necessários à carência: essa validação adicional cabe ao chamador.
+    Exige fatores de correção e tetos históricos para cada competência usada.
+    Competências posteriores a 10/2019 também exigem salário mínimo e soma
+    compatível; pendências não são tratadas como salário válido. Cada mês é
+    descartado em conjunto, inclusive lançamentos concomitantes. O resultado
+    é apenas uma hipótese: carência, tempo e coeficiente devem ser revalidados.
     """
-    base=media_beneficio(salarios,der,"100",False)
-    if base is None: return {"media_original":None,"media_otimizada":None,"descartes":[],"observacao":"Sem salários válidos."}
-    margem=max(0,tempo_dias-tempo_minimo_dias)
-    candidatos=sorted([s for s in salarios if s.valido and not s.descartar and s.competencia<=der[:7]],key=lambda x:x.valor_centavos)
-    melhor=base; escolhidos=[]
-    # Uma competência descartada pode retirar no máximo um mês de tempo; limite conservador.
-    for s in candidatos[:margem//30]:
-        s.descartar=True
-        nova=media_beneficio(salarios,der,"100",True)
-        if nova is not None and nova>melhor: melhor=nova; escolhidos.append(s.competencia)
-        else: s.descartar=False
-    for s in salarios:
-        if s.competencia not in escolhidos: s.descartar=False
-    return {"media_original":base,"media_otimizada":melhor,"descartes":escolhidos,"observacao":"Otimização preliminar. Exige revalidação de carência, tempo mínimo e coeficiente na regra concreta."}
+    data_der = _d(der)
+    for label, value in (
+        ("Tempo apurado", tempo_dias),
+        ("Tempo mínimo", tempo_minimo_dias),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{label} deve ser um inteiro não negativo.")
+
+    groups: dict[str, list[Salario]] = {}
+    for salary in salarios:
+        competence = str(salary.competencia)
+        if (
+            salary.valido
+            and competence >= "1994-07"
+            and competence <= data_der.strftime("%Y-%m")
+            and int(salary.valor_centavos) > 0
+        ):
+            groups.setdefault(competence, []).append(salary)
+
+    if not groups:
+        return {
+            "status": "BLOQUEADA",
+            "media_original": None,
+            "media_otimizada": None,
+            "descartes": [],
+            "observacao": "Não há competências válidas no PBC para otimizar.",
+        }
+
+    ceilings = teto_por_competencia or {}
+    minimums = salario_minimo_por_competencia or {}
+    missing_factors: list[str] = []
+    missing_ceilings: list[str] = []
+    missing_minimums: list[str] = []
+    below_minimum: list[str] = []
+    for competence, items in groups.items():
+        selected_items = [item for item in items if not item.descartar]
+        if selected_items:
+            factors = [item.indice_correcao for item in selected_items]
+            if any(value is None for value in factors):
+                missing_factors.append(competence)
+            elif any(not value.is_finite() or value <= 0 for value in factors):
+                raise ValueError(f"Fator de correção inválido na competência {competence}.")
+            elif len({value for value in factors}) > 1:
+                raise ValueError(f"Fatores de correção divergentes na competência concomitante {competence}.")
+
+            ceiling = ceilings.get(competence)
+            if ceiling is None or isinstance(ceiling, bool) or int(ceiling) <= 0:
+                missing_ceilings.append(competence)
+
+        if competence >= "2019-11":
+            minimum = minimums.get(competence)
+            if minimum is None or isinstance(minimum, bool) or int(minimum) <= 0:
+                missing_minimums.append(competence)
+            elif sum(int(item.valor_centavos) for item in items) < int(minimum):
+                below_minimum.append(competence)
+
+    if missing_factors or missing_ceilings or missing_minimums or below_minimum:
+        reasons = []
+        if missing_factors:
+            reasons.append("fator MPS ausente: " + ", ".join(sorted(missing_factors)[:8]))
+        if missing_ceilings:
+            reasons.append("teto histórico ausente: " + ", ".join(sorted(missing_ceilings)[:8]))
+        if missing_minimums:
+            reasons.append("salário mínimo ausente: " + ", ".join(sorted(missing_minimums)[:8]))
+        if below_minimum:
+            reasons.append("competências abaixo do mínimo: " + ", ".join(sorted(below_minimum)[:8]))
+        return {
+            "status": "BLOQUEADA",
+            "media_original": None,
+            "media_otimizada": None,
+            "descartes": [],
+            "pendencias": reasons,
+            "observacao": (
+                "O otimizador foi bloqueado porque não há dados oficiais completos "
+                "para comparar salários corrigidos e limitados. Nenhuma escolha manual foi alterada."
+            ),
+        }
+
+    base = media_beneficio(
+        salarios, data_der.isoformat(), "100", True,
+        teto_por_competencia=ceilings,
+    )
+    if base is None:
+        return {
+            "status": "BLOQUEADA",
+            "media_original": None,
+            "media_otimizada": None,
+            "descartes": [],
+            "observacao": "Não há salários selecionados e corrigíveis no PBC.",
+        }
+
+    margin_days = max(0, tempo_dias - tempo_minimo_dias)
+    # Sem os períodos diários por competência, usar 30 dias pode liberar
+    # o descarte de um mês que retire até 31 dias e viole o tempo mínimo.
+    # O limite de 31 dias é conservador: nunca autoriza mais competências
+    # do que a margem comprovada permite.
+    max_competencies = margin_days // 31
+    if max_competencies <= 0:
+        return {
+            "status": "SEM_MARGEM_DE_TEMPO",
+            "media_original": base,
+            "media_otimizada": base,
+            "descartes": [],
+            "observacao": (
+                "Não há margem de pelo menos 30 dias para propor descarte. "
+                "Nenhuma seleção existente foi alterada."
+            ),
+        }
+
+    candidates: list[tuple[str, int, list[Salario]]] = []
+    for competence, items in groups.items():
+        # A escolha manual de descarte de qualquer parcela do mês impede que
+        # o otimizador altere aquela competência.
+        if any(item.descartar for item in items):
+            continue
+        total = sum(int(item.valor_centavos) for item in items)
+        candidates.append((competence, total, items))
+    candidates.sort(key=lambda item: (item[1], item[0]))
+
+    best = base
+    selected: list[str] = []
+    for competence, _, items in candidates:
+        if len(selected) >= max_competencies:
+            break
+        for item in items:
+            item.descartar = True
+        new_average = media_beneficio(
+            salarios, data_der.isoformat(), "100", True,
+            teto_por_competencia=ceilings,
+        )
+        if new_average is not None and new_average > best:
+            best = new_average
+            selected.append(competence)
+        else:
+            for item in items:
+                item.descartar = False
+
+    return {
+        "status": "SUGESTAO_PRELIMINAR",
+        "media_original": base,
+        "media_otimizada": best,
+        "descartes": selected,
+        "quantidade_competencias_descartadas": len(selected),
+        "margem_tempo_dias": margin_days,
+        "limite_conservador_competencias": max_competencies,
+        "observacao": (
+            "Otimização preliminar por competência com fatores e tetos informados. "
+            "Preserva descartes manuais e agrupa concomitantes. Exige revalidação "
+            "de carência, tempo mínimo, coeficiente e demais efeitos legais antes de aplicar."
+        ),
+    }
 
 def resultado_json(resultados: list[ResultadoRegra]) -> str:
     return json.dumps([asdict(r) for r in resultados],ensure_ascii=False,default=str,indent=2)
