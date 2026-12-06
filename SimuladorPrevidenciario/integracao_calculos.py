@@ -1717,7 +1717,7 @@ def analisar_cliente(
             # Não concluir ausência de carência enquanto houver salários/competências
             # pendentes, sem valor ou bloqueados que possam alterar a contagem.
             carencia_tem_pendencias=bool(
-                pending_salaries or automatic_salaries_blocked or missing_salary_values
+                pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
             ),
         )
     except (TypeError, ValueError) as exc:
@@ -1780,14 +1780,14 @@ def analisar_cliente(
         teto_beneficio_centavos=teto_beneficio,
         converter_especial=True,
         carencia_tem_pendencias=bool(
-            pending_salaries or automatic_salaries_blocked or missing_salary_values
+            pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
         ),
     )
     diagnostico_requisitos = diagnosticar_requisitos_regras(
         segurado, periods, salaries, referencia, minimums, annual_rule, rules,
         converter_especial=True,
         carencia_tem_pendencias=bool(
-            pending_salaries or automatic_salaries_blocked or missing_salary_values
+            pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
         ),
     )
     # Não deixar um valor interno do motor escapar para a prévia/histórico.
@@ -1952,7 +1952,7 @@ def analisar_cliente(
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
         "carencia_tem_pendencias": bool(
-            pending_salaries or automatic_salaries_blocked or missing_salary_values
+            pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
         ),
     }
     if cenario_metadata:
@@ -1973,7 +1973,7 @@ def analisar_cliente(
             "nascimento": client["data_nascimento"],
             "sexo": client["sexo"],
             "carencia_tem_pendencias": bool(
-                pending_salaries or automatic_salaries_blocked or missing_salary_values
+                pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
             ),
             "primeira_filiacao_confirmada": confirmed_first_affiliation,
             "periodos": [
