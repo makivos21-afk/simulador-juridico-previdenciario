@@ -723,6 +723,7 @@ def analisar_aposentadoria_especial(
         "O cadastro de PPP/LTCAT ou a extração automática não reconhecem, por si sós, a exposição.",
         "O cálculo não substitui a análise do PPP, LTCAT, agentes nocivos, metodologia, habitualidade/permanência, EPI/EPC, "
         "responsabilidade técnica e legislação aplicável a cada período.",
+        "Para direito adquirido, segurados inscritos até 24/07/1991 podem estar sujeitos à tabela progressiva de carência do art. 142; o sistema exige histórico anual para identificar o ano em que todos os requisitos foram completados.",
         "A ADI 6.309 afastou a idade mínima do art. 19 da EC 103/2019; os embargos de declaração devem ser monitorados. "
         "A elegibilidade pós-reforma é apresentada como preliminar, não como conclusão administrativa ou judicial definitiva.",
         "A vedação à conversão de tempo especial em comum após 13/11/2019 e a fórmula de cálculo da EC 103 foram mantidas no julgamento da ADI 6.309.",
@@ -746,7 +747,7 @@ def analisar_aposentadoria_especial(
         "rmi_homologada": False,
         "avisos": warnings,
         "fundamentos": [
-            "Lei 8.213/1991, arts. 57 e 58.",
+            "Lei 8.213/1991, arts. 24, 25, II, 57, 58 e 142.",
             "EC 103/2019, arts. 19, 21, 25, § 2º, e 26.",
             "Decreto 3.048/1999, arts. 64 a 70, especialmente arts. 66 e 68.",
             "STF, ADI 6.309 — julgamento concluído em 03/06/2026; acórdão publicado em 02/10/2026.",
