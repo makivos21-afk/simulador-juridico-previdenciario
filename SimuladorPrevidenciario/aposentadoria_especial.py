@@ -303,6 +303,7 @@ def _avaliar_direito_adquirido(
     primeira_filiacao: date | None,
     carencia_ate_reforma_meses: int | None,
     carencia_meses_por_ano: dict[str, int] | None,
+    carencia_tem_pendencias: bool,
 ) -> dict[str, Any]:
     """Apura a carência no ano em que todos os requisitos especiais foram completados."""
     cutoff = min(data_base, DATA_CORTE_DIREITO_ADQUIRIDO)
@@ -375,6 +376,17 @@ def _avaliar_direito_adquirido(
             carencia=carencia_ate_reforma_meses,
         )
 
+    if primeira_filiacao > DATA_LIMITE_ART142 and carencia_tem_pendencias:
+        return _resultado_regra(
+            status="PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS",
+            elegivel=None,
+            motivo="Há competências ou salários pendentes, ilegíveis ou bloqueados que podem alterar a carência. Revise o CNIS antes de concluir que o mínimo de 180 contribuições não foi cumprido.",
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+            carencia_minima=CARÊNCIA_ESPECIAL,
+        )
+
     if primeira_filiacao > DATA_LIMITE_ART142:
         return _resultado_regra(
             status="CARENCIA_NAO_CUMPRIDA_ATE_REFORMA",
@@ -442,6 +454,15 @@ def _avaliar_direito_adquirido(
                 ano_requisitos_cumpridos=year,
             )
 
+    if carencia_tem_pendencias:
+        return _resultado_regra(
+            status="PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS",
+            elegivel=None,
+            motivo="Há competências ou salários pendentes, ilegíveis ou bloqueados que podem alterar a carência do art. 142. Revise o CNIS antes de concluir que o requisito não foi cumprido.",
+            dias_especiais=final_time["dias_equivalentes"],
+            dias_minimos=final_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
     if pending_year_status:
         return _resultado_regra(
             status=pending_year_status,
@@ -487,6 +508,7 @@ def analisar_aposentadoria_especial(
     carencia_meses: int | None,
     carencia_ate_reforma_meses: int | None = None,
     carencia_meses_por_ano: dict[str, int] | None = None,
+    carencia_tem_pendencias: bool = False,
 ) -> dict[str, Any]:
     """Avalia direito adquirido, transição (art. 21) e regra pós-reforma.
 
@@ -566,6 +588,7 @@ def analisar_aposentadoria_especial(
         affiliation,
         carencia_ate_reforma_meses,
         carencia_meses_por_ano,
+        bool(carencia_tem_pendencias),
     )
 
     # Regra de transição do art. 21: filiação até 13/11/2019.
@@ -610,6 +633,17 @@ def analisar_aposentadoria_especial(
             status="PENDENTE_CARENCIA_OU_TEMPO_TOTAL",
             elegivel=None,
             motivo="Informe a carência e o tempo total de contribuição para conferir os pontos do art. 21.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+            pontos=points,
+            pontos_minimos=PONTOS_TRANSICAO[target_grade],
+        )
+    elif carencia_meses < CARÊNCIA_ESPECIAL and carencia_tem_pendencias:
+        transition = _resultado_regra(
+            status="PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS",
+            elegivel=None,
+            motivo="Há competências ou salários pendentes, ilegíveis ou bloqueados que podem alterar a carência. Revise o CNIS antes de concluir que o mínimo de 180 contribuições não foi cumprido.",
             dias_especiais=historical["dias_equivalentes"],
             dias_minimos=required_days,
             carencia=carencia_meses,
@@ -695,6 +729,15 @@ def analisar_aposentadoria_especial(
             dias_especiais=historical["dias_equivalentes"],
             dias_minimos=required_days,
             carencia=None,
+        )
+    elif carencia_meses < CARÊNCIA_ESPECIAL and carencia_tem_pendencias:
+        post_reform = _resultado_regra(
+            status="PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS",
+            elegivel=None,
+            motivo="Há competências ou salários pendentes, ilegíveis ou bloqueados que podem alterar a carência. Revise o CNIS antes de concluir que o mínimo de 180 contribuições não foi cumprido.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
         )
     elif carencia_meses < CARÊNCIA_ESPECIAL:
         post_reform = _resultado_regra(
