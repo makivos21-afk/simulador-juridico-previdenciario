@@ -146,6 +146,7 @@ def simular_projecao(
     modalidade: str = "FACULTATIVO_20",
     regras_anuais: dict[int, dict[str, Any]] | None = None,
     declaracao_enquadramento: bool = False,
+    carencia_tem_pendencias: bool = False,
 ) -> dict[str, Any]:
     """Projeta regras urbanas comuns mês a mês, sem persistir contribuições futuras.
 
@@ -175,6 +176,9 @@ def simular_projecao(
     growth = _decimal(crescimento_real_anual_percentual, "Crescimento real anual")
     if growth < Decimal("-5") or growth > Decimal("10"):
         raise ValueError("Crescimento real anual deve ficar entre -5% e 10%.")
+
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
 
     modality = MODALIDADES_SUPORTADAS[modalidade]
     aliquota = modality["aliquota"]
@@ -279,6 +283,7 @@ def simular_projecao(
         piso_beneficio_centavos=minimum_current,
         teto_beneficio_centavos=ceiling_current,
         converter_especial=True,
+        carencia_tem_pendencias=carencia_tem_pendencias,
     )
     for rule in current_rules:
         if rule.elegivel and regra_permitida_na_modalidade(rule):
@@ -362,6 +367,7 @@ def simular_projecao(
             piso_beneficio_centavos=minimum_current,
             teto_beneficio_centavos=ceiling_current,
             converter_especial=True,
+            carencia_tem_pendencias=carencia_tem_pendencias,
         )
         for rule in rules:
             if not rule.elegivel or not regra_permitida_na_modalidade(rule):
@@ -626,6 +632,13 @@ def projetar_aposentadoria_cliente(
         modalidade=modalidade,
         regras_anuais=annual_rules,
         declaracao_enquadramento=declaracao_enquadramento,
+        carencia_tem_pendencias=bool(
+            base.get("carencia_tem_pendencias")
+            or analysis.get("carencia_tem_pendencias")
+            or analysis.get("competencias_pendentes_revisao")
+            or analysis.get("competencias_sem_salario_identificado")
+            or analysis.get("remuneracoes_cnis_bloqueadas")
+        ),
     )
     result["cliente_id"] = int(client_id)
     result["modo_historico"] = analysis.get("modo_analise")
