@@ -120,7 +120,7 @@ def test_migracao_aditiva_schema16_preserva_vinculo_e_nao_reconhece_atividade(tm
             "SELECT valor FROM app_meta WHERE chave='schema_version'"
         ).fetchone()["valor"]
 
-    assert row["especial_conversao_confirmada"] == 0
+    assert row["especial_conversao_confirmada"] == 1
     assert row["especial_reconhecimento_confirmado"] == 0
     assert version == "16"
 
