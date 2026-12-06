@@ -24,6 +24,7 @@ from motor_calculo import (
     avaliar_divisor_minimo_108,
     avaliar_divisor_historico_60,
     carencia_meses,
+    analisar_carencia_meses,
     dias_contribuicao,
     fim_mes_anterior,
     idade_em,
@@ -1632,6 +1633,15 @@ def analisar_cliente(
         if salary_missing:
             continue
 
+        linked_salary = (
+            links_by_id_for_preview.get(int(salary_link_id))
+            if salary_link_id is not None else None
+        ) or {}
+        salary_category = (
+            row.get("categoria_contribuicao")
+            or linked_salary.get("tipo_filiado")
+            or "NAO_IDENTIFICADA"
+        )
         salaries.append(Salario(
             competencia=row["competencia"],
             valor_centavos=int(row["valor_centavos"]),
@@ -1639,6 +1649,9 @@ def analisar_cliente(
             descartar=False,
             valido=True,
             observacao=row.get("observacoes") or "",
+            tipo_filiado=str(salary_category),
+            inicio_vinculo=linked_salary.get("data_inicio"),
+            carencia_confirmada=bool(row.get("carencia_confirmada")),
         ))
         if is_auto_salary:
             automatic_salaries_included += 1
@@ -1694,7 +1707,22 @@ def analisar_cliente(
     days_without_special_conversion = dias_contribuicao(periods, referencia)
     days = dias_contribuicao(periods, referencia, True, client["sexo"])
     days_added_by_special_conversion = days - days_without_special_conversion
-    months = carencia_meses(salaries, minimums, referencia)
+    carencia_analysis = analisar_carencia_meses(salaries, minimums, referencia)
+    months = int(carencia_analysis["meses"])
+    carencia_category_pending = list(carencia_analysis["competencias_pendentes"])
+    if carencia_category_pending:
+        examples = ", ".join(
+            str(item["competencia"]) for item in carencia_category_pending[:8]
+        )
+        warnings.append(
+            f"{len(carencia_category_pending)} competência(s) não foram contadas na carência "
+            f"por categoria, mínimo ou tempestividade ainda não confirmados ({examples}). "
+            "A remuneração revisada permanece disponível para a média, sem ser presumida como carência."
+        )
+    carencia_has_pending = bool(
+        pending_salaries or automatic_salaries_blocked or automatic_links_blocked
+        or missing_salary_values or carencia_category_pending
+    )
     special_periods: list[PeriodoEspecial] = []
     invalid_special_periods = 0
     for special_row in all_links:
@@ -1770,9 +1798,7 @@ def analisar_cliente(
             carencia_meses_por_ano=special_carency_by_year,
             # Não concluir ausência de carência enquanto houver salários/competências
             # pendentes, sem valor ou bloqueados que possam alterar a contagem.
-            carencia_tem_pendencias=bool(
-                pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
-            ),
+            carencia_tem_pendencias=carencia_has_pending,
         )
     except (TypeError, ValueError) as exc:
         special_retirement = {
@@ -2005,9 +2031,8 @@ def analisar_cliente(
         "vinculos_cnis_bloqueados": automatic_links_blocked,
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
-        "carencia_tem_pendencias": bool(
-            pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
-        ),
+        "carencia_tem_pendencias": carencia_has_pending,
+        "carencia_competencias_pendentes_categoria": carencia_category_pending,
     }
     if cenario_metadata:
         resultado["cenario_acerto"] = {
@@ -2026,9 +2051,8 @@ def analisar_cliente(
         resultado["base_projecao"] = {
             "nascimento": client["data_nascimento"],
             "sexo": client["sexo"],
-            "carencia_tem_pendencias": bool(
-                pending_salaries or automatic_salaries_blocked or automatic_links_blocked or missing_salary_values
-            ),
+            "carencia_tem_pendencias": carencia_has_pending,
+            "carencia_competencias_pendentes_categoria": carencia_category_pending,
             "primeira_filiacao_confirmada": confirmed_first_affiliation,
             "periodos": [
                 {
@@ -2048,6 +2072,9 @@ def analisar_cliente(
                     "valor_centavos": int(item.valor_centavos),
                     "descartar": bool(item.descartar),
                     "valido": bool(item.valido),
+                    "tipo_filiado": item.tipo_filiado,
+                    "inicio_vinculo": item.inicio_vinculo,
+                    "carencia_confirmada": bool(item.carencia_confirmada),
                 }
                 for item in salaries
             ],
