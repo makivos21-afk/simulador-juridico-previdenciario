@@ -99,9 +99,10 @@ def test_migracao_aditiva_schema16_preserva_vinculo_e_nao_reconhece_atividade(tm
         )
         cursor = conn.execute(
             """INSERT INTO vinculos
-               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
-                status_revisao, criado_em, atualizado_em)
-               VALUES (?, 'ESPECIAL', '2000-01-01', '2000-12-31', 1,
+               (cliente_id, categoria, data_inicio, data_fim,
+                especial_conversao_confirmada, incluir_calculo, status_revisao,
+                criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', '2000-01-01', '2000-12-31', 1, 1,
                        'REVISADO', ?, ?)""",
             (client_id, now, now),
         )
