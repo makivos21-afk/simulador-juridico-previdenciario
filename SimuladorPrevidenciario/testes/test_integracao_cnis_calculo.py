@@ -825,3 +825,50 @@ def test_tempo_anos_decimal_integracao_usa_365_dias(tmp_path: Path) -> None:
     result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
     assert result["tempo_anos_decimal"] == Decimal(result["tempo_dias"]) / Decimal("365")
 
+
+
+def test_previa_bloqueia_remuneracoes_duplicadas_sem_bloquear_tempo_do_vinculo(tmp_path: Path) -> None:
+    db = Database(tmp_path / "cnis-remuneracao-duplicada.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com remuneração duplicada",
+        cpf="12345678901",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', '2020-01-01', '2026-12-01', 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for _ in range(2):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    observacoes, criado_em, atualizado_em)
+                   VALUES (?, ?, '2020-01', 200000, 'PENDENTE_CONFERENCIA',
+                           0, 0, ?, ?, ?)""",
+                (
+                    client_id, link_id,
+                    '{"documento_cnis_id":92,"confianca_extracao":"ALTA","indicadores":[]}',
+                    now, now,
+                ),
+            )
+
+    result = analisar_cliente(
+        db, client_id, data_referencia="2026-12-01",
+        modo_automatico=True,
+    )
+
+    assert result["tempo_dias"] > 0
+    assert result["remuneracoes_cnis_bloqueadas"] == 2
+    assert result["carencia_tem_pendencias"] is True
+    assert result["carencia_meses"] == 0
