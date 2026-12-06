@@ -15,6 +15,14 @@ DATA_ENTRADA_EC103 = date(2019, 11, 13)
 DATA_CORTE_DIREITO_ADQUIRIDO = date(2019, 11, 12)
 DIAS_POR_ANO = Decimal("365.2425")
 CARÊNCIA_ESPECIAL = 180
+DATA_LIMITE_ART142 = date(1991, 7, 24)
+TABELA_CARENCIA_ART142 = {
+    1991: 60, 1992: 60, 1993: 66, 1994: 72, 1995: 78,
+    1996: 90, 1997: 96, 1998: 102, 1999: 108, 2000: 114,
+    2001: 120, 2002: 126, 2003: 132, 2004: 138, 2005: 144,
+    2006: 150, 2007: 156, 2008: 162, 2009: 168, 2010: 174,
+    2011: 180,
+}
 PONTOS_TRANSICAO = {15: 66, 20: 76, 25: 86}
 
 # Art. 66, § 2º, do Decreto 3.048/1999: conversão entre graus especiais.
@@ -272,6 +280,8 @@ def _resultado_regra(
     carencia: int | None,
     pontos: Decimal | None = None,
     pontos_minimos: int | None = None,
+    carencia_minima: int = CARÊNCIA_ESPECIAL,
+    ano_requisitos_cumpridos: int | None = None,
 ) -> dict[str, Any]:
     return {
         "status": status,
@@ -280,7 +290,8 @@ def _resultado_regra(
         "dias_especiais_equivalentes": dias_especiais,
         "dias_especiais_minimos": dias_minimos,
         "carencia_meses": carencia,
-        "carencia_minima_meses": CARÊNCIA_ESPECIAL,
+        "carencia_minima_meses": carencia_minima,
+        "ano_requisitos_cumpridos": ano_requisitos_cumpridos,
         "pontos": str(pontos) if pontos is not None else None,
         "pontos_minimos": pontos_minimos,
     }
@@ -295,6 +306,7 @@ def analisar_aposentadoria_especial(
     tempo_contribuicao_dias: int | None,
     carencia_meses: int | None,
     carencia_ate_reforma_meses: int | None = None,
+    carencia_meses_por_ano: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Avalia direito adquirido, transição (art. 21) e regra pós-reforma.
 
