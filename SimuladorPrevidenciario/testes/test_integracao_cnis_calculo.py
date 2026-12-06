@@ -540,3 +540,68 @@ def test_analisar_cliente_expoe_base_de_projecao_somente_quando_solicitada(tmp_p
     assert with_base["base_projecao"]["sexo"] == "M"
     assert with_base["base_projecao"]["periodos"][0]["inicio"] == "2000-01-01"
     assert with_base["base_projecao"]["salarios"][0]["competencia"] == "2026-11"
+
+def test_conversao_especial_exige_confirmacao_manual_e_nao_acrescenta_carencia(tmp_path: Path) -> None:
+    db = Database(tmp_path / "conversao-especial-confirmada.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Segurado Especial Sintético",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                especial_grau, especial_conversao_confirmada, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', 'Empresa sintética', '2000-01-01', '2000-12-31',
+                       20, 1, 1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["tempo_dias_sem_conversao_especial"] == 366
+    assert result["tempo_dias"] == 640
+    assert result["dias_acrescidos_conversao_especial"] == 274
+    assert result["vinculos_especiais_com_conversao_confirmada"] == 1
+    assert result["carencia_meses"] == 0
+    assert any(
+        "não acrescenta carência" in aviso
+        for aviso in result["avisos"]
+    )
+
+
+def test_conversao_especial_nao_confirmada_conta_apenas_de_data_a_data(tmp_path: Path) -> None:
+    db = Database(tmp_path / "conversao-especial-nao-confirmada.sqlite3")
+    db.initialize(seed=True)
+    client_id = db.add_client(
+        nome="Segurado Especial Sintético",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="F",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, empregador, data_inicio, data_fim,
+                especial_grau, especial_conversao_confirmada, incluir_calculo,
+                status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', 'Empresa sintética', '2000-01-01', '2000-12-31',
+                       25, 0, 1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["tempo_dias_sem_conversao_especial"] == 366
+    assert result["tempo_dias"] == 366
+    assert result["dias_acrescidos_conversao_especial"] == 0
+    assert result["vinculos_especiais_sem_conversao_confirmada"] == 1
+
