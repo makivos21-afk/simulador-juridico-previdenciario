@@ -321,3 +321,24 @@ def test_art142_nao_nega_direito_com_historico_baixo_se_ha_salarios_pendentes():
     acquired = result["direito_adquirido"]
     assert acquired["elegivel"] is None
     assert acquired["status"] == "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS"
+
+
+def test_periodo_especial_pendente_impede_negativa_quando_tempo_reconhecido_e_insuficiente():
+    result = analisar_aposentadoria_especial(
+        [
+            _period("2010-01-01", "2020-01-01", 25, recognized=True),
+            _period("2000-01-01", "2010-01-01", 25, recognized=False),
+        ],
+        nascimento="1965-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=12000,
+        carencia_meses=240,
+        carencia_ate_reforma_meses=180,
+    )
+    assert result["tempo_especial"]["dias_equivalentes"] is not None
+    assert result["tempo_especial"]["dias_pendentes_revisao"] > 0
+    assert result["direito_adquirido"]["elegivel"] is None
+    assert result["direito_adquirido"]["status"] == "PENDENTE_REVISAO_ESPECIAL"
+    assert result["regra_transicao_art21"]["elegivel"] is None
+    assert result["regra_transicao_art21"]["status"] == "PENDENTE_REVISAO_ESPECIAL"
