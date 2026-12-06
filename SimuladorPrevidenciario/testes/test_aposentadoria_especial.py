@@ -257,8 +257,8 @@ def test_art142_nao_presume_carencia_quando_falta_historico_anual():
         data_base="2026-12-31",
         tempo_contribuicao_dias=12000,
         carencia_meses=300,
-        carencia_ate_reforma_meses=160,
-        carencia_meses_por_ano={"2016": 150, "2017": 156, "2018": 162, "2019": 160},
+        carencia_ate_reforma_meses=179,
+        carencia_meses_por_ano={"2016": 149, "2017": 155, "2018": 161, "2019": 179},
     )
     assert result["direito_adquirido"]["elegivel"] is None
     assert result["direito_adquirido"]["status"] == "PENDENTE_HISTORICO_CARENCIA_ART142"
