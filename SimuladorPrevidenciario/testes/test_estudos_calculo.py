@@ -656,8 +656,10 @@ def test_snapshot_study_keeps_special_conversion_flag_across_versions(tmp_path):
     )
     current = db.get_calculation_study(study_id)
     versions = db.list_calculation_study_versions(study_id)
+    by_number = {item["numero_versao"]: item for item in versions}
     assert current["snapshot_integrity_ok"] is True
     assert current["snapshot"]["vinculos"][0]["especial_conversao_confirmada"] == 0
-    assert versions[0]["snapshot"]["vinculos"][0]["especial_conversao_confirmada"] == 1
+    assert by_number[1]["snapshot"]["vinculos"][0]["especial_conversao_confirmada"] == 1
+    assert by_number[2]["snapshot"]["vinculos"][0]["especial_conversao_confirmada"] == 0
     assert all(item["integridade_ok"] for item in versions)
 
