@@ -296,8 +296,14 @@ def analisar_carencia_meses(
             except (TypeError, ValueError):
                 pendente(competencia, "início do vínculo não identificado para aplicar a regra anterior à Reforma")
                 continue
-            if inicio >= inicio_reforma or competencia < inicio.strftime("%Y-%m"):
-                # Início da atividade em/apos 14/11/2019 não tem a exceção do § 8º.
+            if competencia < inicio.strftime("%Y-%m"):
+                pendente(
+                    competencia,
+                    "competência anterior ao início do vínculo associado; exige associação/revisão",
+                )
+                continue
+            if inicio >= inicio_reforma:
+                # Atividade iniciada em/apos 14/11/2019 não recebe a exceção do § 8º.
                 totais_por_competencia[competencia] = (
                     totais_por_competencia.get(competencia, 0) + int(salario.valor_centavos)
                 )
