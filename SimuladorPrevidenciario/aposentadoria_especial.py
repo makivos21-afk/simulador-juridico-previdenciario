@@ -542,7 +542,8 @@ def analisar_aposentadoria_especial(
         "A ADI 6.309 afastou a idade mínima do art. 19 da EC 103/2019; os embargos de declaração devem ser monitorados. "
         "A elegibilidade pós-reforma é apresentada como preliminar, não como conclusão administrativa ou judicial definitiva.",
         "A vedação à conversão de tempo especial em comum após 13/11/2019 e a fórmula de cálculo da EC 103 foram mantidas no julgamento da ADI 6.309.",
-        "Esta etapa não calcula RMI e não utiliza a conversão especial-em-comum da simulação geral para completar tempo de exposição.",
+        "Na pontuação do art. 21, o tempo comum e especial é somado em dias, sem aplicação de fator de conversão especial-em-comum; a exposição especial permanece requisito separado.",
+        "Esta etapa não calcula RMI e não utiliza a conversão especial-em-comum da simulação geral para completar tempo de exposição ou elevar pontos do art. 21.",
     ]
     return {
         "data_base": reference.isoformat(),
@@ -565,5 +566,6 @@ def analisar_aposentadoria_especial(
             "EC 103/2019, arts. 19, 21, 25, § 2º, e 26.",
             "Decreto 3.048/1999, arts. 64 a 70, especialmente arts. 66 e 68.",
             "STF, ADI 6.309 — julgamento concluído em 03/06/2026; acórdão publicado em 02/10/2026.",
+            "TRF3, 10ª Turma, Apelação Cível 5003139-59.2023.4.03.6106 — pontuação do art. 21 considera períodos comuns e especiais sem fatores de conversão.",
         ],
     }
