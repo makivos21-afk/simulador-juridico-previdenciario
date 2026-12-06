@@ -116,7 +116,9 @@ def test_carencia_de_direito_adquirido_e_verificada_no_corte_da_reforma():
         carencia_ate_reforma_meses=179,
         carencia_meses_por_ano={
             "2004": 137, "2005": 143, "2006": 149, "2007": 155,
-            "2008": 161, "2009": 167, "2010": 173, "2011": 179
+            "2008": 161, "2009": 167, "2010": 173, "2011": 179,
+            "2012": 179, "2013": 179, "2014": 179, "2015": 179,
+            "2016": 179, "2017": 179, "2018": 179, "2019": 179
         },
     )
     assert result["direito_adquirido"]["elegivel"] is False
