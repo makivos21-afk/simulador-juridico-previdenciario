@@ -1030,10 +1030,31 @@ def test_lacuna_entre_remuneracoes_do_vinculo_mantem_carencia_pendente_sem_inven
     )
     now = "2026-12-02T12:00:00-03:00"
     with db.connection() as conn:
-        for competence in ("2020-01", "2020-03"):
+        source_cursor = conn.execute(
+            """INSERT INTO fontes_dados
+               (codigo, orgao, titulo, url, data_consulta, oficial, observacoes)
+               VALUES ('TESTE_SALARIO_MINIMO_CARENCIA', 'TESTE', 'Fonte de fixture',
+                       'https://example.invalid/teste', '2026-12-06', 0,
+                       'Fonte sintética usada exclusivamente em testes automatizados')"""
+        )
+        source_id = int(source_cursor.lastrowid)
+        conjunto_id = db._insert_dataset(
+            conn,
+            code="TESTE_SALARIO_MINIMO_CARENCIA",
+            version="2020-fixture-v1",
+            description="Salário mínimo sintético para teste de lacuna de carência",
+            data_type="SALARIO_MINIMO",
+            period_start="2020-01",
+            period_end="2020-03",
+            source_id=source_id,
+            notes="Valores de fixture, não usar como base jurídica.",
+        )
+        for competence, amount in (("2020-01", 103900), ("2020-03", 104500)):
             conn.execute(
-                "INSERT INTO salario_minimo (competencia, valor_centavos) VALUES (?, 104500)",
-                (competence,),
+                """INSERT INTO salario_minimo
+                   (competencia, valor_centavos, conjunto_id, fonte_id)
+                   VALUES (?, ?, ?, ?)""",
+                (competence, amount, conjunto_id, source_id),
             )
         link = conn.execute(
             """INSERT INTO vinculos
