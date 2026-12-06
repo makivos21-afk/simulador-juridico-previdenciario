@@ -1082,3 +1082,82 @@ def test_lacuna_entre_remuneracoes_do_vinculo_mantem_carencia_pendente_sem_inven
     assert len(result["carencia_lacunas_cnis_pendentes"]) == 1
     assert "2020-02" in result["carencia_lacunas_cnis_pendentes"][0]["descricao"]
     assert any("lacuna(s) de remuneração" in aviso for aviso in result["avisos"])
+
+
+def test_integracao_usa_competencias_integrais_pos_reforma_com_piso_e_bloqueia_abaixo_minimo(tmp_path: Path) -> None:
+    db = Database(tmp_path / "tempo-pos-reforma.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Tempo pós-Reforma com remunerações",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2020-02-11",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        source_cursor = conn.execute(
+            """INSERT INTO fontes_dados
+               (codigo, orgao, titulo, url, data_consulta, oficial, observacoes)
+               VALUES ('TESTE_TEMPO_EC103', 'TESTE', 'Fonte de fixture',
+                       'https://example.invalid/tempo', '2026-12-06', 0,
+                       'Fonte sintética exclusiva para teste automatizado')"""
+        )
+        source_id = int(source_cursor.lastrowid)
+        conjunto_id = db._insert_dataset(
+            conn,
+            code="TESTE_TEMPO_EC103",
+            version="2019-2020-fixture-v1",
+            description="Salários mínimos sintéticos para teste de tempo pós EC103",
+            data_type="SALARIO_MINIMO",
+            period_start="2019-11",
+            period_end="2020-02",
+            source_id=source_id,
+            notes="Dados sintéticos, não usar como base jurídica.",
+        )
+        for competence, amount in (
+            ("2019-11", 99800), ("2019-12", 99800),
+            ("2020-01", 104500), ("2020-02", 104500),
+        ):
+            conn.execute(
+                """INSERT INTO salario_minimo
+                   (competencia, valor_centavos, conjunto_id, fonte_id)
+                   VALUES (?, ?, ?, ?)""",
+                (competence, amount, conjunto_id, source_id),
+            )
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2019-11-20', '2020-02-10',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for competence, amount in (
+            ("2019-11", 50000), ("2019-12", 99800),
+            ("2020-01", 80000), ("2020-02", 104500),
+        ):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    criado_em, atualizado_em)
+                   VALUES (?, ?, ?, ?, 'REVISADO', 0, 0, ?, ?)""",
+                (client_id, link_id, competence, amount, now, now),
+            )
+
+    result = analisar_cliente(db, client_id, data_referencia="2020-02-11")
+
+    # Novembro e janeiro abaixo do mínimo não contam; dezembro e fevereiro
+    # contam 30 dias cada, inclusive competências com atividade parcial.
+    assert result["tempo_dias"] == 60
+    assert result["tempo_dias_pre_reforma"] == 0
+    assert result["tempo_dias_pos_reforma"] == 60
+    assert [x["competencia"] for x in result["tempo_competencias_pos_reforma_validas"]] == [
+        "2019-12", "2020-02"
+    ]
+    assert [x["competencia"] for x in result["tempo_competencias_pos_reforma_pendentes"]] == [
+        "2019-11", "2020-01"
+    ]
+    assert result["carencia_tem_pendencias"] is True
