@@ -636,3 +636,48 @@ def test_base_projecao_preserva_confirmacao_de_conversao_especial(tmp_path: Path
     assert result["base_projecao"]["periodos"][0]["especial_grau"] == 20
     assert result["base_projecao"]["periodos"][0]["especial_conversao_confirmada"] is True
 
+
+
+def test_previa_especial_so_computa_com_confirmacao_profissional_expressa(tmp_path: Path) -> None:
+    db = Database(tmp_path / "aposentadoria-especial-reconhecimento.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado Teste",
+        cpf="12345678901",
+        data_nascimento="1960-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = Database._now()
+    with db.connection() as conn:
+        cursor = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, especial_grau,
+                especial_conversao_confirmada, especial_reconhecimento_confirmado,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', '1990-01-01', '2020-12-31', 25, 0, 0, 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(cursor.lastrowid)
+
+    pending = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+    pending_special = pending["aposentadoria_especial"]
+    assert pending_special["tempo_especial"]["status"] == "PENDENTE_REVISAO_ESPECIAL"
+    assert pending_special["tempo_especial"]["dias_equivalentes"] == 0
+    assert pending_special["tempo_especial"]["dias_pendentes_revisao"] > 0
+    assert pending_special["regra_transicao_art21"]["elegivel"] is None
+
+    with db.connection() as conn:
+        conn.execute(
+            "UPDATE vinculos SET especial_reconhecimento_confirmado=1 WHERE id=?",
+            (link_id,),
+        )
+
+    reviewed = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+    reviewed_special = reviewed["aposentadoria_especial"]
+    assert reviewed_special["tempo_especial"]["status"] == "APURADO"
+    assert reviewed_special["tempo_especial"]["dias_equivalentes"] > 0
+    assert reviewed_special["tempo_especial"]["dias_pendentes_revisao"] == 0
+    assert reviewed_special["direito_adquirido"]["status"] == "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA"
+    assert reviewed_special["rmi_homologada"] is False
