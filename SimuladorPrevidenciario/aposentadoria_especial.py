@@ -177,10 +177,37 @@ def _apurar_tempo_especial(
             )
         )
     ]
-    if individually_qualified:
-        selected_grade = max(
-            individually_qualified, key=lambda grade: days_by_grade[grade]
-        )
+    if len(individually_qualified) > 1:
+        return {
+            "status": "PENDENTE_MULTIPLOS_GRAUS_INDIVIDUALMENTE_QUALIFICADOS",
+            "metodo_apuracao": "PENDENTE_ESCOLHA_DE_ENQUADRAMENTO",
+            "dias_brutos": sum(nonzero.values()),
+            "dias_equivalentes": None,
+            "grau_preponderante": None,
+            "grau_enquadramento": None,
+            "graus_individuais_qualificados": sorted(individually_qualified),
+            "dias_por_grau": {str(k): v for k, v in days_by_grade.items()},
+            "dias_pendentes_revisao": pendentes,
+            "fatores_aplicados": {},
+            "opcoes_individuais": [
+                {
+                    "grau": grade,
+                    "dias": days_by_grade[grade],
+                    "dias_minimos": int(
+                        (Decimal(grade) * DIAS_POR_ANO).quantize(
+                            Decimal("1"), rounding=ROUND_HALF_UP
+                        )
+                    ),
+                }
+                for grade in sorted(individually_qualified)
+            ],
+            "avisos": [
+                "Mais de um grau especial atingiu individualmente o tempo mínimo. "
+                "O sistema não seleciona automaticamente o enquadramento; confira os períodos e escolha a hipótese aplicável."
+            ],
+        }
+    if len(individually_qualified) == 1:
+        selected_grade = individually_qualified[0]
         return {
             "status": "APURADO",
             "metodo_apuracao": "TEMPO_INDIVIDUAL",
