@@ -64,7 +64,7 @@ def test_schema_cria_tabela_de_fatores_de_correcao_por_referencia(tmp_path):
     assert version == str(SCHEMA_VERSION)
     assert SCHEMA_VERSION >= 7
 
-def test_schema15_inclui_flag_de_conversao_especial_com_padrao_seguro(tmp_path):
+def test_schema16_inclui_flags_especiais_com_padrao_seguro(tmp_path):
     database = Database(tmp_path / "cliente.sqlite3")
     database.initialize(seed=False)
 
@@ -76,10 +76,12 @@ def test_schema15_inclui_flag_de_conversao_especial_com_padrao_seguro(tmp_path):
 
     assert "especial_conversao_confirmada" in columns
     assert str(columns["especial_conversao_confirmada"]["dflt_value"]).strip("()") == "0"
+    assert "especial_reconhecimento_confirmado" in columns
+    assert str(columns["especial_reconhecimento_confirmado"]["dflt_value"]).strip("()") == "0"
 
 
-def test_migracao_aditiva_schema15_preserva_vinculo_e_nao_confirma_conversao(tmp_path):
-    database = Database(tmp_path / "legado-v14.sqlite3")
+def test_migracao_aditiva_schema16_preserva_vinculo_e_nao_reconhece_atividade(tmp_path):
+    database = Database(tmp_path / "legado-v15.sqlite3")
     database.initialize(seed=False)
     now = Database._now()
     client_id = database.add_client(
@@ -91,9 +93,9 @@ def test_migracao_aditiva_schema15_preserva_vinculo_e_nao_confirma_conversao(tmp
     )
 
     with database.connection() as conn:
-        conn.execute("ALTER TABLE vinculos DROP COLUMN especial_conversao_confirmada")
+        conn.execute("ALTER TABLE vinculos DROP COLUMN especial_reconhecimento_confirmado")
         conn.execute(
-            "UPDATE app_meta SET valor='14' WHERE chave='schema_version'"
+            "UPDATE app_meta SET valor='15' WHERE chave='schema_version'"
         )
         cursor = conn.execute(
             """INSERT INTO vinculos
@@ -109,7 +111,8 @@ def test_migracao_aditiva_schema15_preserva_vinculo_e_nao_confirma_conversao(tmp
 
     with database.connection() as conn:
         row = conn.execute(
-            "SELECT especial_conversao_confirmada FROM vinculos WHERE id=?",
+            """SELECT especial_conversao_confirmada, especial_reconhecimento_confirmado
+               FROM vinculos WHERE id=?""",
             (link_id,),
         ).fetchone()
         version = conn.execute(
@@ -117,5 +120,6 @@ def test_migracao_aditiva_schema15_preserva_vinculo_e_nao_confirma_conversao(tmp
         ).fetchone()["valor"]
 
     assert row["especial_conversao_confirmada"] == 0
-    assert version == "15"
+    assert row["especial_reconhecimento_confirmado"] == 0
+    assert version == "16"
 
