@@ -76,8 +76,8 @@ def test_sobreposicao_de_graus_diferentes_bloqueia_conversao_automatica():
 def test_empate_na_atividade_preponderante_exige_revisao():
     result = analisar_aposentadoria_especial(
         [
-            _period("2000-01-01", "2004-12-31", 15),
-            _period("2005-01-01", "2009-12-31", 20),
+            _period("2001-01-01", "2005-12-31", 15),
+            _period("2006-01-01", "2010-12-31", 20),
         ],
         nascimento="1970-01-01",
         primeira_filiacao="2000-01-01",
