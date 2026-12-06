@@ -27,6 +27,7 @@ from motor_calculo import (
     dias_contribuicao,
     fim_mes_anterior,
     idade_em,
+    _years_days,
 )
 
 CATEGORIAS_URBANAS_GERAIS = {"COMUM", "RECOLHIMENTO"}
@@ -1914,7 +1915,7 @@ def analisar_cliente(
         "dias_acrescidos_conversao_especial": days_added_by_special_conversion,
         "vinculos_especiais_com_conversao_confirmada": special_conversion_selected,
         "vinculos_especiais_sem_conversao_confirmada": special_conversion_unconfirmed,
-        "tempo_anos_decimal": Decimal(days) / Decimal("365.2425"),
+        "tempo_anos_decimal": _years_days(days),
         "carencia_meses": months,
         "vinculos_selecionados": len(periods),
         "vinculos_pendentes": pending_links,
@@ -1950,6 +1951,9 @@ def analisar_cliente(
         "vinculos_cnis_bloqueados": automatic_links_blocked,
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
+        "carencia_tem_pendencias": bool(
+            pending_salaries or automatic_salaries_blocked or missing_salary_values
+        ),
     }
     if cenario_metadata:
         resultado["cenario_acerto"] = {
@@ -1968,6 +1972,9 @@ def analisar_cliente(
         resultado["base_projecao"] = {
             "nascimento": client["data_nascimento"],
             "sexo": client["sexo"],
+            "carencia_tem_pendencias": bool(
+                pending_salaries or automatic_salaries_blocked or missing_salary_values
+            ),
             "primeira_filiacao_confirmada": confirmed_first_affiliation,
             "periodos": [
                 {
