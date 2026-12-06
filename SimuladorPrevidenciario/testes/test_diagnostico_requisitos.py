@@ -222,3 +222,26 @@ def test_importador_ibge_manual_nao_confirma_origem_por_autodeclaracao():
         for keyword in manual_calls[0].keywords
     )
 
+
+
+def test_transicao_com_carencia_pendente_retorna_dados_insuficientes():
+    person = Segurado("1955-01-01", "M", "1980-01-01")
+    periods = [Periodo("1980-01-01", "2026-12-01", categoria="COMUM")]
+    results = avaliar_regras(
+        person, periods, [], "2026-12-01",
+        carencia_tem_pendencias=True,
+    )
+    diagnosis = diagnosticar_requisitos_regras(
+        person, periods, [], "2026-12-01", {}, None, results,
+        carencia_tem_pendencias=True,
+    )
+    art18 = next(
+        item for item in diagnosis["regras"]
+        if item["regra"].startswith("Transição — aposentadoria por idade (art. 18")
+    )
+    assert art18["status"] == "DADOS_INSUFICIENTES"
+    carencia = next(
+        item for item in art18["requisitos"] if item["codigo"] == "CARENCIA"
+    )
+    assert carencia["status"] == "DADO_NAO_CONFIRMADO"
+    assert "não conclua pela negativa" in carencia["descricao"]
