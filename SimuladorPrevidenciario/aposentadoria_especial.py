@@ -136,6 +136,9 @@ def _apurar_tempo_especial(
             "dias_brutos": 0,
             "dias_equivalentes": 0,
             "grau_preponderante": None,
+            "grau_enquadramento": None,
+            "metodo_apuracao": "PENDENTE_REVISAO" if pendentes else None,
+            "graus_individuais_qualificados": [],
             "dias_por_grau": {"15": 0, "20": 0, "25": 0},
             "dias_pendentes_revisao": pendentes,
             "fatores_aplicados": {},
@@ -147,6 +150,9 @@ def _apurar_tempo_especial(
             "dias_brutos": None,
             "dias_equivalentes": None,
             "grau_preponderante": None,
+            "grau_enquadramento": None,
+            "metodo_apuracao": "PENDENTE_SOBREPOSICAO",
+            "graus_individuais_qualificados": [],
             "dias_por_grau": None,
             "dias_pendentes_revisao": pendentes,
             "fatores_aplicados": {},
@@ -161,14 +167,43 @@ def _apurar_tempo_especial(
         for grade in (15, 20, 25)
     }
     nonzero = {grade: days for grade, days in days_by_grade.items() if days > 0}
+    # O art. 66 só autoriza a conversão entre graus quando nenhum dos períodos,
+    # isoladamente, atingiu o tempo mínimo da própria atividade.
+    individually_qualified = [
+        grade for grade, days in nonzero.items()
+        if days >= int(
+            (Decimal(grade) * DIAS_POR_ANO).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        )
+    ]
+    if individually_qualified:
+        selected_grade = max(
+            individually_qualified, key=lambda grade: days_by_grade[grade]
+        )
+        return {
+            "status": "APURADO",
+            "metodo_apuracao": "TEMPO_INDIVIDUAL",
+            "dias_brutos": sum(nonzero.values()),
+            "dias_equivalentes": days_by_grade[selected_grade],
+            "grau_preponderante": None,
+            "grau_enquadramento": selected_grade,
+            "graus_individuais_qualificados": sorted(individually_qualified),
+            "dias_por_grau": {str(k): v for k, v in days_by_grade.items()},
+            "dias_pendentes_revisao": pendentes,
+            "fatores_aplicados": {str(selected_grade): "1.00"},
+        }
     largest = max(nonzero.values())
     dominant = [grade for grade, days in nonzero.items() if days == largest]
     if len(dominant) != 1:
         return {
             "status": "PENDENTE_EMPATE_ATIVIDADE_PREPONDERANTE",
+            "metodo_apuracao": "PENDENTE_ATIVIDADE_PREPONDERANTE",
             "dias_brutos": sum(nonzero.values()),
             "dias_equivalentes": None,
             "grau_preponderante": None,
+            "grau_enquadramento": None,
+            "graus_individuais_qualificados": [],
             "dias_por_grau": {str(k): v for k, v in days_by_grade.items()},
             "dias_pendentes_revisao": pendentes,
             "fatores_aplicados": {},
@@ -188,9 +223,12 @@ def _apurar_tempo_especial(
     equivalent_days = int(equivalent.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
     return {
         "status": "APURADO",
+        "metodo_apuracao": "ART66_ATIVIDADE_PREPONDERANTE",
         "dias_brutos": sum(nonzero.values()),
         "dias_equivalentes": equivalent_days,
         "grau_preponderante": target,
+        "grau_enquadramento": target,
+        "graus_individuais_qualificados": [],
         "dias_por_grau": {str(k): v for k, v in days_by_grade.items()},
         "dias_pendentes_revisao": pendentes,
         "fatores_aplicados": factors,
@@ -269,7 +307,7 @@ def analisar_aposentadoria_especial(
         periods,
         min(reference, DATA_CORTE_DIREITO_ADQUIRIDO),
     )
-    target_grade = historical.get("grau_preponderante")
+    target_grade = historical.get("grau_enquadramento") or historical.get("grau_preponderante")
     required_days = (
         int((Decimal(target_grade) * DIAS_POR_ANO).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         if target_grade in {15, 20, 25}
@@ -289,7 +327,7 @@ def analisar_aposentadoria_especial(
     )
 
     # Direito adquirido: requisitos completados antes da entrada em vigor da EC 103.
-    acquired_grade = acquired_cutoff.get("grau_preponderante")
+    acquired_grade = acquired_cutoff.get("grau_enquadramento") or acquired_cutoff.get("grau_preponderante")
     acquired_min_days = (
         int((Decimal(acquired_grade) * DIAS_POR_ANO).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         if acquired_grade in {15, 20, 25}
