@@ -1202,3 +1202,73 @@ def test_regras_gerais_explicam_que_carencia_pendente_nao_e_negativa_definitiva(
         "não constitui negativa definitiva" in texto
         for texto in transicao.observacoes
     )
+
+
+
+def test_tempo_pos_reforma_conta_mes_integral_de_30_dias_mesmo_parcial():
+    period = Periodo("2020-01-20", "2020-01-31", categoria="COMUM")
+    salary = Salario("2020-01", 200000)
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2020-01": 104500}, "2020-01-31"
+    )
+    assert result["dias_pre_reforma"] == 0
+    assert result["dias_pos_reforma"] == 30
+    assert result["dias"] == 30
+
+
+def test_tempo_pos_reforma_abaixo_do_minimo_nao_conta_e_fica_pendente():
+    period = Periodo("2020-01-01", "2020-01-31", categoria="COMUM")
+    salary = Salario("2020-01", 90000)
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2020-01": 104500}, "2020-01-31"
+    )
+    assert result["dias"] == 0
+    assert result["tem_pendencias"] is True
+    assert result["competencias_pendentes_pos_reforma"][0]["competencia"] == "2020-01"
+
+
+def test_tempo_pos_reforma_soma_remuneracoes_concomitantes_e_conta_uma_competencia():
+    periods = [
+        Periodo("2020-02-01", "2020-02-10", categoria="COMUM"),
+        Periodo("2020-02-15", "2020-02-29", categoria="COMUM"),
+    ]
+    salaries = [Salario("2020-02", 60000), Salario("2020-02", 44500)]
+    result = analisar_tempo_contribuicao(
+        periods, salaries, {"2020-02": 104500}, "2020-02-29"
+    )
+    assert result["dias"] == 30
+    assert result["competencias_validas_pos_reforma"] == ["2020-02"]
+
+
+def test_tempo_pos_reforma_sem_salario_ou_minimo_oficial_nao_presume_mes():
+    period = Periodo("2020-03-01", "2020-03-31", categoria="COMUM")
+    result = analisar_tempo_contribuicao(
+        [period], [], {}, "2020-03-31"
+    )
+    assert result["dias"] == 0
+    assert result["tem_pendencias"] is True
+
+
+def test_tempo_pre_reforma_permanece_data_a_data():
+    period = Periodo("2019-11-01", "2019-11-12", categoria="COMUM")
+    result = analisar_tempo_contribuicao(
+        [period], [], {}, "2019-11-12"
+    )
+    assert result["dias_pre_reforma"] == 12
+    assert result["dias_pos_reforma"] == 0
+    assert result["dias"] == 12
+
+
+def test_tempo_pos_reforma_concomitancia_nao_duplica_competencia():
+    periods = [
+        Periodo("2020-01-01", "2020-12-31", categoria="COMUM"),
+        Periodo("2020-02-01", "2020-11-30", categoria="COMUM"),
+    ]
+    salaries = [Salario(f"2020-{month:02d}", 200000) for month in range(1, 13)]
+    minimums = {f"2020-{month:02d}": 104500 for month in range(1, 13)}
+    result = analisar_tempo_contribuicao(
+        periods, salaries, minimums, "2020-12-31"
+    )
+    assert result["dias_pos_reforma"] == 360
+    assert len(result["competencias_validas_pos_reforma"]) == 12
+
