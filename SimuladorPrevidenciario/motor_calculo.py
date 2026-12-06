@@ -1656,6 +1656,16 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         for r in out:
             if "fator previdenciário" in " ".join(r.observacoes).lower():
                 r.observacoes.append("Fator não calculado: falta tábua IBGE integral para a idade exata e a data de referência.")
+    if carencia_tem_pendencias and car < 180:
+        note = (
+            f"CARÊNCIA PENDENTE — a base revisada contém {car} competência(s) computável(is), "
+            "mas há salários, vínculos, categorias ou lacunas do CNIS aguardando conferência. "
+            "O resultado abaixo representa apenas os requisitos comprovados na base atual e "
+            "não constitui negativa definitiva; a carência pode mudar após a análise dos documentos."
+        )
+        for r in out:
+            if not r.elegivel:
+                r.observacoes.append(note)
     return out
 
 def otimizar_descarte(
