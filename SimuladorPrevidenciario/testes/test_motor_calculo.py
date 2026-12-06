@@ -256,6 +256,25 @@ def test_carencia_ci_minimo_exige_confirmacao_separada_e_nao_confunde_salario_re
     assert carencia_meses([salario], {"2010-01": 100000}, "2010-01-31") == 1
 
 
+def test_carencia_empregado_pos_reforma_conta_com_salario_minimo_sem_checkbox_ci():
+    salario = Salario(
+        "2020-01", 162100,
+        tipo_filiado="EMPREGADO",
+        inicio_vinculo="2000-01-01",
+        carencia_confirmada=False,
+    )
+    assert carencia_meses([salario], {"2020-01": 162100}, "2020-01-31") == 1
+
+
+def test_carencia_empregado_pos_reforma_abaixo_do_minimo_nao_conta():
+    salario = Salario(
+        "2020-01", 90000,
+        tipo_filiado="EMPREGADO",
+        inicio_vinculo="2000-01-01",
+    )
+    assert carencia_meses([salario], {"2020-01": 162100}, "2020-01-31") == 0
+
+
 def test_carencia_empregado_iniciado_apos_reforma_exige_minimo():
     salario = Salario(
         "2019-11", 90000,
