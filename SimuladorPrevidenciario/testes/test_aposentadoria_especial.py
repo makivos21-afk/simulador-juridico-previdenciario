@@ -268,3 +268,56 @@ def test_art142_nao_presume_carencia_quando_falta_historico_anual():
     )
     assert result["direito_adquirido"]["elegivel"] is None
     assert result["direito_adquirido"]["status"] == "PENDENTE_HISTORICO_CARENCIA_ART142"
+
+
+def test_art21_nao_nega_carencia_abaixo_de_180_com_registros_pendentes():
+    result = analisar_aposentadoria_especial(
+        [_period("1990-01-01", "2020-01-01", 25)],
+        nascimento="1960-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=14000,
+        carencia_meses=150,
+        carencia_ate_reforma_meses=0,
+        carencia_tem_pendencias=True,
+    )
+    transition = result["regra_transicao_art21"]
+    assert transition["elegivel"] is None
+    assert transition["status"] == "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS"
+
+
+def test_art19_nao_nega_carencia_abaixo_de_180_com_registros_pendentes():
+    result = analisar_aposentadoria_especial(
+        [_period("2020-01-01", "2045-01-01", 25)],
+        nascimento="2000-01-01",
+        primeira_filiacao="2020-01-01",
+        data_base="2045-12-31",
+        tempo_contribuicao_dias=9000,
+        carencia_meses=150,
+        carencia_tem_pendencias=True,
+    )
+    permanent = result["regra_permanente_art19"]
+    assert permanent["elegivel"] is None
+    assert permanent["status"] == "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS"
+
+
+def test_art142_nao_nega_direito_com_historico_baixo_se_ha_salarios_pendentes():
+    result = analisar_aposentadoria_especial(
+        [_period("1980-01-01", "2005-01-01", 25)],
+        nascimento="1965-01-01",
+        primeira_filiacao="1980-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=12000,
+        carencia_meses=150,
+        carencia_ate_reforma_meses=150,
+        carencia_meses_por_ano={
+            "2004": 137, "2005": 143, "2006": 149, "2007": 155,
+            "2008": 161, "2009": 167, "2010": 173, "2011": 150,
+            "2012": 150, "2013": 150, "2014": 150, "2015": 150,
+            "2016": 150, "2017": 150, "2018": 150, "2019": 150,
+        },
+        carencia_tem_pendencias=True,
+    )
+    acquired = result["direito_adquirido"]
+    assert acquired["elegivel"] is None
+    assert acquired["status"] == "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS"
