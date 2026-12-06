@@ -586,8 +586,8 @@ def test_memoria_media_bloqueia_fator_teto_minimo_e_marco_ausentes():
     assert any("Marco do PBC" in item for item in memoria["pendencias"])
 
 def test_tempo_para_fator_previdenciario_aplica_acrescimos_art29_paragrafo9():
-    dias = int(30 * 365.2425)
-    base = Decimal(dias) / Decimal("365.2425")
+    dias = 30 * 365
+    base = Decimal(30)
 
     assert tempo_para_fator_previdenciario(dias, "M") == base
     assert tempo_para_fator_previdenciario(dias, "F") == base + Decimal("5")
@@ -597,7 +597,7 @@ def test_tempo_para_fator_previdenciario_aplica_acrescimos_art29_paragrafo9():
 
 
 def test_fator_previdenciario_rgps_usa_tempo_ajustado_e_aliquota_legal():
-    dias = int(30 * 365.2425)
+    dias = 30 * 365
     idade = Decimal("58.5")
     expectativa = Decimal("25.0")
     tempo_ajustado = tempo_para_fator_previdenciario(dias, "F")
@@ -627,7 +627,7 @@ def test_fator_previdenciario_rgps_exige_dados_validos():
 
 def test_fator_previdenciario_rgps_usa_alicota_legal_fixa_e_decimais_seguros():
     import pytest
-    dias = int(30 * 365.2425)
+    dias = 30 * 365
     fator_float = fator_previdenciario_rgps(
         dias, 58.5, 25.0, "F"
     )
@@ -923,4 +923,73 @@ def test_conversao_especial_confirmada_impacta_regras_apenas_quando_habilitada()
     )
     assert sem[0].tempo_dias == 100
     assert com[0].tempo_dias == 175
+
+
+
+def test_tempo_e_idade_usa_ano_rgps_de_365_dias():
+    from datetime import date
+    from motor_calculo import _years_days, idade_decimal, DIAS_POR_ANO_RGPS
+
+    assert DIAS_POR_ANO_RGPS == Decimal("365")
+    assert _years_days(35 * 365) == Decimal("35")
+    assert _years_days(35 * 365 - 1) < Decimal("35")
+    elapsed_days = (date(2020, 1, 1) - date(1960, 1, 1)).days
+    assert idade_decimal("1960-01-01", "2020-01-01") == Decimal(elapsed_days) / Decimal("365")
+    assert tempo_para_fator_previdenciario(30 * 365, "M") == Decimal("30")
+
+
+def test_direito_adquirido_por_idade_aplica_art142_quando_filiacao_ate_1991():
+    pessoa = Segurado("1935-01-01", "M", "1980-01-01")
+    salarios = _serie_mensal_salarios(1990, 1, 114, 150_000)
+    resultados = avaliar_regras(
+        pessoa, [], salarios, "2019-11-12"
+    )
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — aposentadoria por idade"
+    )
+    assert regra.elegivel is True
+    assert any("114 competências" in texto and "2000" in texto for texto in regra.observacoes)
+
+
+def test_direito_adquirido_por_tempo_aplica_art142_no_ano_das_condicoes():
+    pessoa = Segurado("1960-01-01", "M", "1970-01-01")
+    periodos = [Periodo("1970-01-01", "2019-11-12")]
+    salarios = _serie_mensal_salarios(1990, 1, 138, 150_000)
+    resultados = avaliar_regras(
+        pessoa, periodos, salarios, "2019-11-12"
+    )
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — tempo de contribuição"
+    )
+    assert regra.elegivel is True
+    assert any("138 competências" in texto and "2004" in texto for texto in regra.observacoes)
+
+
+def test_art142_nao_e_aplicado_a_filiacao_apos_24_07_1991():
+    pessoa = Segurado("1935-01-01", "M", "1992-01-01")
+    salarios = _serie_mensal_salarios(1992, 1, 114, 150_000)
+    resultados = avaliar_regras(pessoa, [], salarios, "2019-11-12")
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — aposentadoria por idade"
+    )
+    assert not regra.elegivel
+    assert any("180 competências" in texto for texto in regra.observacoes)
+
+
+def test_art142_com_competencias_pendentes_nao_produz_negativa_definitiva():
+    pessoa = Segurado("1935-01-01", "M", "1980-01-01")
+    salarios = _serie_mensal_salarios(1990, 1, 113, 150_000)
+    resultados = avaliar_regras(
+        pessoa, [], salarios, "2019-11-12",
+        carencia_tem_pendencias=True,
+    )
+    regra = next(
+        item for item in resultados
+        if item.regra == "Direito adquirido — aposentadoria por idade"
+    )
+    assert not regra.elegivel
+    assert any("PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS" in texto for texto in regra.observacoes)
 
