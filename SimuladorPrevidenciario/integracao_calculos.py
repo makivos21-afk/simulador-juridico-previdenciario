@@ -1565,6 +1565,7 @@ def analisar_cliente(
     missing_salary_values = 0
     automatic_salaries_included = 0
     automatic_salaries_blocked = 0
+    salaries_outside_link_period = 0
     for row in all_salaries:
         salary_link_id = int(row["vinculo_id"]) if row.get("vinculo_id") is not None else None
         salary_sequence = _cnis_sequence(row)
@@ -1618,6 +1619,36 @@ def analisar_cliente(
         link_id = row.get("vinculo_id")
         if link_id is not None and int(link_id) not in selected_link_ids and int(link_id) not in automatic_link_ids:
             continue
+        if link_id is not None:
+            linked_period = links_by_id_for_preview.get(int(link_id)) or {}
+            try:
+                salary_month_start = date.fromisoformat(salary_competence + "-01")
+                next_month = (
+                    date(salary_month_start.year + 1, 1, 1)
+                    if salary_month_start.month == 12
+                    else date(salary_month_start.year, salary_month_start.month + 1, 1)
+                )
+                salary_month_end = next_month - timedelta(days=1)
+                link_start = date.fromisoformat(str(linked_period.get("data_inicio") or ""))
+                link_end = (
+                    date.fromisoformat(str(linked_period.get("data_fim")))
+                    if linked_period.get("data_fim") else None
+                )
+            except (TypeError, ValueError):
+                salary_month_start = None
+                salary_month_end = None
+                link_start = None
+                link_end = None
+            if (
+                salary_month_start is None
+                or link_start is None
+                or salary_month_end < link_start
+                or (link_end is not None and salary_month_start > link_end)
+            ):
+                salaries_outside_link_period += 1
+                if modo_automatico and _json_observation(row).get("documento_cnis_id"):
+                    automatic_salaries_blocked += 1
+                continue
 
         # Conta a ausência mesmo quando o registro ainda está pendente de revisão.
         # A marcação REVISADO, por si só, nunca transforma salário ausente em zero válido.
@@ -1656,6 +1687,11 @@ def analisar_cliente(
         if is_auto_salary:
             automatic_salaries_included += 1
 
+    if salaries_outside_link_period:
+        warnings.append(
+            f"{salaries_outside_link_period} remuneração(ões) têm competência fora do período do vínculo associado "
+            "e foram bloqueadas até conferência/reassociação."
+        )
     if pending_salaries:
         warnings.append(f"{pending_salaries} competência(s) não revisada(s) foram excluídas da prévia de carência e salário.")
     if excluded_salaries:
@@ -1721,7 +1757,7 @@ def analisar_cliente(
         )
     carencia_has_pending = bool(
         pending_salaries or automatic_salaries_blocked or automatic_links_blocked
-        or missing_salary_values or carencia_category_pending
+        or missing_salary_values or salaries_outside_link_period or carencia_category_pending
     )
     special_periods: list[PeriodoEspecial] = []
     invalid_special_periods = 0
@@ -2002,6 +2038,7 @@ def analisar_cliente(
         "remuneracoes_revisadas": len(salaries),
         "competencias_pendentes_revisao": pending_salaries,
         "competencias_sem_salario_identificado": missing_salary_values,
+        "remuneracoes_fora_do_periodo_vinculo": salaries_outside_link_period,
         "competencias_excluidas": excluded_salaries,
         "fatores_correcao_disponiveis": len(correction_factors),
         "fatores_correcao_ausentes": missing_correction_factors,
