@@ -5,7 +5,7 @@
 ## Versão publicada
 - Release: [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014).
 - Commit principal integrado: `73409b1ffdb00b1a5d535f23c730376b3c866cbe`.
-- Última Release publicada no momento desta atualização: `v0.9.13-dev-de51014` (schema 15). O novo pacote da `main`, já com schema 16, está em compilação e teste; não confundir a Release anterior com a versão integrada mais recente.
+- Release atual: [v0.9.13-dev-73409b1](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-73409b1), publicada em 06/12/2026 com schema 16 e o módulo autônomo de aposentadoria especial.
 - O pacote passou pela compilação e pelo smoke test automatizado de instalação/desinstalação. A validação não é homologação jurídica/matemática nem substitui teste manual visual em Windows limpo.
 
 ## Funcionalidades atualmente integradas
@@ -40,7 +40,7 @@
 | Verificação | Resultado | Execução |
 |---|---|---|
 | Suíte Python 3.12 do commit integrado | **493 aprovados** | [47676067674](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067674) |
-| Build Windows e teste de instalação/desinstalação | **Aprovado** | [47671081220](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47671081220) |
+| Build Windows e teste de instalação/desinstalação da versão atual | **Aprovado** | [47676067605](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067605) |
 
 Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores, pré-cadastro, normalização de datas, projeções de 5/11/20%, motor de cálculo, bases, backup e restauração. A suíte não prova, por si só, a correção de todos os cenários previdenciários.
 
@@ -74,7 +74,7 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 
 ## Estudos de cálculo independentes — nova etapa
 
-- A branch principal utiliza schema 16; estudos vinculados ou avulsos possuem tabela de versões imutáveis das entradas. A migração adiciona confirmação profissional de atividade especial sem alterar a flag distinta de conversão. A Release anterior (schema 15) só receberá essa estrutura na publicação do novo instalador.
+- A aplicação publicada utiliza schema 16; estudos vinculados ou avulsos possuem tabela de versões imutáveis das entradas. A confirmação profissional de atividade especial é persistida sem alterar a flag distinta de conversão.
 - Cada estudo preserva parâmetros, data de referência, DER, versão do motor e fotografia própria dos dados previdenciários.
 - A fotografia mantém perfil previdenciário, vínculos, remunerações e documentos de atividade especial, sem duplicar CPF ou nome completo.
 - A fotografia e os parâmetros recebem SHA-256; a leitura informa se os dados armazenados permanecem íntegros.
@@ -97,7 +97,7 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 ## Conversão especial em tempo comum — integrada pelo PR #37
 
 - PR [#37 — integrar conversão especial confirmada ao tempo e à projeção](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/37) integrado em 06/12/2026.
-- A versão publicada utiliza schema 15. A opção exige categoria ESPECIAL, grau de 15, 20 ou 25 anos e confirmação expressa no editor do vínculo ou do estudo versionado.
+- A versão publicada `v0.9.13-dev-73409b1` utiliza schema 16. A conversão especial-em-comum exige categoria ESPECIAL, grau de 15, 20 ou 25 anos e confirmação expressa no editor do vínculo ou do estudo versionado; o reconhecimento especial autônomo permanece uma opção independente.
 - Os fatores do art. 70, § 5º, do Decreto 3.048/1999 são aplicados somente ao tempo cumprido até 13/11/2019, inclusive. A carência não recebe acréscimo.
 - A escolha é preservada nos snapshots dos estudos, nas projeções e nos relatórios. O instalador atualizado está na Release [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014).
 
@@ -112,4 +112,4 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - PPP/LTCAT e OCR são evidências documentais, não reconhecimento automático. O motor não decide sozinho agente nocivo, limites, metodologia, habitualidade ou EPI/EPC.
 - A regra permanente aparece como preliminar em razão do acompanhamento processual da ADI 6.309/STF. Esta entrega não calcula RMI nem homologa enquadramento ou prova.
 - **Validação do PR:** 493 testes Python aprovados; compilação do instalador Windows e smoke test de instalação/desinstalação aprovados na execução [47675482165](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47675482165).
-- **Validação na `main`:** suíte Python 493/493 aprovada. O build final do instalador e a publicação da Release continuam em execução [47676067605](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067605).
+- **Validação na `main`:** suíte Python 493/493 aprovada; compilação, instalação, atualização sobre versão anterior, desinstalação com preservação de dados e publicação da Release aprovadas em [47676067605](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067605).
