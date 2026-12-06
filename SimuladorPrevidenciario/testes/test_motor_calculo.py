@@ -1181,3 +1181,24 @@ def test_otimizador_bloqueia_competencia_pos_2019_abaixo_do_minimo():
     assert [item.descartar for item in salarios] == before
 
 
+
+
+def test_regras_gerais_explicam_que_carencia_pendente_nao_e_negativa_definitiva():
+    pessoa = Segurado("1965-01-01", "M", "2000-01-01")
+    periodos = [Periodo("2000-01-01", "2026-12-01", categoria="COMUM")]
+    resultado = avaliar_regras(
+        pessoa,
+        periodos,
+        [],
+        "2026-12-01",
+        carencia_tem_pendencias=True,
+    )
+    transicao = next(
+        item for item in resultado
+        if item.regra.startswith("Transição — aposentadoria por idade")
+    )
+    assert not transicao.elegivel
+    assert any(
+        "não constitui negativa definitiva" in texto
+        for texto in transicao.observacoes
+    )
