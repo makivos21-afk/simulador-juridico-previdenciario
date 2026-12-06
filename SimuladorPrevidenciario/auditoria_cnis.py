@@ -973,6 +973,11 @@ def auditar_registros_cnis(
                 "Valores diferentes no mesmo vínculo e competência",
                 "Há valores distintos associados ao mesmo vínculo, competência e tipo de lançamento. Nenhum valor foi escolhido automaticamente.",
                 link_id=link_id,
+                sequence=(
+                    int(association_value)
+                    if association_kind == "SEQUENCIA"
+                    else None
+                ),
                 competence=competence,
             ))
         signatures = {
