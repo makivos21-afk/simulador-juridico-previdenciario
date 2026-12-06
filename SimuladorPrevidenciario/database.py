@@ -57,7 +57,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 DATA_ACESSO = "2026-12-01"
 
 
@@ -505,6 +505,7 @@ CREATE TABLE IF NOT EXISTS remuneracoes (
     status_validacao    TEXT NOT NULL DEFAULT 'PENDENTE',
     descartar           INTEGER NOT NULL DEFAULT 0 CHECK (descartar IN (0, 1)),
     salario_contribuicao_ausente INTEGER NOT NULL DEFAULT 0 CHECK (salario_contribuicao_ausente IN (0, 1)),
+    carencia_confirmada INTEGER NOT NULL DEFAULT 0 CHECK (carencia_confirmada IN (0, 1)),
     observacoes         TEXT,
     criado_em           TEXT NOT NULL,
     atualizado_em       TEXT NOT NULL,
@@ -694,6 +695,7 @@ class Database:
                 "valor_contribuicao_centavos": "INTEGER",
                 "tipo_lancamento": "TEXT NOT NULL DEFAULT 'REMUNERACAO'",
                 "salario_contribuicao_ausente": "INTEGER NOT NULL DEFAULT 0 CHECK (salario_contribuicao_ausente IN (0, 1))",
+                "carencia_confirmada": "INTEGER NOT NULL DEFAULT 0 CHECK (carencia_confirmada IN (0, 1))",
                 "aliquota_bps": "INTEGER",
                 "categoria_contribuicao": "TEXT",
                 "plano_contribuicao": "TEXT",
