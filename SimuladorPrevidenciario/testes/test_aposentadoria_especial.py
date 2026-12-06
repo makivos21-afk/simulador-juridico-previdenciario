@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 from aposentadoria_especial import (
+    DIAS_POR_ANO,
     PeriodoEspecial,
     analisar_aposentadoria_especial,
 )
@@ -342,3 +343,16 @@ def test_periodo_especial_pendente_impede_negativa_quando_tempo_reconhecido_e_in
     assert result["direito_adquirido"]["status"] == "PENDENTE_REVISAO_ESPECIAL"
     assert result["regra_transicao_art21"]["elegivel"] is None
     assert result["regra_transicao_art21"]["status"] == "PENDENTE_REVISAO_ESPECIAL"
+
+
+def test_tempo_minimo_especial_usa_ano_rgps_de_365_dias():
+    from aposentadoria_especial import _apurar_tempo_especial
+
+    assert DIAS_POR_ANO == Decimal("365")
+    full = _apurar_tempo_especial(
+        [_period("2000-01-01", "2000-01-01")],
+        date(2000, 1, 1),
+    )
+    assert full["dias_equivalentes"] == 1
+    # A regra não pode converter o tempo calendário de um ano bissexto em
+    # 366/365,2425 anos; os requisitos são comparados em dias RGPS.
