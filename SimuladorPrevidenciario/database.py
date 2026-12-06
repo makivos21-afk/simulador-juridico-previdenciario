@@ -1928,6 +1928,10 @@ class Database:
                 raise ValueError(f"Remuneração {index}: marcação de descarte inválida.")
             if salary.get("salario_contribuicao_ausente") not in (0, 1, False, True):
                 raise ValueError(f"Remuneração {index}: marcação de salário ausente inválida.")
+            carencia_confirmada = salary.get("carencia_confirmada", 0)
+            if carencia_confirmada not in (0, 1, False, True):
+                raise ValueError(f"Remuneração {index}: confirmação específica de carência inválida.")
+            salary["carencia_confirmada"] = int(bool(carencia_confirmada))
 
         for index, document in enumerate(documents, start=1):
             if not isinstance(document, dict):
