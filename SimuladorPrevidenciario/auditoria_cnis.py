@@ -943,16 +943,22 @@ def auditar_registros_cnis(
                 finding["fundamento"] = "Anexo V da Portaria DIRBEN/INSS nº 990/2022."
                 finding["fonte_oficial"] = SOURCE_INDICATORS[0]
                 findings.append(finding)
-        by_competence[competence].append(salary)
-        launch_type = str(salary.get("tipo_lancamento") or "REMUNERACAO")
-        if link_id is not None:
-            association_kind, association_value = "VINCULO", str(link_id)
-        elif sequence is not None:
-            association_kind, association_value = "SEQUENCIA", str(sequence)
-        else:
-            association_kind = "REGISTRO_SEM_ASSOCIACAO"
-            association_value = str(salary_id if salary_id is not None else salary_index)
-        by_link_competence[(association_kind, association_value, competence, launch_type)].append(salary)
+        # Registros já excluídos pelo revisor permanecem no histórico do
+        # CNIS, mas não entram nos somatórios nem geram alerta de duplicidade
+        # da seleção atualmente utilizada no cálculo.
+        if not bool(salary.get("descartar")):
+            by_competence[competence].append(salary)
+            launch_type = str(salary.get("tipo_lancamento") or "REMUNERACAO")
+            if link_id is not None:
+                association_kind, association_value = "VINCULO", str(link_id)
+            elif sequence is not None:
+                association_kind, association_value = "SEQUENCIA", str(sequence)
+            else:
+                association_kind = "REGISTRO_SEM_ASSOCIACAO"
+                association_value = str(salary_id if salary_id is not None else salary_index)
+            by_link_competence[
+                (association_kind, association_value, competence, launch_type)
+            ].append(salary)
 
     for (association_kind, association_value, competence, launch_type), rows in by_link_competence.items():
         link_id = int(association_value) if association_kind == "VINCULO" else None
