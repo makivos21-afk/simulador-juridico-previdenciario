@@ -240,7 +240,7 @@ def simular_projecao(
             descartar=bool(item.get("descartar", False)),
             valido=bool(item.get("valido", True)),
             observacao="Base documental atual",
-            tipo_filiado=item.get("tipo_filiado") or "NAO_IDENTIFICADA",
+            tipo_filiado=item.get("tipo_filiado"),
             inicio_vinculo=item.get("inicio_vinculo"),
             carencia_confirmada=bool(item.get("carencia_confirmada", False)),
         )
@@ -352,7 +352,12 @@ def simular_projecao(
                 Decimal(1),
                 False,
                 True,
-                "HIPOTESE_CONTRIBUICAO_FUTURA_NAO_PAGA",
+                "HIPOTESE_CONTRIBUICAO_FUTURA_NAO_PAGA — condicionada a pagamento tempestivo",
+                tipo_filiado=(
+                    "FACULTATIVO" if modalidade.startswith("FACULTATIVO")
+                    else "CONTRIBUINTE_INDIVIDUAL"
+                ),
+                carencia_confirmada=True,
             )
         )
         minimums[competence] = minimum_current
@@ -370,7 +375,11 @@ def simular_projecao(
             piso_beneficio_centavos=minimum_current,
             teto_beneficio_centavos=ceiling_current,
             converter_especial=True,
-            carencia_tem_pendencias=carencia_tem_pendencias,
+            # A projeção futura é um cenário condicional: usa apenas a carência
+            # comprovada na base e acrescenta competências futuras hipotéticas
+            # com pagamento tempestivo. As pendências históricas permanecem
+            # expostas no resultado e impedem tratar a data como definitiva.
+            carencia_tem_pendencias=False,
         )
         for rule in rules:
             if not rule.elegivel or not regra_permitida_na_modalidade(rule):
