@@ -57,7 +57,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 DATA_ACESSO = "2026-12-01"
 
 
@@ -462,6 +462,7 @@ CREATE TABLE IF NOT EXISTS vinculos (
     descricao_indicador TEXT,
     especial_grau       INTEGER CHECK (especial_grau IN (15, 20, 25) OR especial_grau IS NULL),
     especial_conversao_confirmada INTEGER NOT NULL DEFAULT 0 CHECK (especial_conversao_confirmada IN (0, 1)),
+    especial_reconhecimento_confirmado INTEGER NOT NULL DEFAULT 0 CHECK (especial_reconhecimento_confirmado IN (0, 1)),
     rural               INTEGER NOT NULL DEFAULT 0 CHECK (rural IN (0, 1)),
     magisterio          INTEGER NOT NULL DEFAULT 0 CHECK (magisterio IN (0, 1)),
     pcd                 INTEGER NOT NULL DEFAULT 0 CHECK (pcd IN (0, 1)),
@@ -712,6 +713,7 @@ class Database:
                 "sequencia_cnis": "INTEGER",
                 "confianca_extracao": "TEXT",
                 "especial_conversao_confirmada": "INTEGER NOT NULL DEFAULT 0 CHECK (especial_conversao_confirmada IN (0, 1))",
+                "especial_reconhecimento_confirmado": "INTEGER NOT NULL DEFAULT 0 CHECK (especial_reconhecimento_confirmado IN (0, 1))",
             }
         }
         for table, columns in additions.items():
@@ -1878,6 +1880,20 @@ class Database:
                         f"Vínculo {index}: informe o grau especial de 15, 20 ou 25 anos antes de converter."
                     )
             link["especial_conversao_confirmada"] = conversion_selected
+            recognition_selected = link.get("especial_reconhecimento_confirmado", 0)
+            if recognition_selected not in (0, 1, False, True):
+                raise ValueError(f"Vínculo {index}: opção de reconhecimento especial inválida.")
+            recognition_selected = int(bool(recognition_selected))
+            if recognition_selected:
+                if category != "ESPECIAL":
+                    raise ValueError(
+                        f"Vínculo {index}: o reconhecimento especial só pode ser selecionado em categoria ESPECIAL."
+                    )
+                if link.get("especial_grau") not in (15, 20, 25, "15", "20", "25"):
+                    raise ValueError(
+                        f"Vínculo {index}: informe o grau especial de 15, 20 ou 25 anos antes de confirmar o reconhecimento."
+                    )
+            link["especial_reconhecimento_confirmado"] = recognition_selected
 
         salary_ids: set[int] = set()
         for index, salary in enumerate(remunerations, start=1):

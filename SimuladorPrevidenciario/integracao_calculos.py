@@ -14,6 +14,7 @@ from typing import Any
 
 from database import Database, PBC_DATAS_LEGAIS
 from diagnostico_regras import diagnosticar_requisitos_regras
+from aposentadoria_especial import PeriodoEspecial, analisar_aposentadoria_especial
 from motor_calculo import (
     Periodo,
     Salario,
@@ -1639,6 +1640,101 @@ def analisar_cliente(
     days = dias_contribuicao(periods, referencia, True, client["sexo"])
     days_added_by_special_conversion = days - days_without_special_conversion
     months = carencia_meses(salaries, minimums, referencia)
+    special_periods: list[PeriodoEspecial] = []
+    invalid_special_periods = 0
+    for special_row in all_links:
+        if str(special_row.get("categoria") or "").strip().upper() != "ESPECIAL":
+            continue
+        try:
+            special_start = date.fromisoformat(str(special_row.get("data_inicio") or ""))
+            special_end = (
+                date.fromisoformat(str(special_row.get("data_fim")))
+                if special_row.get("data_fim") else None
+            )
+            special_grade = int(special_row.get("especial_grau") or 0)
+            if special_grade not in {15, 20, 25} or (special_end and special_end < special_start):
+                raise ValueError("Grau ou datas inválidos.")
+        except (TypeError, ValueError):
+            invalid_special_periods += 1
+            continue
+        special_id = int(special_row.get("id") or 0)
+        special_sequence = _cnis_sequence(special_row)
+        selected_for_special_review = (
+            bool(special_row.get("incluir_calculo")) or special_id in automatic_link_ids
+        )
+        if not selected_for_special_review:
+            continue
+        recognition_confirmed = (
+            bool(special_row.get("especial_reconhecimento_confirmado"))
+            and str(special_row.get("status_revisao") or "") == "REVISADO"
+            and bool(special_row.get("incluir_calculo"))
+            and special_id not in audit_blocked_link_ids
+            and special_id not in automatic_link_ids
+            and not (
+                special_sequence is not None
+                and special_sequence in audit_blocked_sequences
+            )
+        )
+        special_periods.append(PeriodoEspecial(
+            special_start.isoformat(),
+            special_end.isoformat() if special_end else None,
+            special_grade,
+            recognition_confirmed,
+            str(special_row.get("empregador") or ""),
+        ))
+    if invalid_special_periods:
+        warnings.append(
+            f"{invalid_special_periods} vínculo(s) especiais têm grau ou datas inválidos e ficaram fora do motor autônomo de aposentadoria especial."
+        )
+    special_carency_cutoff = min(
+        date.fromisoformat(referencia), date(2019, 11, 12)
+    ).isoformat()
+    special_carency_at_reform = carencia_meses(
+        salaries, minimums, special_carency_cutoff
+    )
+    special_cutoff_date = date.fromisoformat(special_carency_cutoff)
+    special_carency_by_year = {
+        str(year): carencia_meses(
+            salaries,
+            minimums,
+            min(date(year, 12, 31), special_cutoff_date).isoformat(),
+        )
+        for year in range(1991, special_cutoff_date.year + 1)
+    }
+    try:
+        special_retirement = analisar_aposentadoria_especial(
+            special_periods,
+            nascimento=client["data_nascimento"],
+            primeira_filiacao=confirmed_first_affiliation,
+            data_base=referencia,
+            # Art. 21: a pontuação considera todo o tempo comum e especial,
+            # mas sem multiplicadores de conversão especial-em-comum.
+            tempo_contribuicao_dias=days_without_special_conversion,
+            carencia_meses=months,
+            carencia_ate_reforma_meses=special_carency_at_reform,
+            carencia_meses_por_ano=special_carency_by_year,
+            # Não concluir ausência de carência enquanto houver salários/competências
+            # pendentes, sem valor ou bloqueados que possam alterar a contagem.
+            carencia_tem_pendencias=bool(
+                pending_salaries or automatic_salaries_blocked or missing_salary_values
+            ),
+        )
+    except (TypeError, ValueError) as exc:
+        special_retirement = {
+            "status": "DADOS_INCONSISTENTES",
+            "rmi_homologada": False,
+            "mensagem": f"Aposentadoria especial não avaliada por inconsistência: {exc}",
+        }
+        warnings.append(special_retirement["mensagem"])
+    if special_retirement.get("tempo_especial", {}).get("dias_pendentes_revisao", 0):
+        warnings.append(
+            "Aposentadoria especial: há períodos sem confirmação profissional expressa. "
+            "Eles aparecem como pendentes e não entram no tempo especial reconhecido."
+        )
+    if special_retirement.get("tempo_especial", {}).get("status") == "PENDENTE_SOBREPOSICAO_GRAUS_DIFERENTES":
+        warnings.append(
+            "Aposentadoria especial bloqueada por sobreposição de graus diferentes; revise o enquadramento antes de somar."
+        )
     incapacity_review = triagem_beneficios_incapacidade(all_links, referencia)
     non_urban_review = resumir_periodos_nao_urbanos(all_links)
     benefit_candidates = [item for item in incapacity_review if item["candidato_tempo_contribuicao"]]
@@ -1839,6 +1935,7 @@ def analisar_cliente(
         "beneficios_incapacidade": incapacity_review,
         "periodos_nao_urbanos": non_urban_review,
         "atividade_especial_documental": atividade_especial_documental,
+        "aposentadoria_especial": special_retirement,
         "avisos": warnings,
         "indicadores_cnis_impacto": indicadores_cnis_impacto,
         "rmi_disponivel": rmi_disponivel,

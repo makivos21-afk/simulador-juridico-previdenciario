@@ -3,8 +3,8 @@
 **Atualização: 06/12/2026.**
 
 ## Versão publicada
-- Release: [v0.9.13-dev-cb4de26](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-cb4de26).
-- Commit principal: `cb4de26e6e10e14222fcb749906e7d4e436b5135`.
+- Release: [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014).
+- Commit principal: `de51014272de88be73839bc22c0608985fa70562`.
 - Instalador Windows: publicado como ativo da Release.
 - O pacote passou pela compilação e pelo smoke test automatizado de instalação/desinstalação. A validação não é homologação jurídica/matemática nem substitui teste manual visual em Windows limpo.
 
@@ -22,6 +22,7 @@
 
 ### Planejamento e projeção
 - Análise preliminar de idade, tempo, carência e regras urbanas gerais implementadas, com requisitos e pendências.
+- Conversão de tempo especial em comum disponível mediante seleção expressa, com fatores por sexo/grau e limite até 13/11/2019; não acrescenta carência e não reconhece aposentadoria especial.
 - Comparação de cenários e histórico de planejamentos com snapshots imutáveis; é possível excluir um planejamento individual sem excluir o cliente e seus documentos.
 - Projeção futura mês a mês em modalidades de contribuição **5%, 11% e 20%**, sujeitas a declaração e restrições do enquadramento. O modo de 5% exige enquadramento admitido (MEI ou facultativo de baixa renda, conforme a opção); o de 11% tem limitações próprias. A projeção não lança competências futuras no CNIS real.
 - Estimativa de custo e comparação de cenários; não equivale a análise atuarial.
@@ -38,15 +39,15 @@
 
 | Verificação | Resultado | Execução |
 |---|---|---|
-| Suíte Python 3.12 | **431 aprovados, 2 avisos** | [47459967117](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47459967117) |
-| Build Windows e teste de instalação/desinstalação | **Aprovado** | [47459966980](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47459966980) |
+| Suíte Python 3.12 | **473 aprovados** | [47671081223](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47671081223) |
+| Build Windows e teste de instalação/desinstalação | **Aprovado** | [47671081220](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47671081220) |
 
 Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores, pré-cadastro, normalização de datas, projeções de 5/11/20%, motor de cálculo, bases, backup e restauração. A suíte não prova, por si só, a correção de todos os cenários previdenciários.
 
 ## Pendências e limites conhecidos
 
 - A RMI não está homologada como cálculo profissional definitivo para todos os cenários. É necessário validar cobertura integral de salários, fatores por referência, marco PBC, tratamento de concomitância, arredondamentos, coeficientes e cada hipótese legal.
-- O reconhecimento de atividade especial, rural/híbrida, magistério, PcD e incapacidade ainda exige desenvolvimento e validação específicos; as telas atuais são de triagem/organização documental, não reconhecimento automático definitivo.
+- O motor autônomo de aposentadoria especial está em revisão no PR #38; sua confirmação profissional é distinta da conversão para tempo comum. A triagem documental de PPP/LTCAT não reconhece automaticamente exposição. Rural/híbrida, magistério e PcD continuam exigindo módulos específicos e homologação.
 - Contribuições abaixo do mínimo, complementação/agrupamento, descarte de salários com revalidação de carência e coeficiente, fator previdenciário, atrasados e regras específicas exigem conferência individual.
 - OCR e associação espacial de indicadores podem falhar em PDFs de qualidade baixa, layouts fora dos padrões cobertos ou documentos incompletos. Conferir sempre o PDF original.
 - O smoke test Windows não substitui homologação visual/funcional manual em Windows limpo, incluindo pré-cadastro CNIS, atualização sobre versão anterior e fluxos de preservação/exclusão de dados.
@@ -73,7 +74,7 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 
 ## Estudos de cálculo independentes — nova etapa
 
-- Banco SQLite utiliza schema 14, com estudos vinculados a um segurado ou avulsos e tabela de versões imutáveis das entradas.
+- Banco SQLite da versão publicada utiliza schema 15; estudos vinculados ou avulsos possuem tabela de versões imutáveis das entradas. O PR #38 propõe schema 16 para guardar a confirmação profissional de atividade especial sem alterar a flag distinta de conversão.
 - Cada estudo preserva parâmetros, data de referência, DER, versão do motor e fotografia própria dos dados previdenciários.
 - A fotografia mantém perfil previdenciário, vínculos, remunerações e documentos de atividade especial, sem duplicar CPF ou nome completo.
 - A fotografia e os parâmetros recebem SHA-256; a leitura informa se os dados armazenados permanecem íntegros.
@@ -91,14 +92,25 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - PR [#35 — executar prévias de estudos avulsos sem cadastro](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/35) integrado à branch principal.
 - A correção de concomitância e do marco da conversão especial até 13/11/2019, inclusive, foi integrada pelo PR [#36](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/36).
 - A suíte Python da etapa de cálculo passou com **462 testes**; a compilação e o smoke test de instalação/desinstalação Windows também foram aprovados.
-- Release atual da branch principal: [v0.9.13-dev-cb4de26](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-cb4de26).
+- A etapa posterior de conversão especial foi publicada na Release [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014); esta seção registra a validação histórica dos PRs #35 e #36.
 
-## Conversão especial selecionada — em validação no PR #37
+## Conversão especial em tempo comum — integrada pelo PR #37
 
-- PR [#37 — integrar conversão especial confirmada ao tempo e à projeção](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/37).
-- A branch do PR migra o banco para schema 15, com opção de conversão desmarcada por padrão; o schema 14 da branch principal permanece preservado até a integração.
-- A opção exige categoria ESPECIAL, grau documentado de 15, 20 ou 25 anos e confirmação expressa no editor do vínculo ou do estudo versionado.
-- Os fatores do art. 70, § 5º, do Decreto 3.048/1999 são aplicados somente ao tempo cumprido até 13/11/2019, inclusive. A carência não recebe acréscimo pela conversão.
-- A escolha é preservada nos snapshots dos estudos e na base da projeção; o relatório mostra o tempo sem conversão e os dias acrescidos.
-- A funcionalidade não reconhece automaticamente atividade especial nem habilita aposentadoria especial como modalidade autônoma. RMI permanece bloqueada.
-- **Status:** aguardando aprovação da suíte Python e do smoke test de instalação/desinstalação Windows do PR #37.
+- PR [#37 — integrar conversão especial confirmada ao tempo e à projeção](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/37) integrado em 06/12/2026.
+- A versão publicada utiliza schema 15. A opção exige categoria ESPECIAL, grau de 15, 20 ou 25 anos e confirmação expressa no editor do vínculo ou do estudo versionado.
+- Os fatores do art. 70, § 5º, do Decreto 3.048/1999 são aplicados somente ao tempo cumprido até 13/11/2019, inclusive. A carência não recebe acréscimo.
+- A escolha é preservada nos snapshots dos estudos, nas projeções e nos relatórios. O instalador atualizado está na Release [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014).
+
+## Aposentadoria especial autônoma — PR #38 em validação
+
+- PR [#38 — implementar módulo autônomo de aposentadoria especial](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/38), branch `feature/aposentadoria-especial-engine`.
+- A análise separa direito adquirido até 12/11/2019, transição do art. 21 e regra permanente do art. 19.
+- O art. 66 do Decreto 3.048/1999 só converte atividades de graus diferentes quando nenhuma delas atingiu isoladamente o tempo mínimo próprio. Se um grau completa seu mínimo, o tempo é avaliado individualmente; se vários graus completam seus mínimos, o sistema exige escolha/revisão. Quando a conversão do art. 66 é aplicável, concomitância do mesmo grau é unificada, enquanto sobreposição entre graus ou empate na atividade preponderante bloqueia o cálculo automático.
+- Na regra de transição do art. 21, a pontuação soma idade e tempo total de contribuição sem multiplicador especial-em-comum.
+- Para direito adquirido de segurados inscritos até 24/07/1991, o módulo utiliza a tabela progressiva de carência do art. 142, com histórico anual de competências para identificar o ano em que todos os requisitos foram implementados; faltas nesse histórico geram pendência, não presunção.
+- Nova confirmação profissional é independente da conversão em tempo comum. Somente vínculo especial revisado, selecionado e com grau 15/20/25 confirmado entra no tempo de exposição; registros antigos recebem padrão desmarcado.
+- A leitura de PPP/LTCAT e a conferência de metadados permanecem evidência documental, não reconhecimento automático. O motor não avalia sozinho agente nocivo, limite, metodologia, habitualidade ou EPI/EPC.
+- O módulo considera a declaração de inconstitucionalidade da idade mínima do art. 19 na ADI 6.309/STF, mas marca a conclusão pós-Reforma como preliminar porque há embargos de declaração sob monitoramento.
+- A nova confirmação especial é independente da flag de conversão especial-em-comum; somente vínculos revisados, selecionados e bloqueios ausentes são contados.
+- Esta etapa não calcula RMI; cálculo, enquadramento e prova exigem validação profissional.
+- **Status:** PR aberto; aguardando CI Python e smoke test Windows do commit mais recente.
