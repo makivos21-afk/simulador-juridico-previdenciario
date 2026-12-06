@@ -1293,7 +1293,10 @@ def analisar_cliente(
         if not _audit_finding_blocks_preview(finding):
             continue
         finding_code = str(finding.get("codigo") or "")
-        if finding_code == "POSSIVEL_REMUNERACAO_DUPLICADA":
+        if finding_code in {
+            "POSSIVEL_REMUNERACAO_DUPLICADA",
+            "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
+        }:
             competence = str(finding.get("competencia") or "")
             if competence and finding.get("vinculo_id") is not None:
                 audit_blocked_salary_competences.add(
