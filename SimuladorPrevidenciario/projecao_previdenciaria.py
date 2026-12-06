@@ -240,7 +240,10 @@ def simular_projecao(
             descartar=bool(item.get("descartar", False)),
             valido=bool(item.get("valido", True)),
             observacao="Base documental atual",
-            tipo_filiado=item.get("tipo_filiado"),
+            # Snapshots legados não traziam a categoria. Não usar o fallback
+            # de compatibilidade do motor puro: fotografia antiga sem categoria
+            # deve permanecer pendente de revisão profissional.
+            tipo_filiado=item.get("tipo_filiado") or "NAO_IDENTIFICADA",
             inicio_vinculo=item.get("inicio_vinculo"),
             carencia_confirmada=bool(item.get("carencia_confirmada", False)),
         )
