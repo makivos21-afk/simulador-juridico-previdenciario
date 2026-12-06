@@ -469,6 +469,11 @@ def simular_projecao(
         warnings.append(
             "Primeira filiação não confirmada. As regras que dependem de filiação antes/depois da EC 103/2019 permanecem conservadoras."
         )
+    if carencia_tem_pendencias:
+        warnings.append(
+            "Carência pendente de conferência documental: existem competências ou salários do CNIS não revisados/bloqueados. "
+            "A projeção não usa a ausência desses registros como negativa definitiva e pode manter regras sem data de elegibilidade até a revisão."
+        )
     missing_annual = sorted({
         int(item["data_dib_estimada"][:4])
         for item in alternatives
@@ -515,6 +520,7 @@ def simular_projecao(
         "aliquota_percentual": str(aliquota),
         "declaracao_enquadramento_confirmada": bool(declaracao_enquadramento),
         "regras_limitadas_a_aposentadoria_por_idade": bool(modality["somente_aposentadoria_por_idade"]),
+        "carencia_tem_pendencias": bool(carencia_tem_pendencias),
         "fundamentos_modalidade": fundamentos_modalidade,
         "salario_contribuicao_inicial_centavos": initial_salary,
         "crescimento_real_anual_percentual": str(growth),
