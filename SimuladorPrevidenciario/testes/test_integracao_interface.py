@@ -173,13 +173,13 @@ def test_previa_usa_apenas_vinculos_c_e_salarios_revisados(tmp_path: Path) -> No
         conn.execute(
             """INSERT INTO remuneracoes (cliente_id, vinculo_id, competencia, valor_centavos,
                origem, status_validacao, descartar, salario_contribuicao_ausente, criado_em, atualizado_em)
-               VALUES (?, ?, '2024-01', 150000, 'MANUAL', 'REVISADO', 0, 0, ?, ?)""",
+               VALUES (?, ?, '1999-01', 150000, 'MANUAL', 'REVISADO', 0, 0, ?, ?)""",
             (client_id, selected_id, now, now),
         )
         conn.execute(
             """INSERT INTO remuneracoes (cliente_id, vinculo_id, competencia, valor_centavos,
                origem, status_validacao, descartar, salario_contribuicao_ausente, criado_em, atualizado_em)
-               VALUES (?, ?, '2024-02', 150000, 'MANUAL', 'PENDENTE_CONFERENCIA', 0, 0, ?, ?)""",
+               VALUES (?, ?, '1999-02', 150000, 'MANUAL', 'PENDENTE_CONFERENCIA', 0, 0, ?, ?)""",
             (client_id, selected_id, now, now),
         )
 
