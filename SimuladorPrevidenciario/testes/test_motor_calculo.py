@@ -991,7 +991,7 @@ def test_art142_com_competencias_pendentes_nao_produz_negativa_definitiva():
         if item.regra == "Direito adquirido — aposentadoria por idade"
     )
     assert not regra.elegivel
-    assert any("PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS" in texto for texto in regra.observacoes)
+    assert any("Há competências ou salários pendentes" in texto for texto in regra.observacoes)
 
 
 
