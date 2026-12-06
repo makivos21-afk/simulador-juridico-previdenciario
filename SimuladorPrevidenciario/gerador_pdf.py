@@ -431,20 +431,39 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
         ):
             item = special_retirement.get(key) or {}
             if item:
+                observation = str(item.get("motivo") or "")
+                if item.get("carencia_meses") is not None:
+                    minimum = item.get("carencia_minima_meses")
+                    if minimum is not None:
+                        observation += (
+                            f" Carência: {item.get('carencia_meses')}/{minimum} contribuições."
+                        )
+                    else:
+                        observation += f" Carência informada: {item.get('carencia_meses')} contribuições."
+                if item.get("ano_requisitos_cumpridos"):
+                    observation += (
+                        f" Ano de implementação dos requisitos: {item.get('ano_requisitos_cumpridos')}."
+                    )
                 special_rows.append([
                     _p(escape(title), styles["table"]),
                     _p(escape(str(item.get("status") or "PENDENTE")), styles["table"]),
-                    _p(escape(str(item.get("motivo") or "")), styles["table"]),
+                    _p(escape(observation), styles["table"]),
                 ])
         grade_used = (
             special_time.get("grau_enquadramento")
             or special_time.get("grau_preponderante")
+        )
+        individual_options = special_time.get("opcoes_individuais") or []
+        options_summary = "; ".join(
+            f"grau {item.get('grau')}: {item.get('dias')} dias (mínimo {item.get('dias_minimos')})"
+            for item in individual_options
         )
         special_time_summary = (
             f"Apuração do tempo: {special_time.get('status', 'PENDENTE')}. "
             f"Método: {special_time.get('metodo_apuracao') or 'não definido'}. "
             f"Dias especiais equivalentes: {special_time.get('dias_equivalentes') if special_time.get('dias_equivalentes') is not None else 'não apurados'}. "
             f"Grau aplicado: {grade_used or 'não definido'}. "
+            f"Opções individuais: {options_summary or 'não definidas'}. "
             f"Dias aguardando revisão: {special_time.get('dias_pendentes_revisao', 0)}."
         )
         special_rows.append([
