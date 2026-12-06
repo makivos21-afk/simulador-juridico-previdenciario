@@ -97,7 +97,7 @@ MODULES: tuple[ModuleDefinition, ...] = (
         "PARCIAL", "calculos", 4,
         ("Motor preliminar para direito adquirido, transição e regra permanente", "Confirmação separada entre reconhecimento especial e conversão para comum",
          "Cobertura documental preliminar de PPP/LTCAT sem reconhecimento automático", "Memória das pendências e fundamentos legais"),
-        ("Não reconhecer especialidade apenas por cargo ou OCR", "Exigir revisão/confirmacão expressa e fundamento por período",
+        ("Não reconhecer especialidade apenas por cargo ou OCR", "Exigir revisão/confirmação expressa e fundamento por período",
          "Não liberar RMI nem conclusão definitiva sem homologação jurídica e matemática"),
     ),
     ModuleDefinition(
