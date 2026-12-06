@@ -1516,26 +1516,101 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                 r.observacoes.append("Fator não calculado: falta tábua IBGE integral para a idade exata e a data de referência.")
     return out
 
-def otimizar_descarte(salarios: list[Salario], der: str, tempo_dias: int, tempo_minimo_dias: int) -> dict:
-    """Testa descarte crescente de menores salários; respeita margem temporal informada.
+def otimizar_descarte(
+    salarios: list[Salario],
+    der: str,
+    tempo_dias: int,
+    tempo_minimo_dias: int,
+) -> dict:
+    """Propõe descarte por competência sem sobrescrever escolhas manuais.
 
-    O chamador deve fornecer tempo_dias e tempo_minimo_dias já apurados segundo a regra.
-    Não descarta meses necessários à carência: essa validação adicional cabe ao chamador.
+    O chamador deve fornecer tempo_dias e tempo_minimo_dias já apurados.
+    Cada competência é tratada como unidade única: salários concomitantes do
+    mesmo mês são descartados em conjunto. A carência deve ser revalidada pelo
+    chamador antes de aplicar qualquer hipótese no planejamento.
     """
-    base=media_beneficio(salarios,der,"100",False)
-    if base is None: return {"media_original":None,"media_otimizada":None,"descartes":[],"observacao":"Sem salários válidos."}
-    margem=max(0,tempo_dias-tempo_minimo_dias)
-    candidatos=sorted([s for s in salarios if s.valido and not s.descartar and s.competencia<=der[:7]],key=lambda x:x.valor_centavos)
-    melhor=base; escolhidos=[]
-    # Uma competência descartada pode retirar no máximo um mês de tempo; limite conservador.
-    for s in candidatos[:margem//30]:
-        s.descartar=True
-        nova=media_beneficio(salarios,der,"100",True)
-        if nova is not None and nova>melhor: melhor=nova; escolhidos.append(s.competencia)
-        else: s.descartar=False
-    for s in salarios:
-        if s.competencia not in escolhidos: s.descartar=False
-    return {"media_original":base,"media_otimizada":melhor,"descartes":escolhidos,"observacao":"Otimização preliminar. Exige revalidação de carência, tempo mínimo e coeficiente na regra concreta."}
+    data_der = _d(der)
+    for label, value in (
+        ("Tempo apurado", tempo_dias),
+        ("Tempo mínimo", tempo_minimo_dias),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{label} deve ser um inteiro não negativo.")
+
+    base = media_beneficio(salarios, data_der.isoformat(), "100", True)
+    if base is None:
+        return {
+            "media_original": None,
+            "media_otimizada": None,
+            "descartes": [],
+            "observacao": "Sem salários válidos e selecionados para compor a média.",
+        }
+
+    margem_dias = max(0, tempo_dias - tempo_minimo_dias)
+    limite_competencias = margem_dias // 30
+    if limite_competencias <= 0:
+        return {
+            "media_original": base,
+            "media_otimizada": base,
+            "descartes": [],
+            "observacao": (
+                "Não há margem de pelo menos 30 dias para propor descarte. "
+                "Nenhuma seleção existente foi alterada."
+            ),
+        }
+
+    grupos: dict[str, list[Salario]] = {}
+    for salario in salarios:
+        competencia = str(salario.competencia)
+        if (
+            salario.valido
+            and competencia >= "1994-07"
+            and competencia <= data_der.strftime("%Y-%m")
+            and int(salario.valor_centavos) > 0
+        ):
+            grupos.setdefault(competencia, []).append(salario)
+
+    candidatos: list[tuple[str, int, list[Salario]]] = []
+    for competencia, itens in grupos.items():
+        # Não mexe automaticamente em competência que já tem qualquer parcela
+        # marcada manualmente como descartada; a escolha do advogado prevalece.
+        if any(item.descartar for item in itens):
+            continue
+        total = sum(int(item.valor_centavos) for item in itens)
+        candidatos.append((competencia, total, itens))
+    candidatos.sort(key=lambda item: (item[1], item[0]))
+
+    melhor = base
+    escolhidos: list[str] = []
+    for competencia, _, itens in candidatos:
+        if len(escolhidos) >= limite_competencias:
+            break
+        for item in itens:
+            item.descartar = True
+        nova = media_beneficio(salarios, data_der.isoformat(), "100", True)
+        if nova is not None and nova > melhor:
+            melhor = nova
+            escolhidos.append(competencia)
+            # A competência inteira permanece descartada, incluindo todos os
+            # vínculos concomitantes daquele mês.
+            continue
+        # Reverte somente a alteração temporária feita nesta competência.
+        for item in itens:
+            item.descartar = False
+
+    return {
+        "media_original": base,
+        "media_otimizada": melhor,
+        "descartes": escolhidos,
+        "quantidade_competencias_descartadas": len(escolhidos),
+        "margem_tempo_dias": margem_dias,
+        "limite_conservador_competencias": limite_competencias,
+        "observacao": (
+            "Otimização preliminar por competência. Preserva descartes manuais e "
+            "agrupa concomitantes. Exige revalidação de carência, tempo mínimo e "
+            "coeficiente na regra concreta antes de aplicar."
+        ),
+    }
 
 def resultado_json(resultados: list[ResultadoRegra]) -> str:
     return json.dumps([asdict(r) for r in resultados],ensure_ascii=False,default=str,indent=2)
