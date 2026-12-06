@@ -123,6 +123,51 @@ def _union_days(periodos: Iterable[Periodo], ate: str, categoria: Optional[str]=
         elif b > merged[-1][1]: merged[-1][1]=b
     return [(a,b) for a,b in merged]
 
+def identificar_sobreposicoes_especial_graus(
+    periodos: Iterable[Periodo],
+    ate: str,
+) -> list[dict[str, Any]]:
+    """Identifica trechos simultâneos de conversão confirmada com graus distintos."""
+    limite = min(_d(ate), DATA_LIMITE_CONVERSAO_ESPECIAL)
+    spans: list[tuple[date, date, int]] = []
+    for periodo in periodos:
+        if (
+            not periodo.contar
+            or periodo.categoria != "ESPECIAL"
+            or not periodo.especial_conversao_confirmada
+            or periodo.especial_grau not in {15, 20, 25}
+        ):
+            continue
+        inicio = _d(periodo.inicio)
+        fim = min(_d(periodo.fim) if periodo.fim else limite, limite)
+        if inicio <= fim:
+            spans.append((inicio, fim, int(periodo.especial_grau)))
+
+    overlaps: set[tuple[str, str, int, int]] = set()
+    for index, (inicio, fim, grau) in enumerate(spans):
+        for outro_inicio, outro_fim, outro_grau in spans[index + 1:]:
+            if grau == outro_grau:
+                continue
+            sobre_inicio = max(inicio, outro_inicio)
+            sobre_fim = min(fim, outro_fim)
+            if sobre_inicio <= sobre_fim:
+                overlaps.add((
+                    sobre_inicio.isoformat(),
+                    sobre_fim.isoformat(),
+                    min(grau, outro_grau),
+                    max(grau, outro_grau),
+                ))
+    return [
+        {
+            "data_inicio": inicio,
+            "data_fim": fim,
+            "graus": [grau_a, grau_b],
+            "motivo": "sobreposição de períodos especiais confirmados com graus diferentes",
+        }
+        for inicio, fim, grau_a, grau_b in sorted(overlaps)
+    ]
+
+
 def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial: bool=False, sexo: str="M") -> int:
     """Conta a união de períodos e aplica fatores especiais somente quando confirmados.
 
@@ -143,14 +188,19 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
         raise ValueError("Sexo deve ser M ou F para converter atividade especial.")
 
     limite = _d(ate)
-    eventos: dict[date, list[tuple[Decimal, int]]] = {}
+    eventos: dict[date, list[tuple[Decimal, int, Optional[int]]]] = {}
 
-    def adicionar_intervalo(inicio: date, fim: date, multiplicador: Decimal) -> None:
+    def adicionar_intervalo(
+        inicio: date,
+        fim: date,
+        multiplicador: Decimal,
+        grau_especial: Optional[int] = None,
+    ) -> None:
         if inicio > fim:
             return
         fim_exclusivo = fim + timedelta(days=1)
-        eventos.setdefault(inicio, []).append((multiplicador, 1))
-        eventos.setdefault(fim_exclusivo, []).append((multiplicador, -1))
+        eventos.setdefault(inicio, []).append((multiplicador, 1, grau_especial))
+        eventos.setdefault(fim_exclusivo, []).append((multiplicador, -1, grau_especial))
 
     for periodo in periodos:
         if not periodo.contar:
@@ -173,7 +223,10 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
             fim_convertivel = min(fim, DATA_LIMITE_CONVERSAO_ESPECIAL)
             if inicio <= fim_convertivel:
                 multiplicador = FATORES_CONVERSAO_ESPECIAL[sexo_limpo][periodo.especial_grau]
-                adicionar_intervalo(inicio, fim_convertivel, multiplicador)
+                adicionar_intervalo(
+                    inicio, fim_convertivel, multiplicador,
+                    grau_especial=int(periodo.especial_grau),
+                )
 
             inicio_pos_reforma = max(
                 inicio, DATA_LIMITE_CONVERSAO_ESPECIAL + timedelta(days=1)
@@ -188,25 +241,36 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
     if not eventos:
         return 0
 
-    # Varredura por eventos: para cada trecho, conta a união dos períodos
-    # ativos usando o maior multiplicador confirmado, sem somar vínculos em dobro.
+    # A união nunca duplica dias. Graus especiais distintos concomitantes
+    # não recebem multiplicador automático no trecho ambíguo.
     datas = sorted(eventos)
     ativos: dict[Decimal, int] = {}
+    graus_ativos: dict[int, int] = {}
     total_dias = Decimal(0)
     for indice, data_atual in enumerate(datas):
-        for multiplicador, delta in eventos[data_atual]:
+        for multiplicador, delta, grau_especial in eventos[data_atual]:
             quantidade = ativos.get(multiplicador, 0) + delta
             if quantidade > 0:
                 ativos[multiplicador] = quantidade
             else:
                 ativos.pop(multiplicador, None)
+            if grau_especial is not None:
+                quantidade_grau = graus_ativos.get(grau_especial, 0) + delta
+                if quantidade_grau > 0:
+                    graus_ativos[grau_especial] = quantidade_grau
+                else:
+                    graus_ativos.pop(grau_especial, None)
 
         if indice + 1 >= len(datas):
             continue
         proxima_data = datas[indice + 1]
         if ativos and proxima_data > data_atual:
             dias_trecho = (proxima_data - data_atual).days
-            total_dias += Decimal(dias_trecho) * max(ativos)
+            graus_concomitantes = sum(
+                1 for quantidade in graus_ativos.values() if quantidade > 0
+            )
+            multiplicador_trecho = Decimal("1") if graus_concomitantes > 1 else max(ativos)
+            total_dias += Decimal(dias_trecho) * multiplicador_trecho
 
     return int(total_dias)
 
@@ -238,6 +302,10 @@ def analisar_tempo_contribuicao(
 
     periodos = list(periodos)
     salarios = list(salarios)
+    sobreposicoes_especial_graus_pendentes = (
+        identificar_sobreposicoes_especial_graus(periodos, limite.isoformat())
+        if converter_especial else []
+    )
 
     # A parte anterior à Reforma continua sendo contada de data a data.
     dias_pre = 0
@@ -371,6 +439,7 @@ def analisar_tempo_contribuicao(
         "competencias_candidatas_pos_reforma": sorted(competencias_candidatas),
         "competencias_validas_pos_reforma": competencias_validas,
         "competencias_pendentes_pos_reforma": competencias_pendentes,
+        "sobreposicoes_especial_graus_pendentes": sobreposicoes_especial_graus_pendentes,
         "tem_pendencias": bool(competencias_pendentes),
     }
 
@@ -1850,6 +1919,14 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         for r in out:
             if not r.elegivel:
                 r.observacoes.append(note)
+    if tempo_apurado.get("sobreposicoes_especial_graus_pendentes"):
+        overlap_note = (
+            "CONVERSÃO ESPECIAL PENDENTE — foram encontrados trechos concomitantes "
+            "com graus especiais diferentes. Esses dias foram contados uma única vez "
+            "sem multiplicador automático até revisão profissional do enquadramento."
+        )
+        for resultado in out:
+            resultado.observacoes.append(overlap_note)
     if carencia_tem_pendencias and car < 180:
         note = (
             f"CARÊNCIA PENDENTE — a base revisada contém {car} competência(s) computável(is), "

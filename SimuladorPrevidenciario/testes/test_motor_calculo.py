@@ -1330,3 +1330,50 @@ def test_direito_adquirido_nao_usa_tempo_posterior_a_der_historica():
 
     assert regra.elegivel is False
     assert any("Tempo apurado até 23/12/2018" in aviso for aviso in regra.observacoes)
+
+
+def test_conversao_especial_sobreposicao_de_graus_diferentes_nao_escolhe_maior_fator():
+    periodos = [
+        Periodo(
+            "2010-01-01", "2010-01-10", "ESPECIAL", 25,
+            especial_conversao_confirmada=True,
+        ),
+        Periodo(
+            "2010-01-06", "2010-01-15", "ESPECIAL", 15,
+            especial_conversao_confirmada=True,
+        ),
+    ]
+    result = dias_contribuicao(periodos, "2010-01-15", True, "M")
+    esperado = int(
+        Decimal(5) * Decimal("1.40")
+        + Decimal(5)
+        + Decimal(5) * Decimal("2.33")
+    )
+
+    assert result == esperado
+    overlaps = identificar_sobreposicoes_especial_graus(periodos, "2010-01-15")
+    assert overlaps == [{
+        "data_inicio": "2010-01-06",
+        "data_fim": "2010-01-10",
+        "graus": [15, 25],
+        "motivo": "sobreposição de períodos especiais confirmados com graus diferentes",
+    }]
+
+
+def test_analisador_de_tempo_informa_pendencia_de_graus_especiais_concomitantes():
+    periodos = [
+        Periodo(
+            "2010-01-01", "2010-01-10", "ESPECIAL", 25,
+            especial_conversao_confirmada=True,
+        ),
+        Periodo(
+            "2010-01-06", "2010-01-15", "ESPECIAL", 15,
+            especial_conversao_confirmada=True,
+        ),
+    ]
+    result = analisar_tempo_contribuicao(
+        periodos, [], {}, "2010-01-15", converter_especial=True, sexo="M"
+    )
+
+    assert result["sobreposicoes_especial_graus_pendentes"]
+    assert result["dias"] == dias_contribuicao(periodos, "2010-01-15", True, "M")

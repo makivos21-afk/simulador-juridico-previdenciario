@@ -1759,6 +1759,15 @@ def analisar_cliente(
     days_without_special_conversion = int(tempo_comum["dias"])
     days = int(tempo_com_conversao["dias"])
     days_added_by_special_conversion = days - days_without_special_conversion
+    sobreposicoes_especial_graus_pendentes = list(
+        tempo_com_conversao.get("sobreposicoes_especial_graus_pendentes") or []
+    )
+    if sobreposicoes_especial_graus_pendentes:
+        warnings.append(
+            f"{len(sobreposicoes_especial_graus_pendentes)} trecho(s) com graus especiais diferentes "
+            "se sobrepõem. O(s) dia(s) concomitante(s) foi/foram contado(s) uma única vez, sem fator "
+            "automático de conversão, até revisão profissional."
+        )
     tempo_competencias_pendentes = list(
         tempo_com_conversao["competencias_pendentes_pos_reforma"]
     )
@@ -2074,6 +2083,7 @@ def analisar_cliente(
         "tempo_competencias_pos_reforma_validas": tempo_com_conversao["competencias_validas_pos_reforma"],
         "tempo_competencias_pos_reforma_pendentes": tempo_competencias_pendentes,
         "dias_acrescidos_conversao_especial": days_added_by_special_conversion,
+        "sobreposicoes_especial_graus_pendentes": sobreposicoes_especial_graus_pendentes,
         "vinculos_especiais_com_conversao_confirmada": special_conversion_selected,
         "vinculos_especiais_sem_conversao_confirmada": special_conversion_unconfirmed,
         "tempo_anos_decimal": _years_days(days),

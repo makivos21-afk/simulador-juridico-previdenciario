@@ -497,9 +497,19 @@ def diagnosticar_requisitos_regras(
     ]
     diagnosticos.extend(item for item in diagnostics_more if item is not None)
 
+    avisos_conversao_especial = []
+    if tempo_analysis.get("sobreposicoes_especial_graus_pendentes"):
+        avisos_conversao_especial.append(
+            "Conversão especial pendente: trechos concomitantes com graus diferentes "
+            "foram contados uma única vez sem multiplicador automático."
+        )
     return {
         "data_referencia": referencia.isoformat(),
+        "avisos": avisos_conversao_especial,
         "resumo": {
+            "sobreposicoes_especial_graus_pendentes": tempo_analysis.get(
+                "sobreposicoes_especial_graus_pendentes", []
+            ),
             "tempo_dias": int(tempo_dias),
             "tempo_anos_equivalentes": fmt(tempo_anos),
             "data_corte_direito_adquirido": corte_reforma.isoformat(),

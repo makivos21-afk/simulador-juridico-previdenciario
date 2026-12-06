@@ -11,7 +11,10 @@ from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
 
-from motor_calculo import Periodo, Salario, Segurado, avaliar_regras, dias_contribuicao
+from motor_calculo import (
+    Periodo, Salario, Segurado, avaliar_regras, dias_contribuicao,
+    identificar_sobreposicoes_especial_graus,
+)
 
 
 MODALIDADES_SUPORTADAS = {
@@ -225,6 +228,9 @@ def simular_projecao(
     tempo_historico_sem_conversao_dias = dias_contribuicao(periods, reference.isoformat())
     tempo_historico_com_conversao_dias = dias_contribuicao(
         periods, reference.isoformat(), converter_especial=True, sexo=sexo
+    )
+    sobreposicoes_especial_graus_pendentes = identificar_sobreposicoes_especial_graus(
+        periods, reference.isoformat()
     )
     vinculos_especiais_convertidos = sum(
         1 for item in periodos_historicos
@@ -474,6 +480,11 @@ def simular_projecao(
             "dedicação exclusiva ao trabalho doméstico na própria residência, CadÚnico atualizado e renda familiar "
             "nos limites legais. O sistema não consulta nem valida o CadÚnico."
         )
+    if sobreposicoes_especial_graus_pendentes:
+        warnings.append(
+            "Conversão especial pendente: trechos concomitantes com graus diferentes "
+            "foram contados uma única vez sem multiplicador automático."
+        )
     if factor_missing:
         warnings.append(
             "RMI estimada bloqueada por falta de fator oficial MPS, na referência "
@@ -543,6 +554,7 @@ def simular_projecao(
         "competencias_historicas_utilizadas": base_salary_months,
         "tempo_historico_sem_conversao_especial_dias": tempo_historico_sem_conversao_dias,
         "tempo_historico_com_conversao_especial_dias": tempo_historico_com_conversao_dias,
+        "sobreposicoes_especial_graus_pendentes": sobreposicoes_especial_graus_pendentes,
         "dias_acrescidos_conversao_especial_historica": tempo_historico_com_conversao_dias - tempo_historico_sem_conversao_dias,
         "vinculos_especiais_com_conversao_confirmada": vinculos_especiais_convertidos,
         "competencias_futuras_simuladas": total_months,
