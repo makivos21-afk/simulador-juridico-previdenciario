@@ -201,7 +201,7 @@ def test_carencia_soma_salarios_concomitantes_e_conta_competencia_unica():
     salarios = [
         Salario("2020-01", 70000),
         Salario("2020-01", 60000),
-        Salario("2020-02", 60000),
+        Salario("2020-02", 50000),
         Salario("2020-02", 40000),
         Salario("2019-10", 10000),
     ]
@@ -210,6 +210,16 @@ def test_carencia_soma_salarios_concomitantes_e_conta_competencia_unica():
         "2020-02": 100000,
     }
     assert carencia_meses(salarios, minimos, "2020-12-31") == 2
+
+
+def test_carencia_soma_concomitantes_atinge_minimo_mensal_pos_reforma():
+    salarios = [
+        Salario("2020-02", 60000),
+        Salario("2020-02", 40000),
+    ]
+    assert carencia_meses(
+        salarios, {"2020-02": 100000}, "2020-02-29"
+    ) == 1
 
 
 def test_carencia_empregado_domestico_e_avulso_pre_reforma_abaixo_minimo_contam():
