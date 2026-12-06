@@ -200,3 +200,27 @@ def test_art66_so_converte_se_ninguem_atingiu_o_minimo_individual():
     assert tempo["graus_individuais_qualificados"] == [20]
     assert tempo["dias_equivalentes"] == tempo["dias_por_grau"]["20"]
     assert "25" not in tempo["fatores_aplicados"]
+
+
+def test_multiplos_graus_individuais_qualificados_nao_escolhe_um_automaticamente():
+    result = analisar_aposentadoria_especial(
+        [
+            _period("1990-01-01", "2006-01-01", 15),
+            _period("2007-01-01", "2033-01-01", 25),
+        ],
+        nascimento="1970-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2040-12-31",
+        tempo_contribuicao_dias=15000,
+        carencia_meses=300,
+        carencia_ate_reforma_meses=180,
+    )
+    tempo = result["tempo_especial"]
+    assert tempo["status"] == "PENDENTE_MULTIPLOS_GRAUS_INDIVIDUALMENTE_QUALIFICADOS"
+    assert tempo["grau_enquadramento"] is None
+    assert tempo["graus_individuais_qualificados"] == [15, 25]
+    assert [item["grau"] for item in tempo["opcoes_individuais"]] == [15, 25]
+    assert result["regra_transicao_art21"]["elegivel"] is None
+    # O corte do direito adquirido é apurado separadamente: a atividade de 15
+    # anos já havia completado o requisito antes da EC 103.
+    assert result["direito_adquirido"]["elegivel"] is True
