@@ -30,7 +30,7 @@ from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, ex
 from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
-from motor_calculo import VERSAO_MOTOR
+from motor_calculo import VERSAO_MOTOR, _years_days
 from projecao_previdenciaria import projetar_aposentadoria_cliente
 from gerador_pdf import gerar_relatorio_previdenciario, gerar_relatorio_comparacao_cenarios, gerar_relatorio_auditoria_cnis
 from restauracao_backup import restaurar_backup
@@ -3315,43 +3315,6 @@ class PrevidenciarioApp:
         )
         self.navigate("regras")
 
-    def _import_ibge_mortality_table_xlsx(self) -> None:
-        path = filedialog.askopenfilename(
-            parent=self.root,
-            title="Selecionar tábua IBGE 2025 — ambos os sexos",
-            filetypes=[("Planilha Excel", "*.xlsx"), ("Todos os arquivos", "*.*")],
-        )
-        if not path:
-            return
-        approved = messagebox.askyesno(
-            "Importar tábua oficial do IBGE",
-            "Confirme que o arquivo foi obtido da página oficial do IBGE e corresponde à "
-            "planilha 'ambos os sexos' de 2025. A importação exige todas as idades exatas "
-            "de 0 a 80, sem lacunas. A série será armazenada separadamente e não liberará "
-            "a RMI automaticamente.",
-            parent=self.root,
-        )
-        if not approved:
-            return
-        try:
-            result = importar_tabua_mortalidade_rgps_xlsx(self.db, path, ano_tabu=2025)
-        except Exception as exc:
-            messagebox.showerror(
-                "Importação recusada",
-                f"{type(exc).__name__}: {exc}",
-                parent=self.root,
-            )
-            return
-        messagebox.showinfo(
-            "Tábua importada",
-            f"Foram importadas {result['registros_importados']} idades da tábua "
-            f"unissex IBGE {result['ano_tabu']}.\nSHA-256: {result['sha256']}\n\n"
-            "A expectativa de sobrevida ainda depende da validação da metodologia "
-            "da idade no fator previdenciário. A RMI continua bloqueada.",
-            parent=self.root,
-        )
-        self.navigate("regras")
-
     def _import_reference_table_csv(self) -> None:
         path = filedialog.askopenfilename(
             parent=self.root,
@@ -5414,7 +5377,7 @@ class PrevidenciarioApp:
                 pending = int(diagnostic.get("quantidade_pendencias", 0))
                 status = f"{pending} pendência(s)" if diagnostic else "Conferir dados"
             points = f"{rule.pontos:.2f}".replace(".", ",")
-            time_years = f"{rule.tempo_dias / 365.2425:.2f}".replace(".", ",")
+            time_years = f"{_years_days(rule.tempo_dias):.2f}".replace(".", ",")
             self.calc_tree.insert("", "end", iid=iid, values=(
                 rule.regra, status, time_years + " anos", f"{rule.idade_anos} anos", points, "Não calculada",
             ), tags=("yes" if rule.elegivel else "no",))
