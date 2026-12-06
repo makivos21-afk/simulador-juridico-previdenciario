@@ -1,0 +1,172 @@
+from datetime import date
+
+import pytest
+
+from aposentadoria_especial import (
+    PeriodoEspecial,
+    analisar_aposentadoria_especial,
+)
+
+
+def _period(start, end, grade=25, recognized=True):
+    return PeriodoEspecial(start, end, grade, recognized)
+
+
+def test_uniao_de_periodos_do_mesmo_grau_nao_conta_concomitancia_duas_vezes():
+    result = analisar_aposentadoria_especial(
+        [
+            _period("2000-01-01", "2010-12-31"),
+            _period("2005-01-01", "2015-12-31"),
+        ],
+        nascimento="1970-01-01",
+        primeira_filiacao="2000-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=9000,
+        carencia_meses=240,
+        carencia_ate_reforma_meses=180,
+    )
+    assert result["tempo_especial"]["dias_brutos"] == (
+        date(2015, 12, 31) - date(2000, 1, 1)
+    ).days + 1
+
+
+def test_atividade_preponderante_converte_graus_especiais_pelo_art_66():
+    result = analisar_aposentadoria_especial(
+        [
+            _period("2000-01-01", "2010-01-01", 20),
+            _period("2011-01-01", "2015-01-01", 25),
+        ],
+        nascimento="1970-01-01",
+        primeira_filiacao="2000-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=9000,
+        carencia_meses=240,
+        carencia_ate_reforma_meses=0,
+    )
+    tempo = result["tempo_especial"]
+    assert tempo["grau_preponderante"] == 20
+    assert tempo["fatores_aplicados"]["25"] == "0.80"
+    expected = tempo["dias_por_grau"]["20"] + round(tempo["dias_por_grau"]["25"] * 0.80)
+    assert tempo["dias_equivalentes"] == expected
+
+
+def test_sobreposicao_de_graus_diferentes_bloqueia_conversao_automatica():
+    result = analisar_aposentadoria_especial(
+        [
+            _period("2000-01-01", "2010-12-31", 20),
+            _period("2005-01-01", "2015-12-31", 25),
+        ],
+        nascimento="1970-01-01",
+        primeira_filiacao="2000-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=9000,
+        carencia_meses=240,
+        carencia_ate_reforma_meses=180,
+    )
+    assert result["tempo_especial"]["status"] == "PENDENTE_SOBREPOSICAO_GRAUS_DIFERENTES"
+    assert result["regra_transicao_art21"]["elegivel"] is None
+
+
+def test_empate_na_atividade_preponderante_exige_revisao():
+    result = analisar_aposentadoria_especial(
+        [
+            _period("2000-01-01", "2004-12-31", 15),
+            _period("2005-01-01", "2009-12-31", 20),
+        ],
+        nascimento="1970-01-01",
+        primeira_filiacao="2000-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=9000,
+        carencia_meses=240,
+        carencia_ate_reforma_meses=0,
+    )
+    assert result["tempo_especial"]["status"] == "PENDENTE_EMPATE_ATIVIDADE_PREPONDERANTE"
+    assert result["tempo_especial"]["grau_preponderante"] is None
+
+
+def test_direito_adquirido_exige_tempo_e_carencia_ate_12_11_2019():
+    result = analisar_aposentadoria_especial(
+        [_period("1990-01-01", "2015-01-01", 25)],
+        nascimento="1965-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=12000,
+        carencia_meses=300,
+        carencia_ate_reforma_meses=180,
+    )
+    assert result["direito_adquirido"]["elegivel"] is True
+    assert result["direito_adquirido"]["status"] == "DIREITO_ADQUIRIDO"
+
+
+def test_carencia_de_direito_adquirido_e_verificada_no_corte_da_reforma():
+    result = analisar_aposentadoria_especial(
+        [_period("1990-01-01", "2015-01-01", 25)],
+        nascimento="1965-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=12000,
+        carencia_meses=300,
+        carencia_ate_reforma_meses=179,
+    )
+    assert result["direito_adquirido"]["elegivel"] is False
+    assert result["direito_adquirido"]["status"] == "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA"
+
+
+def test_transicao_art21_soma_idade_e_tempo_de_contribuicao_em_dias():
+    # Mais de 86 pontos e 25 anos de efetiva exposição, com carência mínima.
+    result = analisar_aposentadoria_especial(
+        [_period("1995-01-01", "2025-01-01", 25)],
+        nascimento="1960-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=8500,
+        carencia_meses=300,
+        carencia_ate_reforma_meses=0,
+    )
+    transition = result["regra_transicao_art21"]
+    assert transition["pontos"] is not None
+    assert Decimal(transition["pontos"]) >= Decimal("86")
+    assert transition["elegivel"] is True
+
+
+def test_filiacao_posterior_usa_leitura_adi_6309_sem_idade_minima_com_ressalva():
+    result = analisar_aposentadoria_especial(
+        [_period("2020-01-01", "2045-01-01", 25)],
+        nascimento="2000-01-01",
+        primeira_filiacao="2020-01-01",
+        data_base="2045-12-31",
+        tempo_contribuicao_dias=9000,
+        carencia_meses=300,
+    )
+    permanent = result["regra_permanente_art19"]
+    assert permanent["elegivel"] is True
+    assert permanent["status"] == "ELEGIVEL_PRELIMINAR_ADI_6309"
+    assert result["adi_6309"]["embargos_pendentes_monitoramento"] is True
+    assert result["rmi_homologada"] is False
+
+
+def test_periodo_nao_reconhecido_nao_entra_no_tempo_especial():
+    result = analisar_aposentadoria_especial(
+        [_period("1990-01-01", "2025-01-01", 25, recognized=False)],
+        nascimento="1965-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=12000,
+        carencia_meses=300,
+        carencia_ate_reforma_meses=200,
+    )
+    assert result["tempo_especial"]["dias_equivalentes"] == 0
+    assert result["tempo_especial"]["dias_pendentes_revisao"] > 0
+    assert result["regra_transicao_art21"]["elegivel"] is None
+
+
+def test_rejeita_periodo_com_grau_invalido():
+    with pytest.raises(ValueError, match="Grau"):
+        analisar_aposentadoria_especial(
+            [{"inicio": "2000-01-01", "fim": "2001-01-01", "grau": 30, "reconhecido": True}],
+            nascimento="1970-01-01",
+            primeira_filiacao="2000-01-01",
+            data_base="2026-12-31",
+            tempo_contribuicao_dias=9000,
+            carencia_meses=240,
+        )
