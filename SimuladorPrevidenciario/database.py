@@ -57,7 +57,7 @@ PBC_DATAS_LEGAIS = {
     "DIREITO_ADQUIRIDO_LEI9876": "1999-11-29",
     "DIREITO_ADQUIRIDO_EC103": "2019-11-13",
 }
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 DATA_ACESSO = "2026-12-01"
 
 
@@ -461,6 +461,7 @@ CREATE TABLE IF NOT EXISTS vinculos (
     indicador_cnis      TEXT,
     descricao_indicador TEXT,
     especial_grau       INTEGER CHECK (especial_grau IN (15, 20, 25) OR especial_grau IS NULL),
+    especial_conversao_confirmada INTEGER NOT NULL DEFAULT 0 CHECK (especial_conversao_confirmada IN (0, 1)),
     rural               INTEGER NOT NULL DEFAULT 0 CHECK (rural IN (0, 1)),
     magisterio          INTEGER NOT NULL DEFAULT 0 CHECK (magisterio IN (0, 1)),
     pcd                 INTEGER NOT NULL DEFAULT 0 CHECK (pcd IN (0, 1)),
@@ -710,6 +711,7 @@ class Database:
                 "situacao_beneficio": "TEXT",
                 "sequencia_cnis": "INTEGER",
                 "confianca_extracao": "TEXT",
+                "especial_conversao_confirmada": "INTEGER NOT NULL DEFAULT 0 CHECK (especial_conversao_confirmada IN (0, 1))",
             }
         }
         for table, columns in additions.items():
@@ -1862,6 +1864,20 @@ class Database:
             link["categoria"] = category
             if link.get("incluir_calculo") not in (0, 1, False, True):
                 raise ValueError(f"Vínculo {index}: indicador de inclusão inválido.")
+            conversion_selected = link.get("especial_conversao_confirmada", 0)
+            if conversion_selected not in (0, 1, False, True):
+                raise ValueError(f"Vínculo {index}: opção de conversão especial inválida.")
+            conversion_selected = int(bool(conversion_selected))
+            if conversion_selected:
+                if category != "ESPECIAL":
+                    raise ValueError(
+                        f"Vínculo {index}: a conversão só pode ser selecionada em categoria ESPECIAL."
+                    )
+                if link.get("especial_grau") not in (15, 20, 25, "15", "20", "25"):
+                    raise ValueError(
+                        f"Vínculo {index}: informe o grau especial de 15, 20 ou 25 anos antes de converter."
+                    )
+            link["especial_conversao_confirmada"] = conversion_selected
 
         salary_ids: set[int] = set()
         for index, salary in enumerate(remunerations, start=1):

@@ -55,7 +55,7 @@ def test_schema_14_creates_studies_and_version_tables_idempotently(tmp_path):
         "snapshot_json", "snapshot_sha256", "criado_em",
     } <= version_columns
     assert version == str(SCHEMA_VERSION)
-    assert SCHEMA_VERSION == 14
+    assert SCHEMA_VERSION == 15
 
 
 def test_create_and_read_standalone_study_without_client(tmp_path):
@@ -622,3 +622,44 @@ def test_standalone_preview_requires_explicit_frozen_inputs(tmp_path):
     db = make_database(tmp_path)
     with pytest.raises(ValueError, match="fotografia explícita"):
         analisar_cliente(db, None, data_referencia="2026-12-05")
+
+def test_snapshot_study_keeps_special_conversion_flag_across_versions(tmp_path):
+    db = make_database(tmp_path)
+    client_id = make_client(db)
+    now = db._now()
+    with db.connection() as conn:
+        cur = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, especial_grau,
+                especial_conversao_confirmada, incluir_calculo, status_revisao,
+                criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', '2000-01-01', '2000-12-31', 20, 1, 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+    snapshot = db.capture_calculation_snapshot(client_id)
+    assert snapshot["vinculos"][0]["especial_conversao_confirmada"] == 1
+    study_id = db.create_calculation_study(
+        titulo="Conversao especial",
+        cliente_id=client_id,
+        data_referencia="2026-12-06",
+        versao_motor="0.5.0",
+        parametros={"modo": "AUTOMATICO"},
+        snapshot=snapshot,
+    )
+    original = db.get_calculation_study(study_id)
+    changed = json.loads(json.dumps(original["snapshot"]))
+    changed["vinculos"][0]["especial_conversao_confirmada"] = 0
+    db.update_calculation_study_inputs(
+        study_id, changed, expected_sha256=original["snapshot_sha256"],
+        motivo="Retirar selecao de conversao especial",
+    )
+    current = db.get_calculation_study(study_id)
+    versions = db.list_calculation_study_versions(study_id)
+    by_number = {item["numero_versao"]: item for item in versions}
+    assert current["snapshot_integrity_ok"] is True
+    assert current["snapshot"]["vinculos"][0]["especial_conversao_confirmada"] == 0
+    assert by_number[1]["snapshot"]["vinculos"][0]["especial_conversao_confirmada"] == 1
+    assert by_number[2]["snapshot"]["vinculos"][0]["especial_conversao_confirmada"] == 0
+    assert all(item["integridade_ok"] for item in versions)
+

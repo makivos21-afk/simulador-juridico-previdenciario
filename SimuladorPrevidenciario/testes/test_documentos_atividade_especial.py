@@ -38,7 +38,7 @@ def test_migracao_documental_especial_e_idempotente_sem_perder_vinculos(tmp_path
     with db.connection() as conn:
         schema = conn.execute("SELECT valor FROM app_meta WHERE chave='schema_version'").fetchone()
         link_before = dict(conn.execute("SELECT * FROM vinculos WHERE id=?", (link_id,)).fetchone())
-    assert schema["valor"] == str(SCHEMA_VERSION) == "14"
+    assert schema["valor"] == str(SCHEMA_VERSION) == "15"
 
     db.initialize(seed=False)
     with db.connection() as conn:

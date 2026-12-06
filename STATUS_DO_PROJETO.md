@@ -1,10 +1,10 @@
 # Estado atual do projeto — 0.9.13-dev
 
-**Atualização: 05/12/2026.**
+**Atualização: 06/12/2026.**
 
 ## Versão publicada
-- Release: [v0.9.13-dev-ba1182c](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ba1182c).
-- Commit principal: `ba1182cc46ed0f4987b09467cf7841d46b81bcab`.
+- Release: [v0.9.13-dev-cb4de26](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-cb4de26).
+- Commit principal: `cb4de26e6e10e14222fcb749906e7d4e436b5135`.
 - Instalador Windows: publicado como ativo da Release.
 - O pacote passou pela compilação e pelo smoke test automatizado de instalação/desinstalação. A validação não é homologação jurídica/matemática nem substitui teste manual visual em Windows limpo.
 
@@ -86,10 +86,19 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - **Limites mantidos:** as bases oficiais ainda não são congeladas integralmente no snapshot; categorias especiais/rurais e outros benefícios precisam de módulos próprios; a RMI definitiva permanece bloqueada até homologação jurídica e matemática por modalidade.
 
 
-## Execução de estudos avulsos — validação pendente de integração
+## Estudos avulsos e concomitância — integrados em 06/12/2026
 
-- PR [#35 — executar prévias de estudos avulsos sem cadastro](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/35).
-- Suíte Python 3.12 na branch: **457 testes aprovados**.
-- Compilação dos módulos Python: aprovada.
-- Build e teste de instalação/desinstalação Windows no PR: em andamento.
-- A mudança só deve ser integrada à branch principal após aprovação dos fluxos CI. O instalador de produção/desenvolvimento será gerado pelo workflow da branch principal após a integração.
+- PR [#35 — executar prévias de estudos avulsos sem cadastro](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/35) integrado à branch principal.
+- A correção de concomitância e do marco da conversão especial até 13/11/2019, inclusive, foi integrada pelo PR [#36](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/36).
+- A suíte Python da etapa de cálculo passou com **462 testes**; a compilação e o smoke test de instalação/desinstalação Windows também foram aprovados.
+- Release atual da branch principal: [v0.9.13-dev-cb4de26](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-cb4de26).
+
+## Conversão especial selecionada — em validação no PR #37
+
+- PR [#37 — integrar conversão especial confirmada ao tempo e à projeção](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/37).
+- A branch do PR migra o banco para schema 15, com opção de conversão desmarcada por padrão; o schema 14 da branch principal permanece preservado até a integração.
+- A opção exige categoria ESPECIAL, grau documentado de 15, 20 ou 25 anos e confirmação expressa no editor do vínculo ou do estudo versionado.
+- Os fatores do art. 70, § 5º, do Decreto 3.048/1999 são aplicados somente ao tempo cumprido até 13/11/2019, inclusive. A carência não recebe acréscimo pela conversão.
+- A escolha é preservada nos snapshots dos estudos e na base da projeção; o relatório mostra o tempo sem conversão e os dias acrescidos.
+- A funcionalidade não reconhece automaticamente atividade especial nem habilita aposentadoria especial como modalidade autônoma. RMI permanece bloqueada.
+- **Status:** aguardando aprovação da suíte Python e do smoke test de instalação/desinstalação Windows do PR #37.

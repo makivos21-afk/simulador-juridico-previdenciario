@@ -15,6 +15,12 @@ import json
 VERSAO_MOTOR = "0.5.0"
 REFORMA = date(2019, 11, 13)
 DATA_LIMITE_CONVERSAO_ESPECIAL = date(2019, 11, 13)
+FATORES_CONVERSAO_ESPECIAL = {
+    # Art. 70, § 5º, do Decreto 3.048/1999: conversão para 30 anos (mulher)
+    # e 35 anos (homem), conforme o tempo especial de referência.
+    "M": {15: Decimal("2.33"), 20: Decimal("1.75"), 25: Decimal("1.40")},
+    "F": {15: Decimal("2.00"), 20: Decimal("1.50"), 25: Decimal("1.20")},
+}
 
 @dataclass
 class Periodo:
@@ -24,6 +30,7 @@ class Periodo:
     especial_grau: Optional[int] = None
     contar: bool = True
     observacao: str = ""
+    especial_conversao_confirmada: bool = False
 
 @dataclass
 class Salario:
@@ -102,12 +109,17 @@ def _union_days(periodos: Iterable[Periodo], ate: str, categoria: Optional[str]=
     return [(a,b) for a,b in merged]
 
 def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial: bool=False, sexo: str="M") -> int:
-    """Conta dias sem duplicar períodos concomitantes.
+    """Conta a união de períodos e aplica fatores especiais somente quando confirmados.
 
-    Quando a conversão é autorizada, o tempo especial de 25 anos é convertido
-    somente até 12/11/2019. Em dias sobrepostos, cada data é contada uma única
-    vez e prevalece o multiplicador especial aplicável, sem somar dois vínculos.
-    A função não reconhece a especialidade: recebe períodos já classificados.
+    A conversão especial em comum é limitada ao trabalho cumprido até
+    13/11/2019, inclusive. Os fatores históricos do RGPS variam conforme o
+    enquadramento de 15, 20 ou 25 anos e o sexo do segurado. A confirmação é
+    uma escolha expressa do advogado para simulação; não equivale ao
+    reconhecimento administrativo ou judicial da especialidade.
+
+    Períodos concomitantes são contados uma vez, prevalecendo o maior fator
+    explicitamente confirmado no trecho sobreposto. Após 13/11/2019, todos os
+    períodos são contados sem multiplicador.
     """
     if not isinstance(converter_especial, bool):
         raise ValueError("A opção de conversão especial deve ser booleana.")
@@ -133,23 +145,36 @@ def dias_contribuicao(periodos: Iterable[Periodo], ate: str, converter_especial:
         if inicio > fim:
             continue
 
-        if converter_especial and periodo.categoria == "ESPECIAL" and periodo.especial_grau == 25:
+        converter_periodo = (
+            converter_especial
+            and periodo.categoria == "ESPECIAL"
+            and bool(periodo.especial_conversao_confirmada)
+        )
+        if converter_periodo:
+            if periodo.especial_grau not in FATORES_CONVERSAO_ESPECIAL[sexo_limpo]:
+                raise ValueError(
+                    "Grau especial inválido para conversão. Informe 15, 20 ou 25 anos."
+                )
             fim_convertivel = min(fim, DATA_LIMITE_CONVERSAO_ESPECIAL)
             if inicio <= fim_convertivel:
-                multiplicador = Decimal("1.4") if sexo_limpo == "M" else Decimal("1.2")
+                multiplicador = FATORES_CONVERSAO_ESPECIAL[sexo_limpo][periodo.especial_grau]
                 adicionar_intervalo(inicio, fim_convertivel, multiplicador)
 
-            inicio_pos_reforma = max(inicio, DATA_LIMITE_CONVERSAO_ESPECIAL + timedelta(days=1))
+            inicio_pos_reforma = max(
+                inicio, DATA_LIMITE_CONVERSAO_ESPECIAL + timedelta(days=1)
+            )
             if inicio_pos_reforma <= fim:
                 adicionar_intervalo(inicio_pos_reforma, fim, Decimal("1"))
         else:
+            # Especial sem confirmação expressa de conversão continua contando
+            # de data a data, sem acréscimo presumido.
             adicionar_intervalo(inicio, fim, Decimal("1"))
 
     if not eventos:
         return 0
 
     # Varredura por eventos: para cada trecho, conta a união dos períodos
-    # ativos usando o maior multiplicador, em vez de somar vínculos em dobro.
+    # ativos usando o maior multiplicador confirmado, sem somar vínculos em dobro.
     datas = sorted(eventos)
     ativos: dict[Decimal, int] = {}
     total_dias = Decimal(0)
@@ -915,7 +940,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
                    fim_pbc: Optional[str]=None,
                    pbc_media_habilitada: bool=True,
                    piso_beneficio_centavos: Optional[int]=None,
-                   teto_beneficio_centavos: Optional[int]=None) -> list[ResultadoRegra]:
+                   teto_beneficio_centavos: Optional[int]=None,
+                   converter_especial: bool=False) -> list[ResultadoRegra]:
     """Avalia regras urbanas gerais na DER informada, sem presumir contribuição futura.
 
     A elegibilidade é uma triagem baseada nos dados fornecidos. A RMI permanece
@@ -956,7 +982,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
 
     idade, _, _ = idade_em(segurado.nascimento, der)
     idade_exata = idade_decimal(segurado.nascimento, der)
-    dias = dias_contribuicao(periodos, der, False, sexo)
+    dias = dias_contribuicao(periodos, der, converter_especial, sexo)
     anos = _years_days(dias)
     points = idade_exata + anos
 
@@ -969,11 +995,12 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
             p.especial_grau,
             p.contar,
             p.observacao,
+            p.especial_conversao_confirmada,
         )
         for p in periodos
         if _d(p.inicio) <= _d(corte_reforma)
     ]
-    dias_pre = dias_contribuicao(periodos_ate_reforma, corte_reforma, False, sexo)
+    dias_pre = dias_contribuicao(periodos_ate_reforma, corte_reforma, converter_especial, sexo)
     tempo_pre = _years_days(dias_pre)
     car = carencia_meses(salarios, minimo, der)
 

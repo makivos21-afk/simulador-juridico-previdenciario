@@ -341,6 +341,12 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
         [_p(f"{age_y} anos, {age_m} meses e {age_d} dias", styles["table"]), _p(f"{_fmt_decimal(result['tempo_anos_decimal'])} anos ({result['tempo_dias']} dias)", styles["table"]), _p(f"{result['carencia_meses']} meses identificados", styles["table"])],
         [_p("VÍNCULOS C CONTADOS", styles["table_bold"]), _p("REMUNERAÇÕES REVISADAS", styles["table_bold"]), _p("RMI", styles["table_bold"])],
         [_p(str(result["vinculos_selecionados"]), styles["table"]), _p(str(result["remuneracoes_revisadas"]), styles["table"]), _p("Não calculada", styles["table_bold"])],
+        [_p("TEMPO SEM CONVERSÃO ESPECIAL", styles["table_bold"]), _p("DIAS ACRESCIDOS PELA CONVERSÃO", styles["table_bold"]), _p("VÍNCULOS COM CONVERSÃO SELECIONADA", styles["table_bold"])],
+        [
+            _p(f"{int(result.get('tempo_dias_sem_conversao_especial') or result.get('tempo_dias') or 0)} dias", styles["table"]),
+            _p(f"{int(result.get('dias_acrescidos_conversao_especial') or 0)} dias", styles["table"]),
+            _p(str(int(result.get('vinculos_especiais_com_conversao_confirmada') or 0)), styles["table"]),
+        ],
     ]
     metric_table = Table(metrics, colWidths=[58 * mm, 58 * mm, 58 * mm])
     metric_table.setStyle(TableStyle([

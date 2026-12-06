@@ -625,6 +625,10 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "primeira_filiacao_confirmada": result.get("primeira_filiacao_confirmada"),
         "idade": list(idade),
         "tempo_dias": int(result.get("tempo_dias") or 0),
+        "tempo_dias_sem_conversao_especial": int(result.get("tempo_dias_sem_conversao_especial") or 0),
+        "dias_acrescidos_conversao_especial": int(result.get("dias_acrescidos_conversao_especial") or 0),
+        "vinculos_especiais_com_conversao_confirmada": int(result.get("vinculos_especiais_com_conversao_confirmada") or 0),
+        "vinculos_especiais_sem_conversao_confirmada": int(result.get("vinculos_especiais_sem_conversao_confirmada") or 0),
         "tempo_anos_decimal": str(result.get("tempo_anos_decimal") or "0"),
         "carencia_meses": int(result.get("carencia_meses") or 0),
         "vinculos_selecionados": int(result.get("vinculos_selecionados") or 0),
@@ -2088,6 +2092,7 @@ class PrevidenciarioApp:
             {"key": "situacao_beneficio", "label": "Situação do benefício", "type": "combo", "values": ["", "ATIVO", "CESSADO", "SUSPENSO", "ENCERRADO"]},
             {"key": "indicador_cnis", "label": "Indicadores CNIS"},
             {"key": "especial_grau", "label": "Grau especial", "type": "combo", "values": ["", "15", "20", "25"]},
+            {"key": "especial_conversao_confirmada", "label": "Aplicar conversão especial nesta simulação", "type": "check", "check_text": "Sim, aplicar fator", "hint": "Marque somente após conferir o enquadramento e a prova. A conversão considera períodos até 13/11/2019; não significa reconhecimento automático do INSS."},
             {"key": "rural", "label": "Reconhecer como rural", "type": "check", "check_text": "Sim"},
             {"key": "magisterio", "label": "Reconhecer como magistério", "type": "check", "check_text": "Sim"},
             {"key": "pcd", "label": "Reconhecer como PcD", "type": "check", "check_text": "Sim"},
@@ -2098,6 +2103,7 @@ class PrevidenciarioApp:
         initial["data_inicio"] = formatar_data_br(row.get("data_inicio"), "")
         initial["data_fim"] = formatar_data_br(row.get("data_fim"), "")
         initial["especial_grau"] = str(row.get("especial_grau") or "")
+        initial["especial_conversao_confirmada"] = bool(row.get("especial_conversao_confirmada"))
         initial["rural"] = bool(row.get("rural"))
         initial["magisterio"] = bool(row.get("magisterio"))
         initial["pcd"] = bool(row.get("pcd"))
@@ -2115,8 +2121,14 @@ class PrevidenciarioApp:
             grade = str(data.get("especial_grau", "")).strip()
             if grade and grade not in {"15", "20", "25"}:
                 raise ValueError("Grau especial inválido.")
+            categoria = str(data.get("categoria", "COMUM")).strip().upper()
+            conversion_selected = bool(data.get("especial_conversao_confirmada"))
+            if conversion_selected and categoria != "ESPECIAL":
+                raise ValueError("A conversão só pode ser selecionada em um vínculo da categoria ESPECIAL.")
+            if conversion_selected and not grade:
+                raise ValueError("Informe o grau especial (15, 20 ou 25 anos) antes de selecionar a conversão.")
             update = {
-                "categoria": str(data.get("categoria", "COMUM")),
+                "categoria": categoria,
                 "empregador": str(data.get("empregador", "")).strip() or None,
                 "cargo_funcao": str(data.get("cargo_funcao", "")).strip() or None,
                 "cbo": str(data.get("cbo", "")).strip() or None,
@@ -2127,6 +2139,7 @@ class PrevidenciarioApp:
                 "situacao_beneficio": str(data.get("situacao_beneficio", "")).strip() or None,
                 "indicador_cnis": str(data.get("indicador_cnis", "")).strip() or None,
                 "especial_grau": int(grade) if grade else None,
+                "especial_conversao_confirmada": int(conversion_selected),
                 "rural": int(bool(data.get("rural"))),
                 "magisterio": int(bool(data.get("magisterio"))),
                 "pcd": int(bool(data.get("pcd"))),
@@ -4266,7 +4279,7 @@ class PrevidenciarioApp:
                 {"key":"empregador","label":"Empregador / descrição"},
                 {"key":"cnpj","label":"CNPJ / CEI / identificador do empregador"},
                 {"key":"categoria","label":"Categoria de período","type":"combo","values":categories,"default":"COMUM",
-                 "hint":"COMUM/RECOLHIMENTO entram na prévia urbana geral atual. ESPECIAL, RURAL, BENEFÍCIO, PcD e MAGISTÉRIO ficam registrados para análise pelas regras próprias."},
+                 "hint":"COMUM/RECOLHIMENTO entram na prévia urbana. ESPECIAL conta de data a data; pode-se selecionar conversão até 13/11/2019 após conferência. RURAL, BENEFÍCIO, PcD e MAGISTÉRIO exigem regras próprias."},
                 {"key":"data_inicio","label":"Data inicial","hint":"Formato DD/MM/AAAA."},
                 {"key":"data_fim","label":"Data final (opcional)","hint":"Deixe em branco para período em aberto."},
                 {"key":"tipo_filiado","label":"Tipo de filiado / natureza",
@@ -4276,6 +4289,7 @@ class PrevidenciarioApp:
                 {"key":"indicador_cnis","label":"Indicadores CNIS (preserve o código exato)"},
                 {"key":"confianca_extracao","label":"Confiança da extração","type":"combo","values":["ALTA","MEDIA","BAIXA","NAO_INFORMADA"],"default":"NAO_INFORMADA"},
                 {"key":"especial_grau","label":"Grau especial","type":"combo","values":["","15","20","25"],"default":""},
+                {"key":"especial_conversao_confirmada","label":"Aplicar conversão especial nesta simulação","type":"check","check_text":"Sim, aplicar fator","hint":"Exige conferência do enquadramento e da prova. Só converte o período até 13/11/2019; não equivale a reconhecimento do INSS."},
                 {"key":"rural","label":"Atividade rural","type":"check","check_text":"Sim"},
                 {"key":"magisterio","label":"Magistério","type":"check","check_text":"Sim"},
                 {"key":"pcd","label":"Pessoa com deficiência","type":"check","check_text":"Sim"},
@@ -4294,6 +4308,7 @@ class PrevidenciarioApp:
                 "indicador_cnis":initial.get("indicador_cnis") or "",
                 "confianca_extracao":initial.get("confianca_extracao") or "NAO_INFORMADA",
                 "especial_grau":str(initial.get("especial_grau") or ""),
+                "especial_conversao_confirmada":bool(initial.get("especial_conversao_confirmada")),
                 "rural":bool(initial.get("rural")),
                 "magisterio":bool(initial.get("magisterio")),
                 "pcd":bool(initial.get("pcd")),
@@ -4312,6 +4327,12 @@ class PrevidenciarioApp:
                 degree=int(values["especial_grau"]) if values.get("especial_grau") else None
                 if degree not in (None,15,20,25):
                     raise ValueError("O grau especial deve ser 15, 20 ou 25.")
+                category=str(values.get("categoria") or "COMUM").strip().upper()
+                conversion_selected=bool(values.get("especial_conversao_confirmada"))
+                if conversion_selected and category != "ESPECIAL":
+                    raise ValueError("A conversão só pode ser selecionada em um vínculo da categoria ESPECIAL.")
+                if conversion_selected and degree not in (15,20,25):
+                    raise ValueError("Informe o grau especial (15, 20 ou 25 anos) antes de selecionar a conversão.")
                 included=bool(values.get("incluir_calculo"))
                 if current:
                     record=dict(current)
@@ -4328,7 +4349,7 @@ class PrevidenciarioApp:
                 record.update({
                     "empregador":str(values.get("empregador") or "").strip() or None,
                     "cnpj":str(values.get("cnpj") or "").strip() or None,
-                    "categoria":str(values.get("categoria") or "COMUM").strip().upper(),
+                    "categoria":category,
                     "data_inicio":start,"data_fim":end,
                     "tipo_filiado":str(values.get("tipo_filiado") or "").strip() or None,
                     "cargo_funcao":str(values.get("cargo_funcao") or "").strip() or None,
@@ -4336,6 +4357,7 @@ class PrevidenciarioApp:
                     "indicador_cnis":str(values.get("indicador_cnis") or "").strip() or None,
                     "confianca_extracao":str(values.get("confianca_extracao") or "NAO_INFORMADA"),
                     "especial_grau":degree,
+                    "especial_conversao_confirmada":1 if conversion_selected else 0,
                     "rural":1 if values.get("rural") else 0,
                     "magisterio":1 if values.get("magisterio") else 0,
                     "pcd":1 if values.get("pcd") else 0,
@@ -5783,6 +5805,7 @@ class PrevidenciarioApp:
                 f"Data de referência: {formatar_data_br(item['data_referencia'])} | DER: {formatar_data_br(item['der'], 'não informada')}",
                 f"Motor: {item['versao_motor']} | Salvo em: {item['criado_em']}",
                 f"Tempo: {snapshot.get('tempo_dias', 0)} dias ({snapshot.get('tempo_anos_decimal', '0')} anos)",
+                f"Tempo sem conversão especial: {snapshot.get('tempo_dias_sem_conversao_especial', snapshot.get('tempo_dias', 0))} dias | Acréscimo por conversão: {snapshot.get('dias_acrescidos_conversao_especial', 0)} dias | Vínculos com conversão selecionada: {snapshot.get('vinculos_especiais_com_conversao_confirmada', 0)}",
                 f"Idade: {age[0]}a {age[1]}m {age[2]}d | Carência: {snapshot.get('carencia_meses', 0)} meses",
                 f"Vínculos selecionados: {snapshot.get('vinculos_selecionados', 0)} | Pendentes: {snapshot.get('vinculos_pendentes', 0)}",
                 f"Modo da análise: {snapshot.get('modo_analise', 'SOMENTE_REVISADOS')} | CNIS usados automaticamente: {snapshot.get('vinculos_cnis_automaticos', 0)} vínculos e {snapshot.get('remuneracoes_cnis_automaticas', 0)} remunerações | bloqueados: {snapshot.get('vinculos_cnis_bloqueados', 0)} vínculos e {snapshot.get('remuneracoes_cnis_bloqueadas', 0)} remunerações",

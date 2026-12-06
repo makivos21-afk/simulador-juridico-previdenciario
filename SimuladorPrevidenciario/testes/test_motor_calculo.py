@@ -8,7 +8,7 @@ def test_concomitancia_nao_duplica():
     assert dias_contribuicao(p,'2001-05-31')==517
 
 def test_conversao_especial_so_ate_reforma():
-    p=[Periodo('2010-01-01','2020-01-01','ESPECIAL',25)]
+    p=[Periodo('2010-01-01','2020-01-01','ESPECIAL',25, especial_conversao_confirmada=True)]
     d=dias_contribuicao(p,'2020-01-01',True,'M')
     esperado=int(((date(2019,11,13)-date(2010,1,1)).days+1)*1.4)+(date(2020,1,1)-date(2019,11,14)).days+1
     assert d==esperado
@@ -855,7 +855,7 @@ def test_divisor_historico_60_mantem_limite_ec103_em_pendencia():
 def test_tempo_especial_concomitante_comum_nao_duplica_dias_convertidos():
     periodos = [
         Periodo("2010-01-01", "2010-01-10", "COMUM"),
-        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25),
+        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25, especial_conversao_confirmada=True),
     ]
     assert dias_contribuicao(periodos, "2010-01-10", True, "M") == 14
 
@@ -863,7 +863,7 @@ def test_tempo_especial_concomitante_comum_nao_duplica_dias_convertidos():
 def test_tempo_especial_com_sobreposicao_parcial_converte_so_o_trecho_especial():
     periodos = [
         Periodo("2010-01-01", "2010-01-10", "COMUM"),
-        Periodo("2010-01-06", "2010-01-15", "ESPECIAL", 25),
+        Periodo("2010-01-06", "2010-01-15", "ESPECIAL", 25, especial_conversao_confirmada=True),
     ]
     # Cinco dias comuns exclusivos + dez dias especiais convertidos (1,4).
     assert dias_contribuicao(periodos, "2010-01-15", True, "M") == 19
@@ -871,15 +871,15 @@ def test_tempo_especial_com_sobreposicao_parcial_converte_so_o_trecho_especial()
 
 def test_dois_vinculos_especiais_concomitantes_nao_multiplicam_duas_vezes():
     periodos = [
-        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25),
-        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25),
+        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25, especial_conversao_confirmada=True),
+        Periodo("2010-01-01", "2010-01-10", "ESPECIAL", 25, especial_conversao_confirmada=True),
     ]
     assert dias_contribuicao(periodos, "2010-01-10", True, "F") == 12
 
 
 def test_conversao_especial_inclui_13_novembro_e_bloqueia_a_partir_de_14():
     periodos = [
-        Periodo("2019-11-11", "2019-11-15", "ESPECIAL", 25),
+        Periodo("2019-11-11", "2019-11-15", "ESPECIAL", 25, especial_conversao_confirmada=True),
         Periodo("2019-11-11", "2019-11-15", "COMUM"),
     ]
     # 11, 12 e 13/11 são convertidos; 14 e 15/11 contam uma vez, sem conversão.
@@ -891,4 +891,36 @@ def test_conversao_especial_exige_sexo_valido():
     import pytest
     with pytest.raises(ValueError, match="Sexo deve ser M ou F"):
         dias_contribuicao(periodos, "2010-01-10", True, "X")
+
+def test_conversao_especial_aplica_fatores_15_20_25_por_sexo():
+    fatores = {
+        "M": {15: Decimal("2.33"), 20: Decimal("1.75"), 25: Decimal("1.40")},
+        "F": {15: Decimal("2.00"), 20: Decimal("1.50"), 25: Decimal("1.20")},
+    }
+    for sexo, por_grau in fatores.items():
+        for grau, fator in por_grau.items():
+            periodo = Periodo(
+                "2010-01-01", "2010-04-10", "ESPECIAL", grau,
+                especial_conversao_confirmada=True,
+            )
+            assert dias_contribuicao([periodo], "2010-04-10", True, sexo) == int(Decimal(100) * fator)
+
+
+def test_periodo_especial_sem_confirmacao_nao_recebe_multiplicador():
+    periodo = Periodo("2010-01-01", "2010-04-10", "ESPECIAL", 25)
+    assert dias_contribuicao([periodo], "2010-04-10", True, "M") == 100
+
+
+def test_conversao_especial_confirmada_impacta_regras_apenas_quando_habilitada():
+    pessoa = Segurado("1965-01-01", "M", "2000-01-01")
+    periodo = Periodo(
+        "2000-01-01", "2000-04-09", "ESPECIAL", 20,
+        especial_conversao_confirmada=True,
+    )
+    sem = avaliar_regras(pessoa, [periodo], [], "2026-12-01")
+    com = avaliar_regras(
+        pessoa, [periodo], [], "2026-12-01", converter_especial=True
+    )
+    assert sem[0].tempo_dias == 100
+    assert com[0].tempo_dias == 175
 
