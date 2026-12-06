@@ -1,0 +1,531 @@
+"""Motor isolado de aposentadoria especial do RGPS.
+
+O módulo só computa períodos cuja especialidade foi expressamente confirmada
+por revisão profissional. Metadados de PPP/LTCAT, por si sós, não reconhecem
+atividade especial. Não calcula RMI.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Iterable
+
+DATA_ENTRADA_EC103 = date(2019, 11, 13)
+DATA_CORTE_DIREITO_ADQUIRIDO = date(2019, 11, 12)
+DIAS_POR_ANO = Decimal("365.2425")
+CARÊNCIA_ESPECIAL = 180
+PONTOS_TRANSICAO = {15: 66, 20: 76, 25: 86}
+
+# Art. 66, § 2º, do Decreto 3.048/1999: conversão entre graus especiais.
+FATORES_ENTRE_GRAUS: dict[int, dict[int, Decimal]] = {
+    15: {15: Decimal("1.00"), 20: Decimal("1.33"), 25: Decimal("1.67")},
+    20: {15: Decimal("0.75"), 20: Decimal("1.00"), 25: Decimal("1.25")},
+    25: {15: Decimal("0.60"), 20: Decimal("0.80"), 25: Decimal("1.00")},
+}
+
+
+@dataclass(frozen=True)
+class PeriodoEspecial:
+    inicio: str
+    fim: str | None
+    grau: int
+    reconhecido: bool = False
+    origem: str = ""
+
+
+def _parse_data(value: str, campo: str) -> date:
+    if not isinstance(value, str):
+        raise ValueError(f"{campo}: informe uma data no formato AAAA-MM-DD.")
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{campo}: informe uma data válida no formato AAAA-MM-DD.") from exc
+    if parsed.isoformat() != value:
+        raise ValueError(f"{campo}: informe uma data no formato AAAA-MM-DD.")
+    return parsed
+
+
+def _coagir_periodo(item: PeriodoEspecial | dict[str, Any]) -> PeriodoEspecial:
+    if isinstance(item, PeriodoEspecial):
+        period = item
+    elif isinstance(item, dict):
+        period = PeriodoEspecial(
+            inicio=str(item.get("inicio") or item.get("data_inicio") or ""),
+            fim=(
+                str(item.get("fim") or item.get("data_fim"))
+                if item.get("fim") or item.get("data_fim")
+                else None
+            ),
+            grau=int(item.get("grau") or item.get("especial_grau") or 0),
+            reconhecido=item.get("reconhecido") is True,
+            origem=str(item.get("origem") or ""),
+        )
+    else:
+        raise TypeError("Cada período especial deve ser PeriodoEspecial ou dicionário.")
+    _parse_data(period.inicio, "Início do período especial")
+    if period.fim:
+        _parse_data(period.fim, "Fim do período especial")
+    if period.grau not in {15, 20, 25}:
+        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.")
+    if period.fim and period.fim < period.inicio:
+        raise ValueError("O fim do período especial não pode anteceder o início.")
+    if not isinstance(period.reconhecido, bool):
+        raise ValueError("A confirmação de atividade especial deve ser booleana.")
+    return period
+
+
+def _intervalos_reconhecidos(
+    periodos: Iterable[PeriodoEspecial | dict[str, Any]],
+    data_base: date,
+) -> tuple[list[tuple[date, date, int]], int]:
+    spans: list[tuple[date, date, int]] = []
+    pendentes = 0
+    for raw in periodos:
+        item = _coagir_periodo(raw)
+        start = _parse_data(item.inicio, "Início do período especial")
+        end = _parse_data(item.fim, "Fim do período especial") if item.fim else data_base
+        if start > data_base:
+            continue
+        end = min(end, data_base)
+        if end < start:
+            continue
+        days = (end - start).days + 1
+        if not item.reconhecido:
+            pendentes += days
+            continue
+        spans.append((start, end, item.grau))
+    return spans, pendentes
+
+
+def _unir_intervalos(intervalos: list[tuple[date, date]]) -> list[tuple[date, date]]:
+    if not intervalos:
+        return []
+    ordered = sorted(intervalos)
+    merged: list[list[date]] = []
+    for start, end in ordered:
+        if not merged or start > merged[-1][1]:
+            merged.append([start, end])
+        elif end > merged[-1][1]:
+            merged[-1][1] = end
+    return [(start, end) for start, end in merged]
+
+
+def _dias(intervalos: list[tuple[date, date]]) -> int:
+    return sum((end - start).days + 1 for start, end in _unir_intervalos(intervalos))
+
+
+def _sobreposicao_graus_distintos(
+    spans: list[tuple[date, date, int]],
+) -> bool:
+    for index, (start, end, grade) in enumerate(spans):
+        for other_start, other_end, other_grade in spans[index + 1 :]:
+            if grade != other_grade and max(start, other_start) <= min(end, other_end):
+                return True
+    return False
+
+
+def _apurar_tempo_especial(
+    periodos: Iterable[PeriodoEspecial | dict[str, Any]],
+    data_base: date,
+) -> dict[str, Any]:
+    spans, pendentes = _intervalos_reconhecidos(periodos, data_base)
+    if not spans:
+        return {
+            "status": "SEM_PERIODO_ESPECIAL_RECONHECIDO",
+            "dias_brutos": 0,
+            "dias_equivalentes": 0,
+            "grau_preponderante": None,
+            "dias_por_grau": {"15": 0, "20": 0, "25": 0},
+            "dias_pendentes_revisao": pendentes,
+            "fatores_aplicados": {},
+        }
+
+    if _sobreposicao_graus_distintos(spans):
+        return {
+            "status": "PENDENTE_SOBREPOSICAO_GRAUS_DIFERENTES",
+            "dias_brutos": None,
+            "dias_equivalentes": None,
+            "grau_preponderante": None,
+            "dias_por_grau": None,
+            "dias_pendentes_revisao": pendentes,
+            "fatores_aplicados": {},
+            "avisos": [
+                "Há períodos reconhecidos sobrepostos com graus especiais diferentes. "
+                "A soma foi bloqueada para evitar contagem dupla ou escolha automática do grau."
+            ],
+        }
+
+    days_by_grade = {
+        grade: _dias([(start, end) for start, end, item_grade in spans if item_grade == grade])
+        for grade in (15, 20, 25)
+    }
+    nonzero = {grade: days for grade, days in days_by_grade.items() if days > 0}
+    largest = max(nonzero.values())
+    dominant = [grade for grade, days in nonzero.items() if days == largest]
+    if len(dominant) != 1:
+        return {
+            "status": "PENDENTE_EMPATE_ATIVIDADE_PREPONDERANTE",
+            "dias_brutos": sum(nonzero.values()),
+            "dias_equivalentes": None,
+            "grau_preponderante": None,
+            "dias_por_grau": {str(k): v for k, v in days_by_grade.items()},
+            "dias_pendentes_revisao": pendentes,
+            "fatores_aplicados": {},
+            "avisos": [
+                "Há empate no tempo contribuído por grau especial. A atividade preponderante "
+                "não foi presumida; revise o enquadramento antes de converter os períodos."
+            ],
+        }
+
+    target = dominant[0]
+    equivalent = Decimal(0)
+    factors: dict[str, str] = {}
+    for source_grade, days in nonzero.items():
+        factor = FATORES_ENTRE_GRAUS[source_grade][target]
+        equivalent += Decimal(days) * factor
+        factors[str(source_grade)] = str(factor)
+    equivalent_days = int(equivalent.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    return {
+        "status": "APURADO",
+        "dias_brutos": sum(nonzero.values()),
+        "dias_equivalentes": equivalent_days,
+        "grau_preponderante": target,
+        "dias_por_grau": {str(k): v for k, v in days_by_grade.items()},
+        "dias_pendentes_revisao": pendentes,
+        "fatores_aplicados": factors,
+    }
+
+
+def _resultado_regra(
+    *,
+    status: str,
+    elegivel: bool | None,
+    motivo: str,
+    dias_especiais: int | None,
+    dias_minimos: int | None,
+    carencia: int | None,
+    pontos: Decimal | None = None,
+    pontos_minimos: int | None = None,
+) -> dict[str, Any]:
+    return {
+        "status": status,
+        "elegivel": elegivel,
+        "motivo": motivo,
+        "dias_especiais_equivalentes": dias_especiais,
+        "dias_especiais_minimos": dias_minimos,
+        "carencia_meses": carencia,
+        "carencia_minima_meses": CARÊNCIA_ESPECIAL,
+        "pontos": str(pontos) if pontos is not None else None,
+        "pontos_minimos": pontos_minimos,
+    }
+
+
+def analisar_aposentadoria_especial(
+    periodos: Iterable[PeriodoEspecial | dict[str, Any]],
+    *,
+    nascimento: str,
+    primeira_filiacao: str | None,
+    data_base: str,
+    tempo_contribuicao_dias: int | None,
+    carencia_meses: int | None,
+    carencia_ate_reforma_meses: int | None = None,
+) -> dict[str, Any]:
+    """Avalia direito adquirido, transição (art. 21) e regra pós-reforma.
+
+    A entrada deve conter apenas a confirmação profissional expressa do
+    caráter especial. Carência e tempo total de contribuição vêm do motor
+    previdenciário principal; não são reconstruídos aqui.
+
+    O resultado pós-reforma considera a declaração de inconstitucionalidade
+    da idade mínima na ADI 6.309, mas sinaliza que os embargos de declaração
+    ainda precisam ser monitorados. Não calcula RMI.
+    """
+    reference = _parse_data(data_base, "Data-base")
+    birth = _parse_data(nascimento, "Nascimento")
+    if birth > reference:
+        raise ValueError("A data-base não pode ser anterior ao nascimento.")
+    affiliation = (
+        _parse_data(primeira_filiacao, "Primeira filiação")
+        if primeira_filiacao
+        else None
+    )
+    if tempo_contribuicao_dias is not None:
+        if isinstance(tempo_contribuicao_dias, bool) or int(tempo_contribuicao_dias) < 0:
+            raise ValueError("Tempo total de contribuição em dias inválido.")
+        tempo_contribuicao_dias = int(tempo_contribuicao_dias)
+    if carencia_meses is not None:
+        if isinstance(carencia_meses, bool) or int(carencia_meses) < 0:
+            raise ValueError("Carência em meses inválida.")
+        carencia_meses = int(carencia_meses)
+    if carencia_ate_reforma_meses is not None:
+        if isinstance(carencia_ate_reforma_meses, bool) or int(carencia_ate_reforma_meses) < 0:
+            raise ValueError("Carência na data da Reforma inválida.")
+        carencia_ate_reforma_meses = int(carencia_ate_reforma_meses)
+
+    periods = list(periodos)
+    historical = _apurar_tempo_especial(periods, reference)
+    acquired_cutoff = _apurar_tempo_especial(
+        periods,
+        min(reference, DATA_CORTE_DIREITO_ADQUIRIDO),
+    )
+    target_grade = historical.get("grau_preponderante")
+    required_days = (
+        int((Decimal(target_grade) * DIAS_POR_ANO).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        if target_grade in {15, 20, 25}
+        else None
+    )
+    exposure_ready = historical["status"] == "APURADO"
+    exposure_met = (
+        exposure_ready
+        and required_days is not None
+        and historical["dias_equivalentes"] >= required_days
+    )
+    age_days = (reference - birth).days
+    points = (
+        Decimal(age_days + tempo_contribuicao_dias) / DIAS_POR_ANO
+        if tempo_contribuicao_dias is not None
+        else None
+    )
+
+    # Direito adquirido: requisitos completados antes da entrada em vigor da EC 103.
+    acquired_grade = acquired_cutoff.get("grau_preponderante")
+    acquired_min_days = (
+        int((Decimal(acquired_grade) * DIAS_POR_ANO).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        if acquired_grade in {15, 20, 25}
+        else None
+    )
+    acquired_exposure_met = (
+        acquired_cutoff["status"] == "APURADO"
+        and acquired_min_days is not None
+        and acquired_cutoff["dias_equivalentes"] >= acquired_min_days
+    )
+    if acquired_cutoff["status"].startswith("PENDENTE"):
+        acquired = _resultado_regra(
+            status=acquired_cutoff["status"],
+            elegivel=None,
+            motivo="A apuração do tempo especial até 12/11/2019 exige revisão dos períodos.",
+            dias_especiais=acquired_cutoff.get("dias_equivalentes"),
+            dias_minimos=acquired_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+    elif not acquired_exposure_met:
+        acquired = _resultado_regra(
+            status="REQUISITO_TEMPO_ESPECIAL_NAO_CUMPRIDO_ATE_REFORMA",
+            elegivel=False,
+            motivo="O tempo especial mínimo não foi comprovado até 12/11/2019.",
+            dias_especiais=acquired_cutoff.get("dias_equivalentes"),
+            dias_minimos=acquired_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+    elif carencia_ate_reforma_meses is None:
+        acquired = _resultado_regra(
+            status="PENDENTE_CARENCIA_ATE_REFORMA",
+            elegivel=None,
+            motivo="O tempo especial foi atingido até a Reforma, mas falta conferir a carência naquela data.",
+            dias_especiais=acquired_cutoff["dias_equivalentes"],
+            dias_minimos=acquired_min_days,
+            carencia=None,
+        )
+    elif carencia_ate_reforma_meses < CARÊNCIA_ESPECIAL:
+        acquired = _resultado_regra(
+            status="CARENCIA_NAO_CUMPRIDA_ATE_REFORMA",
+            elegivel=False,
+            motivo="A carência de 180 contribuições não estava cumprida até 12/11/2019.",
+            dias_especiais=acquired_cutoff["dias_equivalentes"],
+            dias_minimos=acquired_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+    else:
+        acquired = _resultado_regra(
+            status="DIREITO_ADQUIRIDO",
+            elegivel=True,
+            motivo="Tempo especial mínimo e carência cumpridos até 12/11/2019.",
+            dias_especiais=acquired_cutoff["dias_equivalentes"],
+            dias_minimos=acquired_min_days,
+            carencia=carencia_ate_reforma_meses,
+        )
+
+    # Regra de transição do art. 21: filiação até 13/11/2019.
+    if affiliation is None:
+        transition = _resultado_regra(
+            status="PENDENTE_PRIMEIRA_FILIACAO",
+            elegivel=None,
+            motivo="Confirme documentalmente a primeira filiação ao RGPS.",
+            dias_especiais=historical.get("dias_equivalentes"),
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif affiliation > DATA_ENTRADA_EC103:
+        transition = _resultado_regra(
+            status="NAO_APLICAVEL_FILIACAO_POST_REFORMA",
+            elegivel=False,
+            motivo="A regra de transição do art. 21 exige filiação até 13/11/2019.",
+            dias_especiais=historical.get("dias_equivalentes"),
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif not exposure_ready:
+        transition = _resultado_regra(
+            status=historical["status"],
+            elegivel=None,
+            motivo="O tempo de exposição especial está pendente de classificação segura.",
+            dias_especiais=historical.get("dias_equivalentes"),
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif not exposure_met:
+        transition = _resultado_regra(
+            status="TEMPO_ESPECIAL_NAO_CUMPRIDO",
+            elegivel=False,
+            motivo="O tempo de efetiva exposição exigido pelo art. 21 não foi atingido.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif carencia_meses is None or tempo_contribuicao_dias is None:
+        transition = _resultado_regra(
+            status="PENDENTE_CARENCIA_OU_TEMPO_TOTAL",
+            elegivel=None,
+            motivo="Informe a carência e o tempo total de contribuição para conferir os pontos do art. 21.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+            pontos=points,
+            pontos_minimos=PONTOS_TRANSICAO[target_grade],
+        )
+    elif carencia_meses < CARÊNCIA_ESPECIAL:
+        transition = _resultado_regra(
+            status="CARENCIA_NAO_CUMPRIDA",
+            elegivel=False,
+            motivo="A carência mínima de 180 contribuições não foi atingida.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+            pontos=points,
+            pontos_minimos=PONTOS_TRANSICAO[target_grade],
+        )
+    elif points is not None and points < Decimal(PONTOS_TRANSICAO[target_grade]):
+        transition = _resultado_regra(
+            status="PONTOS_NAO_CUMPRIDOS",
+            elegivel=False,
+            motivo="O somatório de idade e tempo de contribuição ainda não alcançou a pontuação do art. 21.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+            pontos=points,
+            pontos_minimos=PONTOS_TRANSICAO[target_grade],
+        )
+    else:
+        transition = _resultado_regra(
+            status="ELEGIVEL_REGRA_TRANSICAO_ART21",
+            elegivel=True,
+            motivo="Tempo de efetiva exposição, pontos e carência cumpridos na regra do art. 21.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+            pontos=points,
+            pontos_minimos=PONTOS_TRANSICAO[target_grade],
+        )
+
+    # Regra pós-reforma do art. 19: a idade mínima foi afastada pelo STF na ADI 6.309.
+    if affiliation is None:
+        post_reform = _resultado_regra(
+            status="PENDENTE_PRIMEIRA_FILIACAO",
+            elegivel=None,
+            motivo="Confirme documentalmente a primeira filiação para definir a regra aplicável.",
+            dias_especiais=historical.get("dias_equivalentes"),
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif affiliation <= DATA_ENTRADA_EC103:
+        post_reform = _resultado_regra(
+            status="NAO_APLICAVEL_FILIACAO_ATE_REFORMA",
+            elegivel=False,
+            motivo="A regra permanente do art. 19 é destinada aos filiados após a entrada em vigor da EC 103.",
+            dias_especiais=historical.get("dias_equivalentes"),
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif not exposure_ready:
+        post_reform = _resultado_regra(
+            status=historical["status"],
+            elegivel=None,
+            motivo="O tempo de exposição especial está pendente de classificação segura.",
+            dias_especiais=historical.get("dias_equivalentes"),
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif not exposure_met:
+        post_reform = _resultado_regra(
+            status="TEMPO_ESPECIAL_NAO_CUMPRIDO",
+            elegivel=False,
+            motivo="O tempo de efetiva exposição de 15, 20 ou 25 anos ainda não foi atingido.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    elif carencia_meses is None:
+        post_reform = _resultado_regra(
+            status="PENDENTE_CARENCIA",
+            elegivel=None,
+            motivo="O tempo especial foi atingido, mas falta conferir a carência de 180 contribuições.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=None,
+        )
+    elif carencia_meses < CARÊNCIA_ESPECIAL:
+        post_reform = _resultado_regra(
+            status="CARENCIA_NAO_CUMPRIDA",
+            elegivel=False,
+            motivo="A carência mínima de 180 contribuições não foi atingida.",
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+    else:
+        post_reform = _resultado_regra(
+            status="ELEGIVEL_PRELIMINAR_ADI_6309",
+            elegivel=True,
+            motivo=(
+                "Tempo especial e carência cumpridos. A idade mínima do art. 19 foi afastada "
+                "pelo STF na ADI 6.309; confirme o alcance dos embargos antes da conclusão jurídica."
+            ),
+            dias_especiais=historical["dias_equivalentes"],
+            dias_minimos=required_days,
+            carencia=carencia_meses,
+        )
+
+    warnings = [
+        "A atividade especial só foi computada nos períodos marcados expressamente como reconhecidos após revisão profissional. "
+        "O cadastro de PPP/LTCAT ou a extração automática não reconhecem, por si sós, a exposição.",
+        "O cálculo não substitui a análise do PPP, LTCAT, agentes nocivos, metodologia, habitualidade/permanência, EPI/EPC, "
+        "responsabilidade técnica e legislação aplicável a cada período.",
+        "A ADI 6.309 afastou a idade mínima do art. 19 da EC 103/2019; os embargos de declaração devem ser monitorados. "
+        "A elegibilidade pós-reforma é apresentada como preliminar, não como conclusão administrativa ou judicial definitiva.",
+        "A vedação à conversão de tempo especial em comum após 13/11/2019 e a fórmula de cálculo da EC 103 foram mantidas no julgamento da ADI 6.309.",
+        "Esta etapa não calcula RMI e não utiliza a conversão especial-em-comum da simulação geral para completar tempo de exposição.",
+    ]
+    return {
+        "data_base": reference.isoformat(),
+        "tempo_especial": historical,
+        "direito_adquirido": acquired,
+        "regra_transicao_art21": transition,
+        "regra_permanente_art19": post_reform,
+        "idade_anos_decimal": str(Decimal(age_days) / DIAS_POR_ANO),
+        "tempo_contribuicao_dias_informado": tempo_contribuicao_dias,
+        "carencia_meses_informada": carencia_meses,
+        "adi_6309": {
+            "idade_minima_art19_afastada": True,
+            "embargos_pendentes_monitoramento": True,
+            "rmi_homologada": False,
+        },
+        "rmi_homologada": False,
+        "avisos": warnings,
+        "fundamentos": [
+            "Lei 8.213/1991, arts. 57 e 58.",
+            "EC 103/2019, arts. 19, 21, 25, § 2º, e 26.",
+            "Decreto 3.048/1999, arts. 64 a 70, especialmente arts. 66 e 68.",
+            "STF, ADI 6.309 — julgamento concluído em 03/06/2026; acórdão publicado em 02/10/2026.",
+        ],
+    }
