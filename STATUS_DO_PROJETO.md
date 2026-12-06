@@ -113,3 +113,19 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - A regra permanente aparece como preliminar em razão do acompanhamento processual da ADI 6.309/STF. Esta entrega não calcula RMI nem homologa enquadramento ou prova.
 - **Validação do PR:** 493 testes Python aprovados; compilação do instalador Windows e smoke test de instalação/desinstalação aprovados na execução [47675482165](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47675482165).
 - **Validação na `main`:** suíte Python 493/493 aprovada; compilação, instalação, atualização sobre versão anterior, desinstalação com preservação de dados e publicação da Release aprovadas em [47676067605](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067605).
+
+
+
+## Auditoria integral de cálculos, CNIS e bloqueios — iniciada em 06/12/2026
+
+- PR [#39 — auditoria de regras, cálculos, CNIS, projeções e bloqueios](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/39) está aberta na branch `audit/full-previdenciario-20261206`; não está integrada à `main` nem à Release publicada.
+- Corrigida a padronização de anos RGPS para 365 dias, com cálculo da pontuação por idade e tempo em dias. A aplicação conserva datas ISO no banco e apresenta datas civis DD/MM/AAAA nas telas cobertas.
+- Corrigido o direito adquirido para filiados até 24/07/1991 com uso da tabela progressiva do art. 142 no ano em que os requisitos são completados em conjunto. Sem histórico anual suficiente, mantém pendência.
+- Pendências de salários e vínculos bloqueados do CNIS agora chegam ao indicador de carência da prévia e da projeção. Vínculo anterior bloqueado permanece como evidência de histórico e impede confirmação automática de uma primeira filiação posterior.
+- Possíveis remunerações duplicadas são bloqueadas por competência na prévia automática sem excluir o período de vínculo. Registros que o profissional já marcou para descarte deixam de participar dos alertas de duplicidade e dos somatórios da auditoria.
+- Otimizador de descarte: margem conservadora de 31 dias por competência, agrupamento de concomitantes e preservação das escolhas manuais; sem margem comprovada, não sugere descarte.
+- Tema 1.499/STF: o texto do motor passou a registrar a suspensão nacional dos processos determinada em 19/11/2026, sem tratá-la como julgamento do mérito nem presumir o divisor aplicável ao cálculo administrativo.
+- O catálogo foi alinhado ao estado real: aposentadoria especial autônoma é **PARCIAL** (motor preliminar disponível); gestão probatória integral de PPP/LTCAT e RMI seguem sem homologação.
+- A suíte do commit de auditoria em validação contém testes de regressão para os pontos acima. O status do último CI e do instalador deve ser verificado no PR antes de integrar ou distribuir.
+- **Limites mantidos:** RMI profissional definitiva ainda não homologada; atividade rural/híbrida, professor, PcD, incapacidade, pensão, BPC, revisão, atrasados, valor da causa e complementação/indenização permanecem planejados ou parciais conforme o catálogo. OCR não substitui conferência do CNIS original; dados não legíveis não são inferidos.
+
