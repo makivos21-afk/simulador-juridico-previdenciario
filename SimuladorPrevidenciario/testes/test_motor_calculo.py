@@ -47,7 +47,20 @@ def test_tabelas_de_transicao_sao_dinamicas_ate_2027():
 def test_pontos_consideram_fracao_de_idade_e_rmi_nao_sai_sem_indice():
     pessoa = Segurado('1966-06-01', 'F', '2000-01-01')
     periodos = [Periodo('2000-01-01', '2026-12-01')]
-    resultados = avaliar_regras(pessoa, periodos, [], '2026-12-01')
+    salarios = []
+    minimos = {}
+    ano, mes = 2019, 11
+    for _ in range(86):  # 11/2019 a 12/2026, todas as competências documentadas.
+        competencia = f"{ano:04d}-{mes:02d}"
+        salarios.append(Salario(competencia, 200_000))
+        minimos[competencia] = 150_000
+        mes += 1
+        if mes == 13:
+            ano, mes = ano + 1, 1
+    resultados = avaliar_regras(
+        pessoa, periodos, salarios, '2026-12-01',
+        salario_minimo_por_competencia=minimos,
+    )
     points_rule = next(r for r in resultados if r.regra == 'Transição — pontos (2026)')
     assert points_rule.pontos > Decimal('86')
     assert points_rule.media_centavos is None

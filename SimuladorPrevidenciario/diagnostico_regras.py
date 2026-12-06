@@ -244,12 +244,12 @@ def diagnosticar_requisitos_regras(
             "TEMPO_CONTRIBUICAO", nome,
             status,
             f"{fmt(medido)} anos equivalentes", f"{fmt(exigido)} anos",
-            (
-                "revisão das competências salariais pós-Reforma"
-                if falta and pendente and tempo_tem_pendencias
-                else f"{fmt(falta)} anos equivalentes" if falta else None
-            ),
+            f"{fmt(falta)} anos equivalentes" if falta else None,
             descricao,
+            motivo_pendencia=(
+                "revisão das competências salariais pós-Reforma"
+                if falta and pendente and tempo_tem_pendencias else None
+            ),
         )
 
     def carencia_req(
@@ -283,12 +283,12 @@ def diagnosticar_requisitos_regras(
             "CARENCIA", nome, status,
             f"{int(medida)} competências",
             f"{int(exigida)} competências",
-            (
-                "revisão de competências/salários pendentes"
-                if pendente and falta > 0
-                else f"{falta} competências" if falta else None
-            ),
+            f"{falta} competências" if falta else None,
             descricao,
+            motivo_pendencia=(
+                "revisão de competências/salários pendentes"
+                if pendente and falta > 0 else None
+            ),
             carencia_minima=int(exigida),
             ano_requisitos_cumpridos=ano_implemento,
         )
@@ -364,11 +364,12 @@ def diagnosticar_requisitos_regras(
             "PONTUACAO", "Pontuação (idade + tempo)",
             status,
             f"{fmt(pontos)} pontos", f"{fmt(exigidos)} pontos",
-            (
-                "revisão das competências salariais pós-Reforma"
-                if falta and tempo_tem_pendencias else f"{fmt(falta)} pontos" if falta else None
-            ),
+            f"{fmt(falta)} pontos" if falta else None,
             descricao,
+            motivo_pendencia=(
+                "revisão das competências salariais pós-Reforma"
+                if falta and tempo_tem_pendencias else None
+            ),
         )
 
     def montar(nome: str, requisitos: list[dict[str, Any]]) -> Optional[dict[str, Any]]:

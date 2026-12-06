@@ -689,7 +689,9 @@ def test_previa_especial_so_computa_com_confirmacao_profissional_expressa(tmp_pa
     assert reviewed_special["tempo_especial"]["status"] == "APURADO"
     assert reviewed_special["tempo_especial"]["dias_equivalentes"] > 0
     assert reviewed_special["tempo_especial"]["dias_pendentes_revisao"] == 0
-    assert reviewed_special["direito_adquirido"]["status"] == "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA"
+    # Sem extrato de remunerações/carência nesta fixture, o motor não deve
+    # declarar carência definitivamente não cumprida: mantém pendência documental.
+    assert reviewed_special["direito_adquirido"]["status"] == "PENDENTE_CARENCIA_COM_REGISTROS_NAO_REVISTOS"
     assert reviewed_special["rmi_homologada"] is False
 
 
@@ -853,7 +855,7 @@ def test_previa_bloqueia_remuneracoes_duplicadas_sem_bloquear_tempo_do_vinculo(t
             """INSERT INTO vinculos
                (cliente_id, categoria, data_inicio, data_fim, incluir_calculo,
                 status_revisao, criado_em, atualizado_em)
-               VALUES (?, 'COMUM', '2020-01-01', '2026-12-01', 1,
+               VALUES (?, 'COMUM', '2010-01-01', '2026-12-01', 1,
                        'REVISADO', ?, ?)""",
             (client_id, now, now),
         )
@@ -979,7 +981,7 @@ def test_conflito_de_salarios_bloqueia_apenas_competencia_e_preserva_tempo_e_out
             """INSERT INTO vinculos
                (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
                 incluir_calculo, status_revisao, criado_em, atualizado_em)
-               VALUES (?, 'COMUM', 'EMPREGADO', '2020-01-01', '2026-12-01',
+               VALUES (?, 'COMUM', 'EMPREGADO', '2010-01-01', '2026-12-01',
                        1, 'REVISADO', ?, ?)""",
             (client_id, now, now),
         )
@@ -1154,7 +1156,7 @@ def test_integracao_usa_competencias_integrais_pos_reforma_com_piso_e_bloqueia_a
     assert result["tempo_dias"] == 60
     assert result["tempo_dias_pre_reforma"] == 0
     assert result["tempo_dias_pos_reforma"] == 60
-    assert [x["competencia"] for x in result["tempo_competencias_pos_reforma_validas"]] == [
+    assert result["tempo_competencias_pos_reforma_validas"] == [
         "2019-12", "2020-02"
     ]
     assert [x["competencia"] for x in result["tempo_competencias_pos_reforma_pendentes"]] == [

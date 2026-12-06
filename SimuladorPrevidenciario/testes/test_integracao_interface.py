@@ -735,7 +735,9 @@ def test_comparador_cenarios_projeta_tempo_sem_criar_carencia_ou_gravar_dados(tm
     first, second = comparison["cenarios"]
     assert first["data_referencia"] == "2027-01-01"
     assert second["data_referencia"] == "2029-01-01"
-    assert second["tempo_dias"] > first["tempo_dias"]
+    # O vínculo é aberto, mas não há salários pós-Reforma documentados.
+    # O comparador pode avançar idade, não pode inventar tempo ou carência.
+    assert second["tempo_dias"] == first["tempo_dias"] == 0
     assert second["idade"][0] > first["idade"][0]
     assert first["carencia_meses_registrados"] == 0
     assert second["carencia_meses_registrados"] == 0

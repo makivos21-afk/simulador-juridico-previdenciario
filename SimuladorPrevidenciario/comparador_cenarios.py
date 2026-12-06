@@ -149,7 +149,8 @@ def comparar_cenarios_por_data(
         "cenarios": scenarios,
         "premissas": [
             "A comparação não altera DER, DIB, vínculos, remunerações nem planejamentos salvos.",
-            "Vínculos selecionados, revisados e sem data fim são considerados contínuos até a data de cada cenário.",
+            "Vínculos selecionados, revisados e sem data fim permanecem abertos até a data de cada cenário; até 12/11/2019 o tempo é contado de data a data.",
+            "Desde 13/11/2019, o tempo depende de remuneração mensal válida igual ou superior ao mínimo; um vínculo aberto, sem salários documentados, não cria contribuições futuras.",
             "A carência considera apenas competências salariais efetivamente registradas, revisadas e válidas no banco.",
             "Nenhum salário, recolhimento ou competência futura é criado; a carência futura não é presumida.",
             "A média/RMI não é projetada nesta comparação e continua indisponível.",

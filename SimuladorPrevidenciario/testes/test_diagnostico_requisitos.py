@@ -69,9 +69,15 @@ def test_art18_com_requisitos_atendidos():
 def test_pedagio50_mostra_janela_e_tempo_com_adicional():
     person = Segurado("1960-01-01", "M", "1986-01-01")
     periods = [Periodo("1986-01-01", "2026-12-01")]
-    salaries = _salaries(1986, 1, 240)
-    rules = avaliar_regras(person, periods, salaries, "2026-12-01")
-    result = diagnosticar_requisitos_regras(person, periods, salaries, "2026-12-01", {}, None, rules)
+    salaries = _salaries(1986, 1, 240) + _salaries(2019, 11, 86)
+    minimums = _minimums(salaries)
+    rules = avaliar_regras(
+        person, periods, salaries, "2026-12-01",
+        salario_minimo_por_competencia=minimums,
+    )
+    result = diagnosticar_requisitos_regras(
+        person, periods, salaries, "2026-12-01", minimums, None, rules
+    )
     ped50 = _diag(result, "Transição — pedágio de 50%")
     assert _req(ped50, "JANELA_PEDAGIO_50")["status"] == "ATENDIDO"
     assert _req(ped50, "TEMPO_CONTRIBUICAO")["status"] == "ATENDIDO"
@@ -80,8 +86,11 @@ def test_pedagio50_mostra_janela_e_tempo_com_adicional():
 
 def test_art19_exige_e_reconhece_filiacao_posterior_a_reforma():
     person = Segurado("1950-01-01", "M", "2020-01-01")
-    periods = [Periodo("2020-01-01", "2040-01-01")]
-    salaries = _salaries(2020, 1, 240)
+    # Com o padrão RGPS de 30 dias por competência e 365 dias por ano,
+    # 240 competências equivalem a 7.200 dias; o cenário usa 244 meses
+    # válidos para ultrapassar 20 anos equivalentes sem arredondamento otimista.
+    periods = [Periodo("2020-01-01", "2040-04-30")]
+    salaries = _salaries(2020, 1, 244)
     minimums = _minimums(salaries)
     rules = avaliar_regras(person, periods, salaries, "2070-01-01", salario_minimo_por_competencia=minimums)
     result = diagnosticar_requisitos_regras(person, periods, salaries, "2070-01-01", minimums, None, rules)
@@ -267,6 +276,13 @@ def test_regras_urbanas_com_tempo_pos_reforma_pendente_retorna_dados_insuficient
         item for item in points_rule["requisitos"]
         if item["codigo"] == "TEMPO_CONTRIBUICAO"
     )
-    assert time_req["status"] == "DADO_NAO_CONFIRMADO"
-    assert "não conclua pela negativa" in time_req["descricao"]
+    # O tempo já confirmado antes da Reforma excede 35 anos; portanto esse
+    # requisito isolado está atendido, mesmo que haja competências posteriores pendentes.
+    # A pontuação total, porém, depende do tempo pós-Reforma ainda não comprovado.
+    assert time_req["status"] == "ATENDIDO"
+    points_req = next(
+        item for item in points_rule["requisitos"]
+        if item["codigo"] == "PONTUACAO"
+    )
+    assert points_req["status"] == "DADO_NAO_CONFIRMADO"
     assert points_rule["status"] == "DADOS_INSUFICIENTES"
