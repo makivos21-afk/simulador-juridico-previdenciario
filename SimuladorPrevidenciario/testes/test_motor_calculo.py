@@ -995,33 +995,40 @@ def test_art142_com_competencias_pendentes_nao_produz_negativa_definitiva():
 
 
 
+def _teto_otimizador(salarios):
+    return {item.competencia: 2_000_000 for item in salarios}
+
+
 def test_otimizador_preserva_descartes_manuais_preexistentes():
     manual = Salario("1994-07", 50_000, descartar=True)
     salarios = [
         manual,
-        Salario("1994-08", 100_000),
-        Salario("1994-09", 200_000),
-        Salario("1994-10", 300_000),
-        Salario("1994-11", 400_000),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-09", 200_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-10", 300_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-11", 400_000, indice_correcao=Decimal("1.00")),
     ]
     resultado = otimizar_descarte(
-        salarios, "1994-11-30", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 60
+        salarios, "1994-11-30", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 60,
+        teto_por_competencia=_teto_otimizador(salarios),
     )
     assert manual.descartar is True
     assert "1994-07" not in resultado["descartes"]
+    assert resultado["status"] == "SUGESTAO_PRELIMINAR"
     assert resultado["media_otimizada"] >= resultado["media_original"]
 
 
 def test_otimizador_descarta_concomitantes_como_uma_competencia():
     salarios = [
-        Salario("1994-07", 30_000),
-        Salario("1994-07", 30_000),
-        Salario("1994-08", 100_000),
-        Salario("1994-09", 200_000),
-        Salario("1994-10", 300_000),
+        Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-07", 30_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-09", 200_000, indice_correcao=Decimal("1.00")),
+        Salario("1994-10", 300_000, indice_correcao=Decimal("1.00")),
     ]
     resultado = otimizar_descarte(
-        salarios, "1994-10-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30
+        salarios, "1994-10-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30,
+        teto_por_competencia=_teto_otimizador(salarios),
     )
     assert len(resultado["descartes"]) <= 1
     if "1994-07" in resultado["descartes"]:
@@ -1032,13 +1039,46 @@ def test_otimizador_descarta_concomitantes_como_uma_competencia():
 def test_otimizador_nao_altera_estado_quando_nao_ha_margem():
     salarios = [
         Salario("1994-07", 50_000, descartar=True),
-        Salario("1994-08", 100_000),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
     ]
     estado = [item.descartar for item in salarios]
     resultado = otimizar_descarte(
-        salarios, "1994-08-31", tempo_dias=100, tempo_minimo_dias=100
+        salarios, "1994-08-31", tempo_dias=100, tempo_minimo_dias=100,
+        teto_por_competencia=_teto_otimizador(salarios),
     )
     assert [item.descartar for item in salarios] == estado
     assert resultado["descartes"] == []
+    assert resultado["status"] == "SEM_MARGEM_DE_TEMPO"
+
+
+def test_otimizador_bloqueia_quando_faltam_fator_ou_teto_oficiais():
+    salarios = [
+        Salario("1994-07", 50_000),
+        Salario("1994-08", 100_000, indice_correcao=Decimal("1.00")),
+    ]
+    before = [item.descartar for item in salarios]
+    resultado = otimizar_descarte(
+        salarios, "1994-08-31", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30,
+        teto_por_competencia={"1994-08": 2_000_000},
+    )
+    assert resultado["status"] == "BLOQUEADA"
+    assert resultado["media_otimizada"] is None
+    assert [item.descartar for item in salarios] == before
+
+
+def test_otimizador_bloqueia_competencia_pos_2019_abaixo_do_minimo():
+    salarios = [
+        Salario("2020-01", 40_000, indice_correcao=Decimal("1.00")),
+        Salario("2020-02", 200_000, indice_correcao=Decimal("1.00")),
+    ]
+    before = [item.descartar for item in salarios]
+    resultado = otimizar_descarte(
+        salarios, "2020-02-29", tempo_dias=40 * 365, tempo_minimo_dias=40 * 365 - 30,
+        teto_por_competencia=_teto_otimizador(salarios),
+        salario_minimo_por_competencia={"2020-01": 104_500, "2020-02": 104_500},
+    )
+    assert resultado["status"] == "BLOQUEADA"
+    assert "2020-01" in " ".join(resultado["pendencias"])
+    assert [item.descartar for item in salarios] == before
 
 
