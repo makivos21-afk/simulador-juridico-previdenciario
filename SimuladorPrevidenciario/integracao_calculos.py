@@ -1845,6 +1845,8 @@ def analisar_cliente(
         )
     tempo_documentos_tem_pendencias = bool(
         pending_links or automatic_links_blocked or invalid_periods
+        or pending_salaries or automatic_salaries_blocked
+        or salaries_outside_link_period
     )
     if tempo_documentos_tem_pendencias:
         warnings.append(
