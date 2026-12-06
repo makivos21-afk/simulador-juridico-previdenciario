@@ -114,9 +114,13 @@ def test_carencia_de_direito_adquirido_e_verificada_no_corte_da_reforma():
         tempo_contribuicao_dias=12000,
         carencia_meses=300,
         carencia_ate_reforma_meses=179,
+        carencia_meses_por_ano={
+            "2015": 143, "2016": 149, "2017": 155, "2018": 161, "2019": 179
+        },
     )
     assert result["direito_adquirido"]["elegivel"] is False
     assert result["direito_adquirido"]["status"] == "CARENCIA_NAO_CUMPRIDA_ATE_REFORMA"
+    assert result["direito_adquirido"]["carencia_minima_meses"] == 180
 
 
 def test_transicao_art21_soma_idade_e_tempo_de_contribuicao_em_dias():
@@ -224,3 +228,37 @@ def test_multiplos_graus_individuais_qualificados_nao_escolhe_um_automaticamente
     # O corte do direito adquirido é apurado separadamente: a atividade de 15
     # anos já havia completado o requisito antes da EC 103.
     assert result["direito_adquirido"]["elegivel"] is True
+
+
+def test_art142_aplica_carencia_progressiva_no_ano_em_que_completou_os_requisitos():
+    result = analisar_aposentadoria_especial(
+        [_period("1990-01-01", "2015-01-01", 25)],
+        nascimento="1965-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=12000,
+        carencia_meses=300,
+        carencia_ate_reforma_meses=144,
+        carencia_meses_por_ano={"2015": 144},
+    )
+    acquired = result["direito_adquirido"]
+    assert acquired["elegivel"] is True
+    assert acquired["status"] == "DIREITO_ADQUIRIDO_ART142"
+    assert acquired["carencia_minima_meses"] == 144
+    assert acquired["carencia_meses"] == 144
+    assert acquired["ano_requisitos_cumpridos"] == 2015
+
+
+def test_art142_nao_presume_carencia_quando_falta_historico_anual():
+    result = analisar_aposentadoria_especial(
+        [_period("1990-01-01", "2015-01-01", 25)],
+        nascimento="1965-01-01",
+        primeira_filiacao="1990-01-01",
+        data_base="2026-12-31",
+        tempo_contribuicao_dias=12000,
+        carencia_meses=300,
+        carencia_ate_reforma_meses=160,
+        carencia_meses_por_ano={"2016": 150, "2017": 156, "2018": 162, "2019": 160},
+    )
+    assert result["direito_adquirido"]["elegivel"] is None
+    assert result["direito_adquirido"]["status"] == "PENDENTE_HISTORICO_CARENCIA_ART142"
