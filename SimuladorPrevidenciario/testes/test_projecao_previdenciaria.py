@@ -254,3 +254,65 @@ def test_20_por_cento_preserva_regras_urbanas_gerais_sem_declaracao_adicional():
     assert result["regras_limitadas_a_aposentadoria_por_idade"] is False
     assert any("Transição — pontos" in item["regra"] for item in result["alternativas"])
     assert result["modalidade"] == "FACULTATIVO_20"
+
+def test_projecao_preserva_e_expoe_conversao_especial_historica_confirmada():
+    salaries, factors, minimums, ceilings = _projection_base()
+    result = simular_projecao(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="2000-01-01",
+        periodos_historicos=[{
+            "inicio": "2000-01-01",
+            "fim": "2000-12-31",
+            "categoria": "ESPECIAL",
+            "especial_grau": 20,
+            "especial_conversao_confirmada": True,
+            "contar": True,
+        }],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=400000,
+        crescimento_real_anual_percentual=0,
+        horizonte_anos=1,
+        modalidade="FACULTATIVO_20",
+    )
+
+    assert result["tempo_historico_sem_conversao_especial_dias"] == 366
+    assert result["tempo_historico_com_conversao_especial_dias"] == 640
+    assert result["dias_acrescidos_conversao_especial_historica"] == 274
+    assert result["vinculos_especiais_com_conversao_confirmada"] == 1
+    assert any("não aumenta carência" in item.casefold() for item in result["premissas"])
+
+
+def test_projecao_nao_aplica_conversao_especial_sem_confirmacao():
+    salaries, factors, minimums, ceilings = _projection_base()
+    result = simular_projecao(
+        nascimento="1965-01-01",
+        sexo="M",
+        primeira_filiacao_confirmada="2000-01-01",
+        periodos_historicos=[{
+            "inicio": "2000-01-01",
+            "fim": "2000-12-31",
+            "categoria": "ESPECIAL",
+            "especial_grau": 20,
+            "especial_conversao_confirmada": False,
+            "contar": True,
+        }],
+        salarios_historicos=salaries,
+        fatores_correcao_atuais=factors,
+        salario_minimo_historico=minimums,
+        teto_historico=ceilings,
+        data_referencia="2026-12-03",
+        salario_contribuicao_centavos=400000,
+        horizonte_anos=1,
+        modalidade="FACULTATIVO_20",
+    )
+
+    assert result["tempo_historico_sem_conversao_especial_dias"] == 366
+    assert result["tempo_historico_com_conversao_especial_dias"] == 366
+    assert result["dias_acrescidos_conversao_especial_historica"] == 0
+    assert result["vinculos_especiais_com_conversao_confirmada"] == 0
+
