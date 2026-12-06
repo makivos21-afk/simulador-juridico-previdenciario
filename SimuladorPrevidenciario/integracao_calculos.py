@@ -1778,10 +1778,16 @@ def analisar_cliente(
         piso_beneficio_centavos=piso_beneficio,
         teto_beneficio_centavos=teto_beneficio,
         converter_especial=True,
+        carencia_tem_pendencias=bool(
+            pending_salaries or automatic_salaries_blocked or missing_salary_values
+        ),
     )
     diagnostico_requisitos = diagnosticar_requisitos_regras(
         segurado, periods, salaries, referencia, minimums, annual_rule, rules,
         converter_especial=True,
+        carencia_tem_pendencias=bool(
+            pending_salaries or automatic_salaries_blocked or missing_salary_values
+        ),
     )
     # Não deixar um valor interno do motor escapar para a prévia/histórico.
     # Cada regra mantém seus requisitos, média técnica e observações, mas a RMI
