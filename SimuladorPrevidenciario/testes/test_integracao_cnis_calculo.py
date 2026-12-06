@@ -1016,3 +1016,48 @@ def test_conflito_de_salarios_bloqueia_apenas_competencia_e_preserva_tempo_e_out
     assert result["remuneracoes_cnis_bloqueadas"] == 2
     assert result["remuneracoes_revisadas"] == 1
     assert result["carencia_tem_pendencias"] is True
+
+
+def test_lacuna_entre_remuneracoes_do_vinculo_mantem_carencia_pendente_sem_inventar_mes(tmp_path: Path) -> None:
+    db = Database(tmp_path / "cnis-lacuna-carencia.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com lacuna de remuneração",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        for competence in ("2020-01", "2020-03"):
+            conn.execute(
+                "INSERT INTO salario_minimo (competencia, valor_centavos) VALUES (?, 104500)",
+                (competence,),
+            )
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2020-01-01', '2020-12-31',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for competence in ("2020-01", "2020-03"):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    criado_em, atualizado_em)
+                   VALUES (?, ?, ?, 200000, 'REVISADO', 0, 0, ?, ?)""",
+                (client_id, link_id, competence, now, now),
+            )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["carencia_meses"] == 2
+    assert result["carencia_tem_pendencias"] is True
+    assert len(result["carencia_lacunas_cnis_pendentes"]) == 1
+    assert "2020-02" in result["carencia_lacunas_cnis_pendentes"][0]["descricao"]
+    assert any("lacuna(s) de remuneração" in aviso for aviso in result["avisos"])
