@@ -4,8 +4,8 @@
 
 ## Versão publicada
 - Release: [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014).
-- Commit principal: `de51014272de88be73839bc22c0608985fa70562`.
-- Instalador Windows: publicado como ativo da Release.
+- Commit principal integrado: `73409b1ffdb00b1a5d535f23c730376b3c866cbe`.
+- Última Release publicada no momento desta atualização: `v0.9.13-dev-de51014` (schema 15). O novo pacote da `main`, já com schema 16, está em compilação e teste; não confundir a Release anterior com a versão integrada mais recente.
 - O pacote passou pela compilação e pelo smoke test automatizado de instalação/desinstalação. A validação não é homologação jurídica/matemática nem substitui teste manual visual em Windows limpo.
 
 ## Funcionalidades atualmente integradas
@@ -39,7 +39,7 @@
 
 | Verificação | Resultado | Execução |
 |---|---|---|
-| Suíte Python 3.12 | **473 aprovados** | [47671081223](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47671081223) |
+| Suíte Python 3.12 do commit integrado | **493 aprovados** | [47676067674](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067674) |
 | Build Windows e teste de instalação/desinstalação | **Aprovado** | [47671081220](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47671081220) |
 
 Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores, pré-cadastro, normalização de datas, projeções de 5/11/20%, motor de cálculo, bases, backup e restauração. A suíte não prova, por si só, a correção de todos os cenários previdenciários.
@@ -47,7 +47,7 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 ## Pendências e limites conhecidos
 
 - A RMI não está homologada como cálculo profissional definitivo para todos os cenários. É necessário validar cobertura integral de salários, fatores por referência, marco PBC, tratamento de concomitância, arredondamentos, coeficientes e cada hipótese legal.
-- O motor autônomo de aposentadoria especial está em revisão no PR #38; sua confirmação profissional é distinta da conversão para tempo comum. A triagem documental de PPP/LTCAT não reconhece automaticamente exposição. Rural/híbrida, magistério e PcD continuam exigindo módulos específicos e homologação.
+- O módulo autônomo de aposentadoria especial foi integrado pelo PR #38, com confirmação profissional separada da conversão para tempo comum. O resultado pós-Reforma permanece preliminar e não calcula RMI. A triagem documental de PPP/LTCAT não reconhece automaticamente exposição. Rural/híbrida, magistério e PcD continuam exigindo módulos específicos e homologação.
 - Contribuições abaixo do mínimo, complementação/agrupamento, descarte de salários com revalidação de carência e coeficiente, fator previdenciário, atrasados e regras específicas exigem conferência individual.
 - OCR e associação espacial de indicadores podem falhar em PDFs de qualidade baixa, layouts fora dos padrões cobertos ou documentos incompletos. Conferir sempre o PDF original.
 - O smoke test Windows não substitui homologação visual/funcional manual em Windows limpo, incluindo pré-cadastro CNIS, atualização sobre versão anterior e fluxos de preservação/exclusão de dados.
@@ -74,7 +74,7 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 
 ## Estudos de cálculo independentes — nova etapa
 
-- Banco SQLite da versão publicada utiliza schema 15; estudos vinculados ou avulsos possuem tabela de versões imutáveis das entradas. O PR #38 propõe schema 16 para guardar a confirmação profissional de atividade especial sem alterar a flag distinta de conversão.
+- A branch principal utiliza schema 16; estudos vinculados ou avulsos possuem tabela de versões imutáveis das entradas. A migração adiciona confirmação profissional de atividade especial sem alterar a flag distinta de conversão. A Release anterior (schema 15) só receberá essa estrutura na publicação do novo instalador.
 - Cada estudo preserva parâmetros, data de referência, DER, versão do motor e fotografia própria dos dados previdenciários.
 - A fotografia mantém perfil previdenciário, vínculos, remunerações e documentos de atividade especial, sem duplicar CPF ou nome completo.
 - A fotografia e os parâmetros recebem SHA-256; a leitura informa se os dados armazenados permanecem íntegros.
@@ -101,16 +101,15 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - Os fatores do art. 70, § 5º, do Decreto 3.048/1999 são aplicados somente ao tempo cumprido até 13/11/2019, inclusive. A carência não recebe acréscimo.
 - A escolha é preservada nos snapshots dos estudos, nas projeções e nos relatórios. O instalador atualizado está na Release [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014).
 
-## Aposentadoria especial autônoma — PR #38 em validação
+## Aposentadoria especial autônoma — integrada pelo PR #38
 
-- PR [#38 — implementar módulo autônomo de aposentadoria especial](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/38), branch `feature/aposentadoria-especial-engine`.
-- A análise separa direito adquirido até 12/11/2019, transição do art. 21 e regra permanente do art. 19.
-- O art. 66 do Decreto 3.048/1999 só converte atividades de graus diferentes quando nenhuma delas atingiu isoladamente o tempo mínimo próprio. Se um grau completa seu mínimo, o tempo é avaliado individualmente; se vários graus completam seus mínimos, o sistema exige escolha/revisão. Quando a conversão do art. 66 é aplicável, concomitância do mesmo grau é unificada, enquanto sobreposição entre graus ou empate na atividade preponderante bloqueia o cálculo automático.
-- Na regra de transição do art. 21, a pontuação soma idade e tempo total de contribuição sem multiplicador especial-em-comum.
-- Para direito adquirido de segurados inscritos até 24/07/1991, o módulo utiliza a tabela progressiva de carência do art. 142, com histórico anual de competências para identificar o ano em que todos os requisitos foram implementados; faltas nesse histórico geram pendência, não presunção.
-- Nova confirmação profissional é independente da conversão em tempo comum. Somente vínculo especial revisado, selecionado e com grau 15/20/25 confirmado entra no tempo de exposição; registros antigos recebem padrão desmarcado.
-- A leitura de PPP/LTCAT e a conferência de metadados permanecem evidência documental, não reconhecimento automático. O motor não avalia sozinho agente nocivo, limite, metodologia, habitualidade ou EPI/EPC.
-- O módulo considera a declaração de inconstitucionalidade da idade mínima do art. 19 na ADI 6.309/STF, mas marca a conclusão pós-Reforma como preliminar porque há embargos de declaração sob monitoramento.
-- A nova confirmação especial é independente da flag de conversão especial-em-comum; somente vínculos revisados, selecionados e bloqueios ausentes são contados.
-- Esta etapa não calcula RMI; cálculo, enquadramento e prova exigem validação profissional.
-- **Status:** PR aberto; aguardando CI Python e smoke test Windows do commit mais recente.
+- PR [#38 — implementar módulo autônomo de aposentadoria especial](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/38) integrado à `main` em 06/12/2026; commit `73409b1ffdb00b1a5d535f23c730376b3c866cbe`.
+- Motor isolado para direito adquirido até 12/11/2019, transição do art. 21 da EC 103/2019 e regra permanente do art. 19.
+- O art. 66 do Decreto 3.048/1999 só converte graus quando nenhum deles atinge individualmente o próprio tempo mínimo. Se mais de um grau atingir o mínimo, a ferramenta apresenta as hipóteses e exige escolha/revisão; sobreposição entre graus diferentes e empate na atividade preponderante bloqueiam a conclusão automática.
+- A pontuação do art. 21 soma idade e tempo total de contribuição sem multiplicador especial-em-comum.
+- Para direito adquirido de segurados inscritos até 24/07/1991, utiliza a tabela progressiva do art. 142 no ano em que todos os requisitos foram completados; histórico anual incompleto gera pendência, não presunção.
+- A confirmação profissional de atividade especial é independente da conversão em tempo comum. Somente vínculo especial revisado, selecionado e com grau 15/20/25 confirmado entra no tempo de exposição; registros antigos recebem confirmação desmarcada.
+- PPP/LTCAT e OCR são evidências documentais, não reconhecimento automático. O motor não decide sozinho agente nocivo, limites, metodologia, habitualidade ou EPI/EPC.
+- A regra permanente aparece como preliminar em razão do acompanhamento processual da ADI 6.309/STF. Esta entrega não calcula RMI nem homologa enquadramento ou prova.
+- **Validação do PR:** 493 testes Python aprovados; compilação do instalador Windows e smoke test de instalação/desinstalação aprovados na execução [47675482165](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47675482165).
+- **Validação na `main`:** suíte Python 493/493 aprovada. O build final do instalador e a publicação da Release continuam em execução [47676067605](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067605).
