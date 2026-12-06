@@ -26,6 +26,8 @@ def _projection_base():
             "valor_centavos": 400000,
             "descartar": False,
             "valido": True,
+            "tipo_filiado": "EMPREGADO",
+            "inicio_vinculo": "2000-01-01",
         })
         factors[competence] = Decimal("1")
         if competence >= "2019-11":
