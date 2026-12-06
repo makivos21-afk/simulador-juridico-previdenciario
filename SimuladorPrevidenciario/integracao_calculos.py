@@ -1646,7 +1646,11 @@ def analisar_cliente(
                 or (link_end is not None and salary_month_start > link_end)
             ):
                 salaries_outside_link_period += 1
-                if modo_automatico and _json_observation(row).get("documento_cnis_id"):
+                if (
+                    modo_automatico
+                    and _json_observation(row).get("documento_cnis_id")
+                    and (is_auto_salary or row.get("status_validacao") == "REVISADO")
+                ):
                     automatic_salaries_blocked += 1
                 continue
 
