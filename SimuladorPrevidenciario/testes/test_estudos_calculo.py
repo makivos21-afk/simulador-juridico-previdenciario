@@ -668,3 +668,45 @@ def test_snapshot_study_keeps_special_flags_across_versions(tmp_path):
     assert by_number[2]["snapshot"]["vinculos"][0]["especial_reconhecimento_confirmado"] == 0
     assert all(item["integridade_ok"] for item in versions)
 
+
+
+def test_snapshot_rejeita_reconhecimento_especial_sem_categoria_e_grau_validos(tmp_path):
+    db = make_database(tmp_path)
+    client_id = make_client(db)
+    now = db._now()
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, data_inicio, data_fim, especial_grau,
+                especial_reconhecimento_confirmado, incluir_calculo, status_revisao,
+                criado_em, atualizado_em)
+               VALUES (?, 'ESPECIAL', '2000-01-01', '2010-12-31', 25, 1, 1,
+                       'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+    snapshot = db.capture_calculation_snapshot(client_id)
+    study_id = db.create_calculation_study(
+        titulo="Validação de reconhecimento especial",
+        cliente_id=client_id,
+        data_referencia="2026-12-06",
+        versao_motor="0.5.0",
+        parametros={"modo": "MANUAL"},
+        snapshot=snapshot,
+    )
+    study = db.get_calculation_study(study_id)
+
+    invalid_category = json.loads(json.dumps(study["snapshot"]))
+    invalid_category["vinculos"][0]["categoria"] = "COMUM"
+    with pytest.raises(ValueError, match="categoria ESPECIAL"):
+        db.update_calculation_study_inputs(
+            study_id, invalid_category, expected_sha256=study["snapshot_sha256"],
+            motivo="Teste de bloqueio de categoria",
+        )
+
+    invalid_grade = json.loads(json.dumps(study["snapshot"]))
+    invalid_grade["vinculos"][0]["especial_grau"] = 30
+    with pytest.raises(ValueError, match="grau especial de 15, 20 ou 25"):
+        db.update_calculation_study_inputs(
+            study_id, invalid_grade, expected_sha256=study["snapshot_sha256"],
+            motivo="Teste de bloqueio de grau",
+        )
