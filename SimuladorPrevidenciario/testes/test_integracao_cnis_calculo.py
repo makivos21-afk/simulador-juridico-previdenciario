@@ -737,7 +737,7 @@ def test_previa_expoe_carencia_pendente_para_projecao_sem_promover_dados(tmp_pat
             (client_id,),
         ).fetchone()
     assert tuple(link_row) == (0, "PENDENTE_CONFERENCIA")
-    assert salary_row["status_validacao"] == "PENDENTE_CONFERENCIA
+    assert salary_row["status_validacao"] == "PENDENTE_CONFERENCIA"
 
 def test_vinculo_cnis_mais_antigo_bloqueado_impede_confirmar_primeira_filiacao(tmp_path: Path) -> None:
     db = Database(tmp_path / "primeira-filiacao-bloqueada.sqlite3")
@@ -798,7 +798,6 @@ def test_vinculo_cnis_mais_antigo_bloqueado_impede_confirmar_primeira_filiacao(t
     assert transition.elegivel is False
     assert any("Não foi confirmada filiação ao RGPS" in warning
                for warning in transition.observacoes)
-"
 
 
 def test_tempo_anos_decimal_integracao_usa_365_dias(tmp_path: Path) -> None:
