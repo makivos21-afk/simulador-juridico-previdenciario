@@ -40,7 +40,7 @@ O objetivo central do simulador é começar pelo **CNIS**, antes de exigir a reu
 
 A prévia e o cenário corrigido são **simulações**, não reconhecimento jurídico de períodos nem prova de que o acerto foi aceito pelo INSS. A RMI permanece bloqueada enquanto a modalidade e seus componentes não estiverem homologados.
 
-> **Estado desta entrega:** o fluxo de prévia CNIS sem cadastro, hipótese de correção cumulativa e recálculo está em validação nesta etapa de desenvolvimento; ele ainda não integra a Release pública indicada no início deste README.
+> **Estado desta entrega:** o fluxo CNIS → prévia → auditoria → acerto hipotético → recálculo foi integrado à `main` em 07/12/2026 pelo commit `1a07acc3047dcc71005fea0e1de55ae7dd0e2bd6`. O instalador público indicado no início ainda é a versão anterior; a nova compilação Windows e sua publicação estão em validação no workflow [47833017782](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47833017782).
 
 ### Cálculos e planejamento
 
