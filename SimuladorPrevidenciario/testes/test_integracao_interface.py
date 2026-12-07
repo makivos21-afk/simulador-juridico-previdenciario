@@ -1996,6 +1996,10 @@ def test_projection_screen_blocks_when_official_minimum_is_missing(monkeypatch):
             captured["competence"] = competence
             return None
 
+        def get_teto_rgps(self, competence):
+            captured["ceiling_competence"] = competence
+            return 847555
+
     instance = object.__new__(app_module.PrevidenciarioApp)
     instance.selected_client_id = 1
     instance.selected_client = {"id": 1}
@@ -2024,7 +2028,10 @@ def test_projection_screen_reports_invalid_official_minimum(monkeypatch):
 
     class CorruptedBase:
         def get_salario_minimo(self, competence):
-            raise ValueError(f"salário mínimo inválido em {competence}")
+            return 162100
+
+        def get_teto_rgps(self, competence):
+            raise ValueError(f"teto RGPS inválido em {competence}")
 
     instance = object.__new__(app_module.PrevidenciarioApp)
     instance.selected_client_id = 1
@@ -2042,6 +2049,6 @@ def test_projection_screen_reports_invalid_official_minimum(monkeypatch):
 
     instance._project_retirement_scenarios()
 
-    assert captured["title"] == "Base oficial indisponível"
-    assert "salário mínimo inválido" in captured["message"]
+    assert captured["title"] == "Bases oficiais indisponíveis"
+    assert "teto RGPS inválido" in captured["message"]
 
