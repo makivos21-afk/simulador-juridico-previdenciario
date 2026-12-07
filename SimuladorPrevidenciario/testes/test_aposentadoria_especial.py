@@ -366,3 +366,75 @@ def test_tempo_minimo_especial_usa_ano_rgps_de_365_dias():
     )
     assert insuficiente["dias_equivalentes"] == 25 * 365 - 1
     assert insuficiente["graus_individuais_qualificados"] == []
+
+
+@pytest.mark.parametrize("invalid_value", [True, -1, 12.5, "12.5", "abc", float("inf")])
+def test_especial_rejeita_tempo_total_nao_inteiro_ou_invalido(invalid_value):
+    with pytest.raises(ValueError, match="inteiro não negativo"):
+        analisar_aposentadoria_especial(
+            [],
+            nascimento="1960-01-01",
+            primeira_filiacao="1980-01-01",
+            data_base="2026-12-07",
+            tempo_contribuicao_dias=invalid_value,
+            carencia_meses=180,
+        )
+
+
+@pytest.mark.parametrize("invalid_value", [True, -1, 180.5, "180.5", "abc"])
+def test_especial_rejeita_carencia_nao_inteira_ou_invalida(invalid_value):
+    with pytest.raises(ValueError, match="inteiro não negativo"):
+        analisar_aposentadoria_especial(
+            [],
+            nascimento="1960-01-01",
+            primeira_filiacao="1980-01-01",
+            data_base="2026-12-07",
+            tempo_contribuicao_dias=30 * 365,
+            carencia_meses=invalid_value,
+        )
+
+
+@pytest.mark.parametrize("invalid_grade", [True, 25.5, "25.5", "vinte e cinco"])
+def test_especial_rejeita_grau_fracionario_ou_nao_numerico(invalid_grade):
+    with pytest.raises(ValueError, match="Grau de atividade especial"):
+        analisar_aposentadoria_especial(
+            [{"inicio": "2000-01-01", "fim": "2026-12-07", "grau": invalid_grade, "reconhecido": True}],
+            nascimento="1960-01-01",
+            primeira_filiacao="1980-01-01",
+            data_base="2026-12-07",
+            tempo_contribuicao_dias=30 * 365,
+            carencia_meses=180,
+        )
+
+
+@pytest.mark.parametrize("invalid_history", [
+    {"1991": 12.5},
+    {"1991": True},
+    {"1991": 13},
+    {"1991": -1},
+    {"1991": "abc"},
+])
+def test_especial_rejeita_historico_anual_de_carencia_invalido(invalid_history):
+    with pytest.raises(ValueError):
+        analisar_aposentadoria_especial(
+            [],
+            nascimento="1960-01-01",
+            primeira_filiacao="1980-01-01",
+            data_base="2026-12-07",
+            tempo_contribuicao_dias=30 * 365,
+            carencia_meses=180,
+            carencia_meses_por_ano=invalid_history,
+        )
+
+
+def test_especial_exige_booleano_para_pendencias_de_carencia():
+    with pytest.raises(ValueError, match="deve ser booleano"):
+        analisar_aposentadoria_especial(
+            [],
+            nascimento="1960-01-01",
+            primeira_filiacao="1980-01-01",
+            data_base="2026-12-07",
+            tempo_contribuicao_dias=30 * 365,
+            carencia_meses=180,
+            carencia_tem_pendencias="false",
+        )
