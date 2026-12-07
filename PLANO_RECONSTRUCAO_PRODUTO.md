@@ -12,16 +12,17 @@
 6. **Dados locais.** CNIS, CPF, documentos, banco e backups permanecem no computador. O CI usa apenas dados sintéticos ou anonimizados.
 7. **Validação de ponta a ponta.** Testes automatizados são necessários, mas não substituem casos de referência revisados juridicamente e matematicamente.
 
-## Fluxo principal do caso
+## Fluxo principal do caso — CNIS como ponto de partida
 
-1. Cadastrar o segurado ou iniciar pela análise do CNIS.
-2. Importar CNIS, CTPS, carnês, PPP/LTCAT, cartas e processos.
-3. Extrair e organizar dados em uma linha do tempo, preservando o vínculo com o documento e a página de origem.
-4. Revisar períodos, categorias, indicadores, salários, contribuições e concomitâncias.
-5. Criar um cálculo independente, com data de referência, espécie, marco legal e seleção explícita dos registros.
-6. Executar tempo/carência/requisitos; em seguida, RMI e valor da causa, apenas quando os componentes estiverem validados.
-7. Criar cenários de acerto, descarte, complementação e recolhimentos futuros sem alterar o histórico original.
-8. Comparar datas e cenários e emitir relatório técnico com memória, fontes e pendências.
+1. Selecionar o PDF CNIS, sem exigir cadastro nem outros documentos para a primeira análise.
+2. Extrair os dados disponíveis e criar uma fotografia avulsa do histórico, preservando hash, página, confiança e origem de cada registro.
+3. Executar prévia automática de tempo, carência e requisitos com os dados utilizáveis; manter dados ausentes, incertos ou bloqueados como pendências visíveis, sem presumir valores.
+4. Apresentar auditoria dos problemas e seu efeito no cálculo inicial.
+5. Permitir ao advogado construir um cenário hipotético: corrigir datas/salários/categorias/indicadores, associar remunerações, excluir registros somente da hipótese ou incluir períodos/competências informados pelo segurado.
+6. Recalcular após cada conjunto de hipóteses e comparar CNIS original com CNIS hipoteticamente ajustado.
+7. Versionar entradas, parâmetros e resultados com hash, memória reproduzível e retorno à fotografia original; nunca alterar o PDF ou o CNIS de origem.
+8. Somente quando decidir, cadastrar o segurado e importar o CNIS original. Outros documentos podem ser adicionados depois para comprovar, confirmar ou refutar as hipóteses.
+9. Habilitar RMI e valor da causa apenas para modalidades cujos requisitos, bases e fórmulas tenham homologação jurídica e matemática própria.
 
 ## Mapa de módulos
 

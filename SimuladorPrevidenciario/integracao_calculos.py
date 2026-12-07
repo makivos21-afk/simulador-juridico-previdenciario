@@ -1194,11 +1194,17 @@ def analisar_cliente(
             elif int(record_client_id or 0) != expected_client_id:
                 raise ValueError("O snapshot contém registro associado a outro cliente.")
         cenario_metadata = snapshot_cnis.get("cenario")
-        if isinstance(cenario_metadata, dict) and cenario_metadata.get("origem") == "ESTUDO_INDEPENDENTE":
+        if snapshot_cnis.get("origem_extracao") == "CNIS_PREVIA_SEM_CADASTRO":
+            warnings.append(
+                "PRÉVIA DO CNIS SEM CADASTRO: o cálculo usa exclusivamente os vínculos e "
+                "as competências estruturadas a partir do PDF CNIS, mais os dados pessoais "
+                "mínimos informados na tela. Nenhum cliente fictício foi criado no banco do escritório."
+            )
+        elif isinstance(cenario_metadata, dict) and cenario_metadata.get("origem") == "ESTUDO_INDEPENDENTE":
             warnings.append(
                 "ESTUDO INDEPENDENTE: esta prévia utiliza a fotografia congelada de perfil, "
-                "vínculos, remunerações e documentos capturada ao criar o estudo. O cadastro, "
-                "quando existente, e o CNIS original não foram alterados; nenhum cadastro fictício foi criado."
+                "vínculos, remunerações e documentos. O cadastro, quando existente, e o CNIS "
+                "original não foram alterados; nenhum cadastro fictício foi criado."
             )
             warnings.append(
                 "BASES DE REFERÊNCIA: salário mínimo, teto RGPS, fatores MPS e regras locais "
@@ -1206,10 +1212,14 @@ def analisar_cliente(
                 "não fazem parte do hash da fotografia pessoal e devem ser identificados no "
                 "relatório para reprodutibilidade integral."
             )
+        elif isinstance(cenario_metadata, dict):
+            warnings.append(
+                "CENÁRIO HIPOTÉTICO DO ADVOGADO: esta prévia utiliza uma cópia independente "
+                "com hipóteses registradas. O CNIS original e as tabelas de clientes não foram alterados."
+            )
         else:
             warnings.append(
-                "CENÁRIO HIPOTÉTICO DO ADVOGADO: esta prévia utiliza cópias em memória com "
-                "hipóteses documentadas. O CNIS original e o banco de dados não foram alterados."
+                "FOTOGRAFIA INDEPENDENTE: esta prévia usa dados congelados fora do cadastro de clientes."
             )
 
     with database.connection() as conn:
@@ -2168,6 +2178,7 @@ def analisar_cliente(
         "avisos": warnings,
         "indicadores_cnis_impacto": indicadores_cnis_impacto,
         "rmi_disponivel": rmi_disponivel,
+        "auditoria_cnis": cnis_audit,
         "modo_analise": "AUTOMATICO_PRELIMINAR" if modo_automatico else "SOMENTE_REVISADOS",
         "vinculos_cnis_automaticos": len(automatic_link_ids),
         "vinculos_cnis_bloqueados": automatic_links_blocked,

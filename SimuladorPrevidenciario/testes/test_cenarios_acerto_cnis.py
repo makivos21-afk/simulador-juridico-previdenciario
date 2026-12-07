@@ -233,18 +233,20 @@ def test_snapshot_desatualizado_nao_aplica_cenario_antigo(tmp_path: Path):
         aplicar_cenario_acerto(changed, scenario)
 
 
-def test_nao_aceita_hipotese_sem_prova_ou_fundamento(tmp_path: Path):
+def test_hipotese_sem_prova_fica_pendente_de_comprovacao(tmp_path: Path):
     db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
     snapshot = capturar_snapshot_cnis(db, client_id)
-    bad = _op("EXCLUIR_VINCULO_DO_CENARIO", "VINCULO", link_id)
-    bad["documento_prova"] = ""
-    with pytest.raises(ValueError, match="prova documental"):
-        criar_cenario_acerto(
-            snapshot,
-            nome="Hipótese sem prova",
-            responsavel="Advogado responsável",
-            operacoes=[bad],
-        )
+    operation = _op("EXCLUIR_VINCULO_DO_CENARIO", "VINCULO", link_id)
+    operation["documento_prova"] = ""
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Hipótese sem documento",
+        responsavel="Advogado responsável",
+        operacoes=[operation],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    assert hypothetical["alteracoes"][0]["situacao_prova"] == "SEM_DOCUMENTO_ANEXADO"
+    assert "Não anexado" in hypothetical["alteracoes"][0]["documento_prova"]
 
 
 def test_valores_e_datas_invalidos_sao_bloqueados(tmp_path: Path):
@@ -328,3 +330,339 @@ def test_grau_especial_nao_pode_ser_corrigido_em_vinculo_comum(tmp_path: Path):
     )
     with pytest.raises(ValueError, match="só pode ser corrigido em vínculo classificado como ESPECIAL"):
         aplicar_cenario_acerto(snapshot, scenario)
+
+
+def test_cenario_cnis_avulso_permide_correcao_sem_cliente_e_sem_documento_anexado(tmp_path: Path):
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+
+    db, _client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    captured = capturar_snapshot_cnis(db, _client_id)
+    snapshot = desvincular_snapshot_cnis(captured)
+
+    assert snapshot["cliente_id"] is None
+    assert all(row["cliente_id"] is None for row in snapshot["vinculos"])
+    assert all(row["cliente_id"] is None for row in snapshot["remuneracoes"])
+
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Prévia CNIS sem cadastro",
+        responsavel="Advogado responsável",
+        operacoes=[{
+            "acao": "CORRIGIR_DATA_INICIO_VINCULO",
+            "alvo_tipo": "VINCULO",
+            "alvo_id": link_id,
+            "valor": "2009-06-01",
+            "justificativa": "Simular data inicial conforme hipótese informada pelo segurado.",
+            "fundamento_normativo": "",
+            "documento_prova": "",
+        }],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+
+    assert hypothetical["cliente_id"] is None
+    assert hypothetical["dados_gravados"] is False
+    assert hypothetical["base_original_preservada"] is True
+    assert hypothetical["alteracoes"][0]["situacao_prova"] == "SEM_DOCUMENTO_ANEXADO"
+    assert "Não anexado" in hypothetical["alteracoes"][0]["documento_prova"]
+
+    original = analisar_cliente(
+        db, None, data_referencia="2026-12-01", modo_automatico=True,
+        snapshot_cnis=snapshot,
+        snapshot_segurado={"data_nascimento": "1965-04-23", "sexo": "M"},
+    )
+    corrected = analisar_cliente(
+        db, None, data_referencia="2026-12-01", modo_automatico=True,
+        snapshot_cnis=hypothetical,
+        snapshot_segurado={"data_nascimento": "1965-04-23", "sexo": "M"},
+    )
+
+    assert corrected["tempo_dias"] > original["tempo_dias"]
+    assert corrected["cenario_acerto"]["cnis_original_alterado"] is False
+
+    with db.connection() as conn:
+        unchanged = conn.execute(
+            "SELECT data_inicio FROM vinculos WHERE id=?", (link_id,)
+        ).fetchone()
+    assert unchanged["data_inicio"] == "2010-01-01"
+
+
+def test_cn_is_snapshot_do_pdf_pode_ser_calculado_sem_cliente_ou_documento_adicional(tmp_path: Path):
+    from leitor_cnis import (
+        CNISResult, Remuneracao, Segurado, Vinculo,
+        montar_snapshot_calculo_cnis,
+    )
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+
+    db = Database(tmp_path / "cnis-sem-cliente.sqlite3")
+    db.initialize(seed=True)
+    with db.connection() as conn:
+        clients_before = int(conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0])
+
+    parsed = CNISResult(
+        arquivo="cnis-sintetico.pdf",
+        sha256="a" * 64,
+        paginas=2,
+        tipo_extrato=["EXTRATO_PREVIDENCIARIO"],
+        segurado=Segurado(
+            nome="Segurado Sintético",
+            data_nascimento="1965-04-23",
+            sexo="M",
+        ),
+        vinculos=[
+            Vinculo(
+                sequencia=7,
+                empregador="EMPRESA SINTÉTICA",
+                tipo_filiado="EMPREGADO",
+                data_inicio="2010-01-01",
+                data_fim="2014-12-31",
+                natureza_registro="VINCULO",
+                confianca="ALTA",
+            )
+        ],
+        remuneracoes=[
+            Remuneracao(
+                sequencia_vinculo=7,
+                competencia="2010-01",
+                salario_contribuicao_centavos=150000,
+                valor_contribuicao_centavos=30000,
+                confianca="ALTA",
+            )
+        ],
+    )
+    snapshot = desvincular_snapshot_cnis(montar_snapshot_calculo_cnis(parsed))
+    profile = {
+        "data_nascimento": parsed.segurado.data_nascimento,
+        "sexo": parsed.segurado.sexo,
+        "der": None,
+        "dib": None,
+        "pbc_marco": "DER",
+        "pbc_data": None,
+        "tipo_beneficio": "NAO_INFORMADO",
+        "data_fato_gerador": None,
+    }
+
+    original = analisar_cliente(
+        db, None, data_referencia="2026-12-01", modo_automatico=True,
+        snapshot_cnis=snapshot, snapshot_segurado=profile,
+    )
+    assert original["vinculos_cnis_automaticos"] == 1
+    assert original["remuneracoes_cnis_automaticas"] == 1
+    assert original["auditoria_cnis"] == []
+    assert original["modo_analise"] == "AUTOMATICO_PRELIMINAR"
+
+    link_id = snapshot["vinculos"][0]["id"]
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Corrigir vínculo usando hipótese do advogado",
+        responsavel="Advogado responsável",
+        operacoes=[{
+            "acao": "CORRIGIR_DATA_INICIO_VINCULO",
+            "alvo_tipo": "VINCULO",
+            "alvo_id": link_id,
+            "valor": "2008-01-01",
+            "justificativa": "Simular a inclusão de período anterior informado pelo segurado.",
+        }],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    corrected = analisar_cliente(
+        db, None, data_referencia="2026-12-01", modo_automatico=True,
+        snapshot_cnis=hypothetical, snapshot_segurado=profile,
+    )
+
+    assert corrected["tempo_dias"] > original["tempo_dias"]
+    assert corrected["cenario_acerto"]["cnis_original_alterado"] is False
+    assert hypothetical["alteracoes"][0]["situacao_prova"] == "SEM_DOCUMENTO_ANEXADO"
+    with db.connection() as conn:
+        clients_after = int(conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0])
+    assert clients_after == clients_before
+
+
+def test_estudo_avulso_cnis_guarda_versoes_original_hipotetica_e_restaurada(tmp_path: Path):
+    from copy import deepcopy
+    from app import montar_snapshot_calculo
+    from leitor_cnis import CNISResult, Remuneracao, Segurado, Vinculo, montar_snapshot_calculo_cnis
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+    from motor_calculo import VERSAO_MOTOR
+
+    db = Database(tmp_path / "estudo-cnis-avulso.sqlite3")
+    db.initialize(seed=True)
+    with db.connection() as conn:
+        before_clients = conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0]
+
+    parsed = CNISResult(
+        arquivo="cnis-sem-cadastro.pdf",
+        sha256="b" * 64,
+        paginas=2,
+        tipo_extrato=["EXTRATO_PREVIDENCIARIO"],
+        segurado=Segurado(nome="Segurado Avulso", data_nascimento="1965-04-23", sexo="M"),
+        vinculos=[
+            Vinculo(
+                sequencia=1,
+                empregador="EMPRESA DE TESTE",
+                tipo_filiado="EMPREGADO",
+                data_inicio="2010-01-01",
+                data_fim="2014-12-31",
+                natureza_registro="VINCULO",
+                confianca="ALTA",
+            )
+        ],
+        remuneracoes=[
+            Remuneracao(
+                sequencia_vinculo=1,
+                competencia="2010-01",
+                salario_contribuicao_centavos=150000,
+                valor_contribuicao_centavos=30000,
+                confianca="ALTA",
+            )
+        ],
+    )
+    original_cnis = desvincular_snapshot_cnis(montar_snapshot_calculo_cnis(parsed))
+    original_cnis["origem_extracao"] = "CNIS_PREVIA_SEM_CADASTRO"
+    profile = {
+        "data_nascimento": "1965-04-23",
+        "sexo": "M",
+        "der": None,
+        "dib": None,
+        "pbc_marco": "DER",
+        "pbc_data": None,
+        "tipo_beneficio": "NAO_INFORMADO",
+        "data_fato_gerador": None,
+    }
+    original_result = analisar_cliente(
+        db, None, "2026-12-01", modo_automatico=True,
+        snapshot_cnis=original_cnis, snapshot_segurado=profile,
+    )
+    original_study_snapshot = {
+        "formato_snapshot": 1,
+        "origem": "CNIS_PREVIA_SEM_CADASTRO",
+        "origem_extracao": "CNIS_PREVIA_SEM_CADASTRO",
+        "cliente_id": None,
+        "capturado_em": Database._now(),
+        "segurado": deepcopy(profile),
+        "vinculos": deepcopy(original_cnis["vinculos"]),
+        "remuneracoes": deepcopy(original_cnis["remuneracoes"]),
+        "documentos_atividade_especial": [],
+        "cnis_origem": {
+            "nome_arquivo": "cnis-sem-cadastro.pdf",
+            "sha256": parsed.sha256,
+            "paginas": parsed.paginas,
+        },
+    }
+    study_id = db.create_calculation_study(
+        titulo="Prévia CNIS sem cadastro",
+        cliente_id=None,
+        tipo_calculo="ESTUDO_AVULSO",
+        data_referencia="2026-12-01",
+        der=None,
+        versao_motor=VERSAO_MOTOR,
+        parametros={"origem": "CNIS_PDF", "sem_cadastro_de_cliente": True},
+        snapshot=original_study_snapshot,
+    )
+    current_study = db.get_calculation_study(study_id)
+    first_result = montar_snapshot_calculo(original_result)
+    first_result["id_estudo"] = study_id
+    first_result["hash_fotografia_entrada"] = current_study["snapshot_sha256"]
+    db.save_calculation_study_result(study_id, first_result, status="EM_ANALISE")
+
+    link_id = int(original_cnis["vinculos"][0]["id"])
+    scenario = criar_cenario_acerto(
+        original_cnis,
+        nome="Corrigir data inicial",
+        responsavel="Advogado responsável",
+        operacoes=[{
+            "acao": "CORRIGIR_DATA_INICIO_VINCULO",
+            "alvo_tipo": "VINCULO",
+            "alvo_id": link_id,
+            "valor": "2008-01-01",
+            "justificativa": "Simular período anterior informado pelo segurado.",
+        }],
+    )
+    hypothetical_cnis = aplicar_cenario_acerto(original_cnis, scenario)
+    hypothetical_snapshot = deepcopy(original_study_snapshot)
+    hypothetical_snapshot["vinculos"] = deepcopy(hypothetical_cnis["vinculos"])
+    hypothetical_snapshot["remuneracoes"] = deepcopy(hypothetical_cnis["remuneracoes"])
+    hypothetical_snapshot["cenario"] = deepcopy(hypothetical_cnis["cenario"])
+    hypothetical_snapshot["alteracoes"] = deepcopy(hypothetical_cnis["alteracoes"])
+    hypothetical_result = analisar_cliente(
+        db, None, "2026-12-01", modo_automatico=True,
+        snapshot_cnis=hypothetical_snapshot, snapshot_segurado=profile,
+    )
+    assert hypothetical_result["tempo_dias"] > original_result["tempo_dias"]
+
+    current_study = db.get_calculation_study(study_id)
+    hypothetical_hash = db.update_calculation_study_inputs(
+        study_id,
+        hypothetical_snapshot,
+        expected_sha256=current_study["snapshot_sha256"],
+        motivo="Hipótese de acerto do CNIS",
+    )
+    second_result = montar_snapshot_calculo(hypothetical_result)
+    second_result["id_estudo"] = study_id
+    second_result["hash_fotografia_entrada"] = hypothetical_hash
+    db.save_calculation_study_result(study_id, second_result, status="EM_ANALISE")
+
+    current_study = db.get_calculation_study(study_id)
+    restored_hash = db.update_calculation_study_inputs(
+        study_id,
+        deepcopy(original_study_snapshot),
+        expected_sha256=current_study["snapshot_sha256"],
+        motivo="Retorno à fotografia original do CNIS",
+    )
+    restored_result = montar_snapshot_calculo(original_result)
+    restored_result["id_estudo"] = study_id
+    restored_result["hash_fotografia_entrada"] = restored_hash
+    db.save_calculation_study_result(study_id, restored_result, status="EM_ANALISE")
+
+    versions = db.list_calculation_study_versions(study_id)
+    assert [item["numero_versao"] for item in versions] == [3, 2, 1]
+    assert all(item["integridade_ok"] for item in versions)
+    assert versions[0]["snapshot"]["vinculos"][0]["data_inicio"] == "2010-01-01"
+    assert versions[1]["snapshot"]["vinculos"][0]["data_inicio"] == "2008-01-01"
+    assert versions[2]["snapshot"]["vinculos"][0]["data_inicio"] == "2010-01-01"
+    final_study = db.get_calculation_study(study_id)
+    assert final_study["cliente_id"] is None
+    assert final_study["status"] == "EM_ANALISE"
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0] == before_clients
+        assert conn.execute("SELECT COUNT(*) FROM vinculos").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM remuneracoes").fetchone()[0] == 0
+
+
+def test_corrige_tipo_filiado_e_confirma_carencia_somente_na_hipotese(tmp_path: Path):
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+
+    db, client_id, link_id, _second_link_id, salary_id = _db_with_client(tmp_path)
+    snapshot = desvincular_snapshot_cnis(capturar_snapshot_cnis(db, client_id))
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Categoria e carência hipotéticas",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op("CORRIGIR_TIPO_FILIADO", "VINCULO", link_id, "FACULTATIVO"),
+            _op("CONFIRMAR_CARENCIA_REMUNERACAO", "REMUNERACAO", salary_id, True),
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+
+    assert hypothetical["vinculos"][0]["tipo_filiado"] == "FACULTATIVO"
+    salary = next(row for row in hypothetical["remuneracoes"] if row["id"] == salary_id)
+    assert salary["carencia_confirmada"] == 1
+    assert salary["status_validacao"] == "REVISADO"
+    assert all(change["situacao_prova"] == "REFERENCIA_INFORMADA" for change in hypothetical["alteracoes"])
+    with db.connection() as conn:
+        original_link = conn.execute("SELECT tipo_filiado FROM vinculos WHERE id=?", (link_id,)).fetchone()
+        original_salary = conn.execute("SELECT carencia_confirmada FROM remuneracoes WHERE id=?", (salary_id,)).fetchone()
+    assert original_link["tipo_filiado"] != "FACULTATIVO"
+    assert int(original_salary["carencia_confirmada"]) == 0
+
+
+def test_tipo_filiado_desconhecido_e_bloqueado_na_hipotese(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    with pytest.raises(ValueError, match="Tipo de filiado inválido"):
+        criar_cenario_acerto(
+            snapshot,
+            nome="Tipo inválido",
+            responsavel="Advogado responsável",
+            operacoes=[_op("CORRIGIR_TIPO_FILIADO", "VINCULO", link_id, "CATEGORIA INVENTADA")],
+        )

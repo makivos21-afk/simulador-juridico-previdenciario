@@ -9,6 +9,7 @@ apresentados como aptos a emitir RMI ou parecer definitivo.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import os
 import re
 import sqlite3
@@ -25,9 +26,12 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Optional
 
 from database import Database, SCHEMA_VERSION
-from leitor_cnis import CNISReaderError, read_cnis, save_to_database, montar_dados_pre_cadastro
+from leitor_cnis import CNISReaderError, read_cnis, save_to_database, montar_dados_pre_cadastro, montar_snapshot_calculo_cnis
 from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx, interpretar_indicador_cnis
-from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
+from cenarios_acerto_cnis import (
+    capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto,
+    desvincular_snapshot_cnis,
+)
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
 from motor_calculo import VERSAO_MOTOR, _years_days
@@ -649,6 +653,7 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "rmi_disponivel": bool(result.get("rmi_disponivel", False)),
         "avisos": list(result.get("avisos") or []),
         "indicadores_cnis_impacto": list(result.get("indicadores_cnis_impacto") or []),
+        "auditoria_cnis": list(result.get("auditoria_cnis") or []),
         "memoria_media_100": result.get("memoria_media_100") or {},
         "memoria_media_80": result.get("memoria_media_80") or {},
         "divisor_minimo_108": result.get("divisor_minimo_108") or {},
@@ -1798,7 +1803,17 @@ class PrevidenciarioApp:
 
     def _audit_selected_client_cnis(self) -> None:
         if not self.selected_client_id:
-            messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de auditar o CNIS.", parent=self.root)
+            pending = getattr(self, "pending_cnis_registration", None)
+            if pending:
+                active_result = pending.get("hypothetical_calculation") or pending.get("calculation") or {}
+                findings = list(active_result.get("auditoria_cnis") or [])
+                self._show_cnis_audit_window(findings)
+                return
+            messagebox.showwarning(
+                "Selecione um cliente ou analise um CNIS",
+                "Selecione um cliente ou use “Analisar CNIS sem cadastro” para consultar os problemas encontrados no PDF.",
+                parent=self.root,
+            )
             return
         try:
             findings = auditar_cnis_cliente(self.db, int(self.selected_client_id))
@@ -3649,8 +3664,18 @@ class PrevidenciarioApp:
             state="normal" if getattr(self, "pending_cnis_registration", None) else "disabled",
         )
         self.cnis_register_pending_button.pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text="Auditar CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text="Simular acerto CNIS", command=self._simulate_cnis_correction).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Problemas do CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Simular acerto CNIS e recalcular", command=self._simulate_cnis_correction).pack(side="left", padx=(8, 0))
+        pending_preview = getattr(self, "pending_cnis_registration", None)
+        self.cnis_reset_pending_button = None
+        if pending_preview:
+            self.cnis_reset_pending_button = ttk.Button(
+                toolbar,
+                text="Voltar ao CNIS original",
+                command=self._reset_pre_registration_cnis_corrections,
+                state="normal" if pending_preview.get("correction_operations") else "disabled",
+            )
+            self.cnis_reset_pending_button.pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Salvar versão", command=self._save_calculation_snapshot).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Histórico", command=self._show_calculation_history).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
@@ -3658,7 +3683,11 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Comparar cenários", command=self._compare_calculation_scenarios).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Projetar aposentadoria", command=self._project_retirement_scenarios).pack(side="left", padx=(8, 0))
         if getattr(self, "pending_cnis_registration", None):
-            tk.Label(toolbar, text="Prévia temporária do CNIS — pessoa ainda não cadastrada", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
+            tk.Label(
+                toolbar,
+                text=f"Estudo CNIS #{pending_preview.get('study_id')} — sem cadastro de cliente",
+                bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold"),
+            ).pack(side="left", padx=12)
         elif self.selected_client:
             tk.Label(toolbar, text=f"Cliente: {self.selected_client['nome']}", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
 
@@ -3709,8 +3738,9 @@ class PrevidenciarioApp:
         self.calc_rule_objects: dict[str, Any] = {}
         pending_preview = getattr(self, "pending_cnis_registration", None)
         if pending_preview:
+            active_result = pending_preview.get("hypothetical_calculation") or pending_preview["calculation"]
             self._render_calculation_result(
-                pending_preview["calculation"],
+                active_result,
                 client_id=None,
                 extra_warnings=pending_preview.get("warnings") or [],
             )
@@ -4632,8 +4662,378 @@ class PrevidenciarioApp:
         if versions and tree.get_children():
             first=tree.get_children()[0]; tree.selection_set(first); show_version()
 
+    def _simulate_pre_registration_cnis_correction(self) -> None:
+        """Acumula correções hipotéticas e recalcula o estudo CNIS sem cadastro."""
+        pending = getattr(self, "pending_cnis_registration", None)
+        if not pending:
+            messagebox.showinfo("Prévia indisponível", "Analise um CNIS antes de simular correções.", parent=self.root)
+            return
+
+        base_snapshot = pending["snapshot_cnis"]
+        existing_operations = list(pending.get("correction_operations") or [])
+        target_options = ["NOVO — adicionar registro hipotético"]
+        target_map = {target_options[0]: {"alvo_tipo": "NOVO", "alvo_id": None}}
+
+        for row in base_snapshot["vinculos"]:
+            label = (
+                f"VÍNCULO #{row['id']} — {row.get('empregador') or row.get('categoria') or 'Vínculo'} "
+                f"({formatar_data_br(row.get('data_inicio'), 'sem início')} a "
+                f"{formatar_data_br(row.get('data_fim'), 'em aberto')})"
+            )
+            target_options.append(label)
+            target_map[label] = {"alvo_tipo": "VINCULO", "alvo_id": int(row["id"])}
+        for row in base_snapshot["remuneracoes"]:
+            amount = (
+                "salário não identificado"
+                if row.get("salario_contribuicao_ausente")
+                else money(int(row.get("valor_centavos") or 0))
+            )
+            label = f"REMUNERAÇÃO #{row['id']} — {row.get('competencia') or 'sem competência'} ({amount})"
+            target_options.append(label)
+            target_map[label] = {"alvo_tipo": "REMUNERACAO", "alvo_id": int(row["id"])}
+
+        action_labels = {
+            "Adicionar vínculo hipotético informado pelo segurado": "INCLUIR_VINCULO_HIPOTETICO",
+            "Adicionar competência/salário hipotético": "INCLUIR_REMUNERACAO_HIPOTETICA",
+            "Excluir vínculo apenas da hipótese": "EXCLUIR_VINCULO_DO_CENARIO",
+            "Corrigir data inicial do vínculo": "CORRIGIR_DATA_INICIO_VINCULO",
+            "Corrigir data final do vínculo": "CORRIGIR_DATA_FIM_VINCULO",
+            "Corrigir categoria do vínculo": "CORRIGIR_CATEGORIA_VINCULO",
+            "Corrigir tipo de filiado (empregado/CI/facultativo etc.)": "CORRIGIR_TIPO_FILIADO",
+            "Corrigir grau de atividade especial (15/20/25)": "CORRIGIR_GRAU_ESPECIAL",
+            "Considerar vínculo revisado nesta hipótese": "REVISAR_VINCULO",
+            "Excluir remuneração apenas da hipótese": "EXCLUIR_REMUNERACAO_DO_CENARIO",
+            "Corrigir salário de contribuição": "CORRIGIR_VALOR_REMUNERACAO",
+            "Corrigir competência da remuneração": "CORRIGIR_COMPETENCIA_REMUNERACAO",
+            "Reassociar remuneração a outro vínculo": "REASSOCIAR_REMUNERACAO",
+            "Considerar remuneração revisada nesta hipótese": "REVISAR_REMUNERACAO",
+            "Confirmar carência da competência (hipótese)": "CONFIRMAR_CARENCIA_REMUNERACAO",
+            "Retirar indicador exato somente da hipótese": "REMOVER_INDICADOR_CNIS",
+        }
+        fields = [
+            {"key": "acao", "label": "O que deseja simular?", "type": "combo", "values": list(action_labels),
+             "hint": "A operação altera apenas o cenário, nunca o CNIS original."},
+            {"key": "alvo", "label": "Registro do CNIS", "type": "combo", "values": target_options,
+             "hint": "Para adicionar um registro novo, escolha a primeira opção."},
+            {"key": "valor", "label": "Novo valor / data / categoria / indicador",
+             "hint": "Data DD/MM/AAAA; salário em R$; competência AAAA-MM; grau 15/20/25."},
+            {"key": "nome", "label": "Nome do cenário", "default": "CNIS corrigido — hipótese do advogado"},
+            {"key": "responsavel", "label": "Responsável", "default": "Advogado responsável"},
+            {"key": "justificativa", "label": "Justificativa", "type": "text",
+             "hint": "Explique o que foi informado ou qual problema deseja simular."},
+            {"key": "fundamento", "label": "Fundamento normativo (opcional)", "type": "text"},
+            {"key": "prova", "label": "Prova / referência (opcional)", "type": "text",
+             "hint": "Não precisa anexar outro documento para esta prévia. Sem referência, ficará pendente de comprovação."},
+        ]
+        dialog = FormDialog(self.root, "Acerto hipotético — recalcular sem alterar o CNIS", fields)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+
+        values = dialog.result
+        action = action_labels.get(str(values.get("acao") or ""))
+        target = target_map.get(str(values.get("alvo") or ""))
+        if not action or not target:
+            messagebox.showerror("Dados incompletos", "Escolha a operação e o registro.", parent=self.root)
+            return
+
+        target_type = str(target["alvo_tipo"])
+        target_id = target.get("alvo_id")
+        add_target = action in {"INCLUIR_VINCULO_HIPOTETICO", "INCLUIR_REMUNERACAO_HIPOTETICA"}
+        if add_target and target_type != "NOVO":
+            messagebox.showerror("Registro incompatível", "Para adicionar, escolha a opção NOVO.", parent=self.root)
+            return
+        if not add_target:
+            required = {
+                "EXCLUIR_VINCULO_DO_CENARIO": "VINCULO",
+                "CORRIGIR_DATA_INICIO_VINCULO": "VINCULO",
+                "CORRIGIR_DATA_FIM_VINCULO": "VINCULO",
+                "CORRIGIR_CATEGORIA_VINCULO": "VINCULO",
+                "CORRIGIR_TIPO_FILIADO": "VINCULO",
+                "CORRIGIR_GRAU_ESPECIAL": "VINCULO",
+                "REVISAR_VINCULO": "VINCULO",
+                "EXCLUIR_REMUNERACAO_DO_CENARIO": "REMUNERACAO",
+                "CORRIGIR_VALOR_REMUNERACAO": "REMUNERACAO",
+                "CORRIGIR_COMPETENCIA_REMUNERACAO": "REMUNERACAO",
+                "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
+                "REVISAR_REMUNERACAO": "REMUNERACAO",
+                "CONFIRMAR_CARENCIA_REMUNERACAO": "REMUNERACAO",
+            }.get(action)
+            if required and target_type != required:
+                messagebox.showerror("Registro incompatível", "A operação não corresponde ao tipo do registro.", parent=self.root)
+                return
+
+        raw = str(values.get("valor") or "").strip()
+        try:
+            parsed_value: Any = raw or None
+            if action in {"CORRIGIR_DATA_INICIO_VINCULO", "CORRIGIR_DATA_FIM_VINCULO"}:
+                parsed_value = iso_date_or_none(raw, "Data do vínculo") if raw else None
+                if action == "CORRIGIR_DATA_INICIO_VINCULO" and not parsed_value:
+                    raise ValueError("Informe a data inicial.")
+            elif action == "CORRIGIR_VALOR_REMUNERACAO":
+                parsed_value = self.db.money_to_cents(raw)
+            elif action == "CORRIGIR_GRAU_ESPECIAL":
+                parsed_value = int(raw)
+            elif action == "REASSOCIAR_REMUNERACAO":
+                parsed_value = int(raw.replace("#", "").strip())
+            elif action == "CORRIGIR_COMPETENCIA_REMUNERACAO":
+                parsed_value = raw
+            elif action in {"CORRIGIR_CATEGORIA_VINCULO", "CORRIGIR_TIPO_FILIADO"}:
+                parsed_value = raw.upper()
+            elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
+                parsed_value = True
+            elif action == "REMOVER_INDICADOR_CNIS":
+                parsed_value = raw.upper()
+            elif action in {
+                "EXCLUIR_VINCULO_DO_CENARIO", "REVISAR_VINCULO",
+                "EXCLUIR_REMUNERACAO_DO_CENARIO", "REVISAR_REMUNERACAO",
+            }:
+                parsed_value = None
+            elif action == "INCLUIR_VINCULO_HIPOTETICO":
+                add_fields = [
+                    {"key": "descricao", "label": "Empregador / descrição do período"},
+                    {"key": "categoria", "label": "Categoria", "type": "combo",
+                     "values": ["COMUM", "RECOLHIMENTO", "ESPECIAL", "RURAL", "PCD", "MAGISTERIO"]},
+                    {"key": "data_inicio", "label": "Data inicial", "hint": "DD/MM/AAAA"},
+                    {"key": "data_fim", "label": "Data final (opcional)", "hint": "DD/MM/AAAA"},
+                    {"key": "tipo_filiado", "label": "Tipo de filiado (opcional)"},
+                    {"key": "especial_grau", "label": "Grau especial 15/20/25 (se especial)"},
+                ]
+                add_dialog = FormDialog(self.root, "Adicionar período hipotético", add_fields)
+                self.root.wait_window(add_dialog)
+                if not add_dialog.result:
+                    return
+                data_add = add_dialog.result
+                start_date = iso_date_or_none(str(data_add.get("data_inicio") or ""), "Data inicial", required=True)
+                end_date = iso_date_or_none(str(data_add.get("data_fim") or ""), "Data final")
+                grade_raw = str(data_add.get("especial_grau") or "").strip()
+                parsed_value = {
+                    "descricao": str(data_add.get("descricao") or "").strip() or "Período informado pelo segurado",
+                    "categoria": str(data_add.get("categoria") or "COMUM").upper(),
+                    "data_inicio": str(start_date),
+                    "data_fim": end_date,
+                    "tipo_filiado": str(data_add.get("tipo_filiado") or "").strip() or None,
+                    "especial_grau": int(grade_raw) if grade_raw else None,
+                }
+            elif action == "INCLUIR_REMUNERACAO_HIPOTETICA":
+                add_fields = [
+                    {"key": "competencia", "label": "Competência", "hint": "AAAA-MM"},
+                    {"key": "valor", "label": "Salário de contribuição", "hint": "R$ 1.500,00"},
+                    {"key": "vinculo_id", "label": "ID do vínculo (opcional)",
+                     "hint": "Use #1, #2 ou o ID negativo de vínculo hipotético já adicionado."},
+                ]
+                add_dialog = FormDialog(self.root, "Adicionar competência hipotética", add_fields)
+                self.root.wait_window(add_dialog)
+                if not add_dialog.result:
+                    return
+                data_add = add_dialog.result
+                month = str(data_add.get("competencia") or "").strip()
+                amount = self.db.money_to_cents(str(data_add.get("valor") or ""))
+                link_raw = str(data_add.get("vinculo_id") or "").strip().replace("#", "")
+                parsed_value = {
+                    "competencia": month,
+                    "valor_centavos": amount,
+                    "vinculo_id": int(link_raw) if link_raw else None,
+                }
+
+            operation = {
+                "acao": action,
+                "alvo_tipo": "NOVO" if add_target else target_type,
+                "alvo_id": None if add_target else target_id,
+                "valor": parsed_value,
+                "justificativa": values.get("justificativa") or "Hipótese preliminar informada pelo segurado para medir o impacto no cálculo.",
+                "fundamento_normativo": values.get("fundamento") or "",
+                "documento_prova": values.get("prova") or "",
+            }
+            operations = existing_operations + [operation]
+            scenario = criar_cenario_acerto(
+                base_snapshot,
+                nome=str(values.get("nome") or "CNIS corrigido — hipótese do advogado"),
+                responsavel=str(values.get("responsavel") or "Advogado responsável"),
+                operacoes=operations,
+                descricao="Cenário hipotético cumulativo; cada operação exige conferência profissional.",
+            )
+            hypothetical = aplicar_cenario_acerto(base_snapshot, scenario)
+            hypothetical["origem_extracao"] = "CNIS_PREVIA_SEM_CADASTRO"
+
+            hypothetical_snapshot = deepcopy(pending["study_snapshot_original"])
+            hypothetical_snapshot["vinculos"] = deepcopy(hypothetical["vinculos"])
+            hypothetical_snapshot["remuneracoes"] = deepcopy(hypothetical["remuneracoes"])
+            hypothetical_snapshot["documentos_atividade_especial"] = []
+            hypothetical_snapshot["origem_extracao"] = "CNIS_PREVIA_SEM_CADASTRO"
+            hypothetical_snapshot["cenario"] = deepcopy(hypothetical["cenario"])
+            hypothetical_snapshot["alteracoes"] = deepcopy(hypothetical["alteracoes"])
+
+            hypothetical_result = analisar_cliente(
+                self.db, None, pending["data_referencia"],
+                modo_automatico=True,
+                snapshot_cnis=hypothetical_snapshot,
+                snapshot_segurado=pending["snapshot_segurado"],
+            )
+
+            study_id = int(pending["study_id"])
+            current_study = self.db.get_calculation_study(study_id)
+            new_hash = self.db.update_calculation_study_inputs(
+                study_id, hypothetical_snapshot,
+                expected_sha256=str(current_study["snapshot_sha256"]),
+                motivo=f"Hipóteses de acerto CNIS — {len(operations)} operação(ões)",
+            )
+            result_snapshot = montar_snapshot_calculo(hypothetical_result)
+            result_snapshot["id_estudo"] = study_id
+            result_snapshot["hash_fotografia_entrada"] = new_hash
+            result_snapshot["natureza_resultado"] = "PREVIA_HIPOTETICA_CNIS"
+            self.db.save_calculation_study_result(study_id, result_snapshot, status="EM_ANALISE")
+        except (ValueError, LookupError, sqlite3.Error, TypeError, RuntimeError) as exc:
+            messagebox.showerror(
+                "Não foi possível recalcular a hipótese",
+                f"Nenhum dado do CNIS original foi alterado.\n\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        pending["correction_operations"] = deepcopy(operations)
+        pending["scenario"] = deepcopy(scenario)
+        pending["hypothetical_snapshot"] = deepcopy(hypothetical_snapshot)
+        pending["hypothetical_calculation"] = hypothetical_result
+        pending["study_snapshot"] = deepcopy(hypothetical_snapshot)
+        pending["study_snapshot_sha256"] = new_hash
+        if getattr(self, "cnis_reset_pending_button", None):
+            self.cnis_reset_pending_button.configure(state="normal")
+        extra = list(pending.get("warnings") or [])
+        extra.extend(hypothetical_result.get("avisos") or [])
+        extra.append(
+            "CENÁRIO HIPOTÉTICO DO ADVOGADO: o resultado usa as alterações informadas. "
+            "O CNIS original permanece preservado e as hipóteses não são fatos comprovados."
+        )
+        self._render_calculation_result(hypothetical_result, client_id=None, extra_warnings=extra)
+        self._show_pre_registration_cnis_comparison(pending["calculation"], hypothetical_result, scenario)
+
+    def _show_pre_registration_cnis_comparison(
+        self,
+        original_result: dict[str, Any],
+        hypothetical_result: dict[str, Any],
+        scenario: dict[str, Any],
+    ) -> None:
+        """Mostra o impacto das hipóteses no cálculo preliminar."""
+        window = tk.Toplevel(self.root)
+        window.title("CNIS original x CNIS hipoteticamente corrigido")
+        window.geometry("1020x700")
+        window.minsize(840, 540)
+        window.configure(bg=BG)
+        tk.Label(
+            window, text="Comparação — CNIS original x cenário ajustado",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(
+            window,
+            text="O cenário ajustado representa hipóteses do advogado. Não altera o PDF original, não cria cliente e não comprova o acerto.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=960, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=12)
+        frame.pack(fill="x", padx=18, pady=(0, 10))
+        headings = ["Indicador", "CNIS original", "Hipótese ajustada", "Diferença"]
+        for col, heading in enumerate(headings):
+            tk.Label(frame, text=heading, bg=PANEL, fg=MUTED, font=("Segoe UI", 8, "bold")).grid(
+                row=0, column=col, sticky="w", padx=6, pady=(0, 8)
+            )
+        frame.grid_columnconfigure((1, 2, 3), weight=1)
+        metrics = [
+            ("Tempo contado", original_result.get("tempo_anos_decimal", 0), hypothetical_result.get("tempo_anos_decimal", 0), "anos"),
+            ("Carência", original_result.get("carencia_meses", 0), hypothetical_result.get("carencia_meses", 0), "meses"),
+            ("Vínculos selecionados", original_result.get("vinculos_selecionados", 0), hypothetical_result.get("vinculos_selecionados", 0), ""),
+            ("Remunerações consideradas", original_result.get("remuneracoes_revisadas", 0), hypothetical_result.get("remuneracoes_revisadas", 0), ""),
+        ]
+        for row_index, (label, before, after, suffix) in enumerate(metrics, start=1):
+            a, b = Decimal(str(before or 0)), Decimal(str(after or 0))
+            before_text = f"{a:.2f}".replace(".", ",") if suffix == "anos" else str(int(a))
+            after_text = f"{b:.2f}".replace(".", ",") if suffix == "anos" else str(int(b))
+            delta = b - a
+            delta_text = (f"{delta:+.2f}".replace(".", ",") + " " + suffix) if suffix == "anos" else f"{int(delta):+d} {suffix}".strip()
+            for col, value in enumerate((label, before_text, after_text, delta_text)):
+                tk.Label(
+                    frame, text=value, bg=PANEL, fg=ACCENT if col == 3 else TEXT,
+                    font=("Segoe UI", 9, "bold" if col == 0 else "normal"),
+                ).grid(row=row_index, column=col, sticky="w", padx=6, pady=5)
+
+        original_rules = {r.regra for r in original_result.get("regras", []) if r.elegivel}
+        adjusted_rules = {r.regra for r in hypothetical_result.get("regras", []) if r.elegivel}
+        lines = [
+            f"Cenário: {scenario.get('nome')}",
+            f"Responsável: {scenario.get('responsavel')}",
+            "",
+            "ALTERAÇÕES SIMULADAS",
+        ]
+        for idx, op in enumerate(scenario.get("operacoes") or [], start=1):
+            lines.extend([
+                f"{idx}. {op.get('acao')}",
+                f"   Alvo: {op.get('alvo_tipo')} #{op.get('alvo_id') or 'novo'}",
+                f"   Valor aplicado: {json.dumps(op.get('valor'), ensure_ascii=False, default=str)}",
+                f"   Justificativa: {op.get('justificativa')}",
+                f"   Fundamento: {op.get('fundamento_normativo')}",
+                f"   Prova: {op.get('documento_prova')}",
+                f"   Situação da prova: {op.get('situacao_prova') or 'REFERENCIA_INFORMADA'}",
+            ])
+        lines.extend([
+            "",
+            "REGRAS COM REQUISITOS ATENDIDOS",
+            "Passaram a atender: " + (", ".join(sorted(adjusted_rules - original_rules)) or "nenhuma"),
+            "Deixaram de atender: " + (", ".join(sorted(original_rules - adjusted_rules)) or "nenhuma"),
+            "",
+            "RMI: continua indisponível/não homologada para uso profissional definitivo nesta versão.",
+            f"Hash do cenário: {scenario.get('hash_cenario')}",
+            "As hipóteses podem ser acumuladas, recalculadas ou descartadas voltando à fotografia original.",
+        ])
+        detail = tk.Text(window, height=20, wrap="word", bg=PANEL, fg=TEXT, relief="solid", bd=1, font=("Segoe UI", 9), padx=10, pady=8)
+        detail.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        detail.insert("1.0", "\n".join(lines))
+        detail.configure(state="disabled")
+        ttk.Button(window, text="Fechar", command=window.destroy).pack(anchor="e", padx=18, pady=(0, 16))
+
+    def _reset_pre_registration_cnis_corrections(self) -> None:
+        """Restaura a fotografia original do CNIS em nova versão do estudo."""
+        pending = getattr(self, "pending_cnis_registration", None)
+        if not pending or not pending.get("study_id"):
+            return
+        if not pending.get("correction_operations"):
+            messagebox.showinfo("CNIS original", "Não há hipóteses de acerto para desfazer.", parent=self.root)
+            return
+        try:
+            study_id = int(pending["study_id"])
+            current = self.db.get_calculation_study(study_id)
+            original_snapshot = deepcopy(pending["study_snapshot_original"])
+            new_hash = self.db.update_calculation_study_inputs(
+                study_id, original_snapshot,
+                expected_sha256=str(current["snapshot_sha256"]),
+                motivo="Retorno à fotografia original do CNIS",
+            )
+            result_snapshot = montar_snapshot_calculo(pending["calculation"])
+            result_snapshot["id_estudo"] = study_id
+            result_snapshot["hash_fotografia_entrada"] = new_hash
+            result_snapshot["natureza_resultado"] = "PREVIA_AUTOMATICA_CNIS_SEM_CADASTRO"
+            self.db.save_calculation_study_result(study_id, result_snapshot, status="EM_ANALISE")
+        except (ValueError, LookupError, sqlite3.Error, TypeError, RuntimeError) as exc:
+            messagebox.showerror(
+                "Não foi possível restaurar o CNIS original",
+                f"O estudo foi preservado e o CNIS original não foi alterado.\n\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        pending["study_snapshot"] = original_snapshot
+        pending["study_snapshot_sha256"] = new_hash
+        pending["correction_operations"] = []
+        pending["hypothetical_snapshot"] = None
+        pending["hypothetical_calculation"] = None
+        pending["scenario"] = None
+        self.show_calculos()
+
     def _simulate_cnis_correction(self) -> None:
         """Compara uma hipótese documentada sem alterar o CNIS nem o banco original."""
+        pending = getattr(self, "pending_cnis_registration", None)
+        if pending and not self.selected_client_id:
+            self._simulate_pre_registration_cnis_correction()
+            return
         if not self.selected_client_id or not self.selected_client:
             messagebox.showwarning(
                 "Selecione um cliente",
@@ -4680,6 +5080,7 @@ class PrevidenciarioApp:
             "Corrigir data inicial do vínculo": "CORRIGIR_DATA_INICIO_VINCULO",
             "Corrigir data final do vínculo": "CORRIGIR_DATA_FIM_VINCULO",
             "Corrigir categoria do vínculo": "CORRIGIR_CATEGORIA_VINCULO",
+            "Corrigir tipo de filiado": "CORRIGIR_TIPO_FILIADO",
             "Corrigir grau de atividade especial (15/20/25)": "CORRIGIR_GRAU_ESPECIAL",
             "Marcar vínculo como revisado nesta hipótese": "REVISAR_VINCULO",
             "Excluir remuneração somente neste cenário": "EXCLUIR_REMUNERACAO_DO_CENARIO",
@@ -4687,6 +5088,7 @@ class PrevidenciarioApp:
             "Corrigir competência da remuneração": "CORRIGIR_COMPETENCIA_REMUNERACAO",
             "Reassociar remuneração a outro vínculo": "REASSOCIAR_REMUNERACAO",
             "Marcar remuneração como revisada nesta hipótese": "REVISAR_REMUNERACAO",
+            "Confirmar carência da competência (hipótese)": "CONFIRMAR_CARENCIA_REMUNERACAO",
             "Retirar indicador exato somente neste cenário": "REMOVER_INDICADOR_CNIS",
         }
         fields = [
@@ -4744,6 +5146,7 @@ class PrevidenciarioApp:
             "CORRIGIR_DATA_INICIO_VINCULO": "VINCULO",
             "CORRIGIR_DATA_FIM_VINCULO": "VINCULO",
             "CORRIGIR_CATEGORIA_VINCULO": "VINCULO",
+            "CORRIGIR_TIPO_FILIADO": "VINCULO",
             "CORRIGIR_GRAU_ESPECIAL": "VINCULO",
             "REVISAR_VINCULO": "VINCULO",
             "EXCLUIR_REMUNERACAO_DO_CENARIO": "REMUNERACAO",
@@ -4751,6 +5154,7 @@ class PrevidenciarioApp:
             "CORRIGIR_COMPETENCIA_REMUNERACAO": "REMUNERACAO",
             "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
             "REVISAR_REMUNERACAO": "REMUNERACAO",
+            "CONFIRMAR_CARENCIA_REMUNERACAO": "REMUNERACAO",
         }
         required_target = action_target.get(action)
         if required_target and target_type != required_target:
@@ -4768,6 +5172,10 @@ class PrevidenciarioApp:
                 parsed_value = self.db.money_to_cents(raw_value)
             elif action == "CORRIGIR_GRAU_ESPECIAL":
                 parsed_value = int(raw_value)
+            elif action in {"CORRIGIR_CATEGORIA_VINCULO", "CORRIGIR_TIPO_FILIADO"}:
+                parsed_value = raw_value.upper()
+            elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
+                parsed_value = True
             elif action == "REASSOCIAR_REMUNERACAO":
                 parsed_value = int(raw_value.replace("#", "").strip())
             if action in {
@@ -5329,8 +5737,9 @@ class PrevidenciarioApp:
         if not self.selected_client_id:
             pending = getattr(self, "pending_cnis_registration", None)
             if pending:
+                displayed = pending.get("hypothetical_calculation") or pending["calculation"]
                 self._render_calculation_result(
-                    pending["calculation"],
+                    displayed,
                     client_id=None,
                     extra_warnings=pending.get("warnings") or [],
                 )
@@ -5505,10 +5914,10 @@ class PrevidenciarioApp:
 
 
     def _preview_cnis_before_registration(self) -> None:
-        """Calcula o CNIS em banco temporário, sem cadastrar ou persistir no banco principal."""
+        """Lê, audita e calcula o CNIS sem criar pessoa no cadastro de clientes."""
         path = filedialog.askopenfilename(
             parent=self.root,
-            title="Selecionar CNIS para análise antes do cadastro",
+            title="Selecionar CNIS para prévia, diagnóstico e planejamento",
             filetypes=[("PDF", "*.pdf"), ("Todos os arquivos", "*.*")],
         )
         if not path:
@@ -5516,93 +5925,179 @@ class PrevidenciarioApp:
         self.pending_cnis_registration = None
         if hasattr(self, "cnis_register_pending_button"):
             self.cnis_register_pending_button.configure(state="disabled")
+
+        created_study_id: Optional[int] = None
         try:
             parsed = read_cnis(path)
             suggestion = montar_dados_pre_cadastro(parsed)
             personal = dict(suggestion.get("dados_pessoais") or {})
-            initial = {
-                "nome": personal.get("nome_completo") or "",
-                "cpf": personal.get("cpf") or "",
-                "nit_pis_pasep": personal.get("pis_pasep") or "",
-                "data_nascimento": formatar_data_br(personal.get("data_nascimento"), ""),
-                "sexo": personal.get("sexo") or "NAO_INFORMADO",
-            }
             fields = [
-                {"key": "nome", "label": "Nome identificado no CNIS"},
-                {"key": "cpf", "label": "CPF identificado no CNIS", "hint": "Pode ser conferido agora e corrigido no cadastro definitivo."},
-                {"key": "nit_pis_pasep", "label": "PIS/PASEP/NIT"},
-                {"key": "data_nascimento", "label": "Data de nascimento", "hint": "Formato brasileiro DD/MM/AAAA."},
+                {
+                    "key": "data_nascimento",
+                    "label": "Data de nascimento",
+                    "hint": "Extraída do CNIS quando disponível. Se estiver ausente, informe aqui; não é necessário anexar CTPS ou outro documento para executar a prévia.",
+                },
                 {
                     "key": "sexo",
-                    "label": "Sexo para as regras previdenciárias",
+                    "label": "Sexo para avaliação das regras",
                     "type": "combo",
                     "values": ["M", "F", "NAO_INFORMADO"],
                     "default": "NAO_INFORMADO",
-                    "hint": "O motor precisa de M ou F para avaliar as regras dependentes de sexo. Confira o dado antes de continuar.",
+                    "hint": "O dado é usado nas regras que têm requisitos diferentes para homens e mulheres. Se não estiver no CNIS, informe para liberar a análise completa.",
+                },
+                {
+                    "key": "data_referencia",
+                    "label": "Data-base da prévia",
+                    "hint": "Data até a qual o CNIS será analisado (DD/MM/AAAA). Não significa DER protocolada.",
                 },
             ]
-            dialog = FormDialog(self.root, "Dados mínimos para a prévia do CNIS", fields, initial)
+            initial = {
+                "data_nascimento": formatar_data_br(personal.get("data_nascimento"), ""),
+                "sexo": personal.get("sexo") or "NAO_INFORMADO",
+                "data_referencia": date.today().strftime("%d/%m/%Y"),
+            }
+            dialog = FormDialog(
+                self.root,
+                "Dados mínimos para calcular somente com o CNIS",
+                fields,
+                initial,
+            )
             self.root.wait_window(dialog)
             if not dialog.result:
                 return
-            profile = dict(dialog.result)
+
             birth_iso = iso_date_or_none(
-                str(profile.get("data_nascimento") or ""),
+                str(dialog.result.get("data_nascimento") or ""),
                 "Data de nascimento",
                 required=True,
             )
-            sex = str(profile.get("sexo") or "").strip().upper()
+            sex = str(dialog.result.get("sexo") or "").strip().upper()
             if sex not in {"M", "F"}:
-                raise ValueError("Para calcular os requisitos previdenciários, informe o sexo como M ou F. O cadastro definitivo ainda poderá ser conferido depois.")
-
-            with tempfile.TemporaryDirectory(prefix="simprev_cnis_previa_") as temporary_dir:
-                preview_db = Database(Path(temporary_dir) / "previa.sqlite3")
-                # Copia o estado local de referência (tabelas legais e fatores importados)
-                # para ambiente descartável. Nada é gravado no banco principal.
-                with self.db.connection() as source_connection:
-                    target_connection = sqlite3.connect(str(preview_db.db_path), timeout=15.0)
-                    try:
-                        source_connection.backup(target_connection)
-                    finally:
-                        target_connection.close()
-
-                used_cpfs = {digits(client.get("cpf")) for client in preview_db.list_clients()}
-                temporary_cpf = next(
-                    (f"{number:011d}" for number in range(1, 1000000) if f"{number:011d}" not in used_cpfs),
-                    None,
+                raise ValueError(
+                    "Informe M ou F para calcular as regras previdenciárias dependentes do sexo. "
+                    "Não é necessário anexar outro documento."
                 )
-                if temporary_cpf is None:
-                    raise RuntimeError("Não foi possível reservar um identificador temporário para a prévia.")
-                preview_client_id = preview_db.add_client(
-                    nome=str(profile.get("nome") or "").strip() or "Segurado — prévia CNIS",
-                    cpf=temporary_cpf,
-                    nit_pis_pasep=str(profile.get("nit_pis_pasep") or "").strip() or None,
-                    data_nascimento=str(birth_iso),
-                    sexo=sex,
-                )
-                imported = save_to_database(parsed, preview_client_id, database=preview_db)
-                calculation = analisar_cliente(
-                    preview_db,
-                    preview_client_id,
-                    modo_automatico=True,
-                )
+            reference_iso = iso_date_or_none(
+                str(dialog.result.get("data_referencia") or ""),
+                "Data-base da prévia",
+                required=True,
+            )
+            assert reference_iso is not None
 
-            profile["data_nascimento"] = str(birth_iso)
-            profile["cpf"] = digits(profile.get("cpf"))
+            # Cria uma fotografia local e avulsa diretamente dos dados extraídos.
+            # Não cria cliente temporário, não copia o banco do escritório e não
+            # grava dados pessoais nas tabelas de clientes.
+            snapshot_cnis = desvincular_snapshot_cnis(
+                montar_snapshot_calculo_cnis(parsed)
+            )
+            snapshot_cnis["origem_extracao"] = "CNIS_PREVIA_SEM_CADASTRO"
+            snapshot_segurado = {
+                "data_nascimento": str(birth_iso),
+                "sexo": sex,
+                "der": None,
+                "dib": None,
+                "pbc_marco": "DER",
+                "pbc_data": None,
+                "tipo_beneficio": "NAO_INFORMADO",
+                "data_fato_gerador": None,
+            }
+            calculation = analisar_cliente(
+                self.db,
+                None,
+                str(reference_iso),
+                modo_automatico=True,
+                snapshot_cnis=snapshot_cnis,
+                snapshot_segurado=snapshot_segurado,
+            )
+
+            study_snapshot = {
+                "formato_snapshot": 1,
+                "origem": "CNIS_PREVIA_SEM_CADASTRO",
+                "cliente_id": None,
+                "capturado_em": Database._now(),
+                "segurado": deepcopy(snapshot_segurado),
+                "vinculos": deepcopy(snapshot_cnis["vinculos"]),
+                "remuneracoes": deepcopy(snapshot_cnis["remuneracoes"]),
+                "documentos_atividade_especial": [],
+                "cnis_origem": {
+                    "nome_arquivo": Path(path).name,
+                    "caminho_original": str(Path(path).expanduser().resolve()),
+                    "sha256": parsed.sha256,
+                    "paginas": parsed.paginas,
+                    "tipo_extrato": list(parsed.tipo_extrato or []),
+                    "versao_leitor": parsed.versao_leitor,
+                },
+            }
+            person_label = str(personal.get("nome_completo") or "Segurado sem cadastro").strip()
+            title = f"Prévia CNIS — {person_label} — {date.fromisoformat(reference_iso).strftime('%d/%m/%Y')}"
+            created_study_id = self.db.create_calculation_study(
+                titulo=title[:160],
+                cliente_id=None,
+                tipo_calculo="ESTUDO_AVULSO",
+                data_referencia=str(reference_iso),
+                der=None,
+                versao_motor=VERSAO_MOTOR,
+                parametros={
+                    "origem": "CNIS_PDF",
+                    "modo_analise_inicial": "AUTOMATICA_COM_REVISAO",
+                    "arquivo_cnis": Path(path).name,
+                    "hash_cnis": parsed.sha256,
+                    "paginas_cnis": parsed.paginas,
+                    "data_referencia": str(reference_iso),
+                    "sem_cadastro_de_cliente": True,
+                    "documentos_adicionais_exigidos_para_previa": [],
+                },
+                snapshot=study_snapshot,
+            )
+            study = self.db.get_calculation_study(created_study_id)
+            stored_result = montar_snapshot_calculo(calculation)
+            stored_result["id_estudo"] = created_study_id
+            stored_result["hash_fotografia_entrada"] = study["snapshot_sha256"]
+            stored_result["natureza_resultado"] = "PREVIA_AUTOMATICA_CNIS_SEM_CADASTRO"
+            self.db.save_calculation_study_result(
+                created_study_id,
+                stored_result,
+                status="EM_ANALISE",
+            )
+
             warnings = [
-                "PRÉVIA ANTES DO CADASTRO: o cálculo foi feito em banco SQLite temporário local, descartado ao concluir a análise.",
-                "Nenhum cliente, vínculo, remuneração ou PDF foi gravado no banco principal. O CNIS original não foi modificado nem enviado.",
-                "Os registros importados na prévia continuam sujeitos à confiança de extração e aos bloqueios de auditoria; revise o PDF original.",
-                f"Leitura temporária: {imported['vinculos_inseridos']} vínculo(s), {imported['remuneracoes_inseridas']} competência(s), {parsed.paginas} página(s).",
+                "PRÉVIA AUTOMÁTICA SOMENTE COM O CNIS: o sistema leu o PDF, estruturou vínculos e competências, aplicou os bloqueios conhecidos e calculou o cenário inicial.",
+                "Nenhuma pessoa ou cliente fictício foi criado. O estudo foi salvo como avulso, sem CPF/NIT no cadastro e sem alterar o CNIS original.",
+                "Não é necessário anexar CTPS, carnês, PPP ou outros documentos para executar esta primeira prévia. Dados ausentes ou duvidosos aparecem como pendências para o advogado avaliar.",
+                "A prévia utiliza registros de confiança suficiente e sem bloqueio conhecido. Registros não utilizados permanecem identificados na auditoria e não são inventados.",
+                f"CNIS analisado: {Path(path).name} | {parsed.paginas} página(s) | {len(snapshot_cnis['vinculos'])} vínculo(s) | {len(snapshot_cnis['remuneracoes'])} competência(s).",
+                f"Estudo avulso salvo: #{created_study_id}. As hipóteses posteriores serão guardadas em novas versões da fotografia, sem tocar no cadastro de clientes.",
             ]
+            if snapshot_cnis.get("vinculos_sem_data_inicial_ignorados_da_contagem"):
+                warnings.append(
+                    f"{snapshot_cnis['vinculos_sem_data_inicial_ignorados_da_contagem']} vínculo(s) sem data inicial não entraram na contagem; permanecem para conferência no CNIS original."
+                )
             warnings.extend(parsed.avisos[:8])
+            warnings.extend(calculation.get("avisos") or [])
+            profile = {
+                "nome": person_label,
+                "cpf": digits(personal.get("cpf")),
+                "nit_pis_pasep": personal.get("pis_pasep"),
+                "data_nascimento": str(birth_iso),
+                "sexo": sex,
+            }
             self.pending_cnis_registration = {
                 "result": parsed,
                 "suggestion": suggestion,
                 "personal": profile,
                 "calculation": calculation,
+                "snapshot_cnis": snapshot_cnis,
+                "snapshot_segurado": snapshot_segurado,
+                "study_snapshot": study_snapshot,
+                "study_snapshot_original": deepcopy(study_snapshot),
+                "study_snapshot_sha256": study["snapshot_sha256"],
+                "study_id": created_study_id,
+                "data_referencia": str(reference_iso),
+                "correction_operations": [],
+                "hypothetical_calculation": None,
                 "warnings": warnings,
             }
+            created_study_id = None  # O estudo foi concluído e deve ser preservado.
             if getattr(self, "current_view", None) != "calculos":
                 self.show_calculos()
             else:
@@ -5613,17 +6108,27 @@ class PrevidenciarioApp:
                     extra_warnings=warnings,
                 )
             messagebox.showinfo(
-                "Prévia CNIS calculada",
-                "A análise preliminar foi concluída sem cadastrar a pessoa no banco principal. "
-                "Confira os resultados e use “Cadastrar pessoa e importar CNIS” somente quando desejar gravar o cadastro.",
+                "Prévia CNIS concluída",
+                "O CNIS foi calculado sem cadastrar a pessoa e sem exigir outros documentos. "
+                f"Os problemas encontrados podem ser consultados na auditoria. O estudo avulso #{self.pending_cnis_registration['study_id']} foi salvo para o advogado simular correções e recalcular.",
                 parent=self.root,
             )
-        except (CNISReaderError, OSError, ValueError, sqlite3.Error, LookupError) as exc:
+        except (CNISReaderError, OSError, ValueError, sqlite3.Error, LookupError, TypeError) as exc:
+            if created_study_id is not None:
+                try:
+                    self.db.delete_calculation_study(created_study_id)
+                except Exception:
+                    pass
             messagebox.showerror("Não foi possível calcular o CNIS", str(exc), parent=self.root)
         except Exception as exc:
+            if created_study_id is not None:
+                try:
+                    self.db.delete_calculation_study(created_study_id)
+                except Exception:
+                    pass
             messagebox.showerror(
                 "Erro inesperado na prévia do CNIS",
-                f"A prévia não foi concluída. Nenhum cadastro definitivo foi criado.\n\n{type(exc).__name__}: {exc}",
+                f"A prévia não foi concluída. Nenhum cliente foi cadastrado.\n\n{type(exc).__name__}: {exc}",
                 parent=self.root,
             )
 

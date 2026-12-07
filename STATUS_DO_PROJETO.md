@@ -21,9 +21,21 @@ A aprovação do CI vale para os cenários automatizados. Ainda não significa h
 - Leitura de blocos tabulares lado a lado, associação posicional/contextual de indicadores e remontagem de códigos quebrados entre linhas.
 - Preservação de indicadores desconhecidos, registros ambíguos, ausência de salário legível, origem e referência à página; não inventar valor ou categoria.
 - Auditoria de estrutura, datas, sequências, associações, remunerações ausentes/conflitantes, concomitância e indicadores conhecidos; exportação CSV/XLSX.
-- Fluxo **Analisar CNIS sem cadastro**: lê o documento, prepara os dados e executa uma prévia preliminar em banco temporário derivado da base local. A prévia não cria cliente no banco principal. O cadastro/importação definitiva ocorre somente após ação explícita do usuário; a prévia pode ser cancelada.
+- Fluxo **Analisar CNIS sem cadastro** (versão da branch em validação): converte a extração diretamente em fotografia avulsa de cálculo. Não cria cliente temporário, não copia o banco inteiro do escritório e não grava vínculos/remunerações nas tabelas de cadastro. O estudo é salvo com hash e histórico próprios.
 - A prévia automática aceita registros com confiança ALTA ou MÉDIA quando não há bloqueio ou inconsistência impeditiva. Baixa confiança e pendências bloqueantes continuam fora dos cálculos.
 - Datas civis exibidas em **DD/MM/AAAA** nas telas e relatórios cobertos; competência mensal em **AAAA-MM**. A persistência usa ISO.
+
+### Fluxo CNIS → prévia → acerto hipotético — em validação
+
+- O CNIS é o ponto de partida; CTPS, carnês, PPP e outros documentos não são exigidos para a primeira prévia. Se nascimento/sexo não forem extraídos, o advogado informa esses dados mínimos na tela.
+- A extração alimenta uma fotografia avulsa e local. A prévia automática utiliza registros com confiança ALTA/MÉDIA e sem bloqueios conhecidos; o restante fica identificado como pendência e não é presumido.
+- O botão **Problemas do CNIS** consulta a auditoria da fotografia avulsa. O advogado pode adicionar vínculo/competência hipotética, corrigir data, categoria, grau especial, salário, competência, associação ou indicador, e marcar registros como revisados no cenário.
+- Prova documental não é obrigatória para simular a hipótese; quando não informada, o registro recebe a situação `SEM_DOCUMENTO_ANEXADO` e texto de pendência de comprovação.
+- O recálculo utiliza todas as operações acumuladas sobre a cópia do CNIS e mostra comparação com o cálculo original: tempo, carência, vínculos, remunerações e regras com requisitos identificados.
+- Cada novo conjunto de entradas cria uma versão imutável do estudo avulso, com SHA-256 e histórico. **Voltar ao CNIS original** cria uma nova versão restaurando as entradas originais; não reescreve as versões anteriores.
+- A pessoa só é cadastrada por ação separada. A importação posterior grava o documento e os registros originais; o cenário hipotético não é promovido automaticamente a fato comprovado.
+- Testes automatizados da etapa: **554 aprovados** na execução [47830201846](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47830201846). A validação Windows deste fluxo ainda está pendente na revisão desta branch.
+- A funcionalidade está em desenvolvimento e não faz parte da Release pública `v0.9.13-dev-ca67d00` até ser integrada e empacotada.
 
 ### Planejamento e projeção
 - Análise preliminar de idade, tempo, carência e regras urbanas gerais implementadas, com requisitos e pendências.

@@ -1596,6 +1596,141 @@ def montar_dados_pre_cadastro(result: CNISResult) -> dict[str, Any]:
     }
 
 
+def montar_snapshot_calculo_cnis(result: CNISResult) -> dict[str, Any]:
+    """Converte a extração do CNIS em fotografia avulsa, sem cadastrar pessoa.
+
+    Os IDs são locais à fotografia e servem somente para relacionar vínculos,
+    remunerações e hipóteses. Nenhum dado é inserido em clientes, vínculos ou
+    remunerações do banco do escritório.
+    """
+    if not isinstance(result, CNISResult):
+        raise TypeError("O resultado da leitura do CNIS é inválido.")
+
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    sequence_counts: dict[int, int] = {}
+    for item in result.vinculos:
+        if item.sequencia is not None:
+            sequence_counts[item.sequencia] = sequence_counts.get(item.sequencia, 0) + 1
+
+    links: list[dict[str, Any]] = []
+    sequence_to_link_id: dict[int, int] = {}
+    skipped_links_without_start = 0
+    for item in result.vinculos:
+        # Sem data inicial não existe período civil calculável. O dado original
+        # continua em CNISResult/texto bruto e é sinalizado na prévia.
+        if not item.data_inicio:
+            skipped_links_without_start += 1
+            continue
+        link_id = len(links) + 1
+        observations = {
+            "documento_cnis_id": 1,
+            "origem_documento": "CNIS_PREVIA_SEM_CADASTRO",
+            "sha256_documento": result.sha256,
+            "sequencia_cnis": item.sequencia,
+            "natureza_registro": item.natureza_registro,
+            "especie_beneficio": item.especie_beneficio,
+            "situacao_beneficio": item.situacao_beneficio,
+            "cargo_funcao": item.cargo_funcao,
+            "cbo": item.cbo,
+            "indicadores": list(item.indicadores or []),
+            "texto_original": item.texto_original,
+            "confianca_extracao": item.confianca,
+            "avisos_validacao": list(item.avisos_validacao or []),
+            "origem_ocr": bool(result.paginas_ocr),
+        }
+        links.append({
+            "id": link_id,
+            "cliente_id": None,
+            "categoria": "COMUM" if item.natureza_registro == "VINCULO" else item.natureza_registro,
+            "empregador": item.empregador,
+            "cnpj": item.codigo_empregador,
+            "nit_pis_pasep": item.nit,
+            "cargo_funcao": item.cargo_funcao,
+            "cbo": item.cbo,
+            "data_inicio": item.data_inicio,
+            "data_fim": item.data_fim,
+            "tipo_filiado": item.tipo_filiado,
+            "especie_beneficio": item.especie_beneficio,
+            "situacao_beneficio": item.situacao_beneficio,
+            "sequencia_cnis": item.sequencia,
+            "confianca_extracao": item.confianca,
+            "indicador_cnis": ", ".join(item.indicadores) if item.indicadores else None,
+            "incluir_calculo": 0,
+            "status_revisao": "PENDENTE_CONFERENCIA",
+            "observacoes": json.dumps(observations, ensure_ascii=False),
+            "especial_grau": None,
+            "especial_conversao_confirmada": 0,
+            "especial_reconhecimento_confirmado": 0,
+            "criado_em": now,
+            "atualizado_em": now,
+        })
+        if item.sequencia is not None and sequence_counts.get(item.sequencia) == 1:
+            sequence_to_link_id[item.sequencia] = link_id
+
+    salaries: list[dict[str, Any]] = []
+    skipped_salaries_negative = 0
+    for item in result.remuneracoes:
+        amount = item.salario_contribuicao_centavos
+        if amount is not None and amount < 0:
+            skipped_salaries_negative += 1
+            continue
+        observations = {
+            "documento_cnis_id": 1,
+            "origem_documento": "CNIS_PREVIA_SEM_CADASTRO",
+            "sha256_documento": result.sha256,
+            "sequencia_cnis": item.sequencia_vinculo,
+            "texto_original": item.texto_original,
+            "confianca_extracao": item.confianca,
+            "avisos_validacao": list(item.avisos_validacao or []),
+            "codigos_alerta_validacao": [
+                str(finding.get("codigo"))
+                for finding in result.inconsistencias
+                if finding.get("codigo")
+                and finding.get("sequencia_cnis") == item.sequencia_vinculo
+                and (
+                    not finding.get("competencia")
+                    or finding.get("competencia") == item.competencia
+                )
+            ],
+            "indicadores": list(item.indicadores or []),
+            "origem_ocr": bool(result.paginas_ocr),
+        }
+        salaries.append({
+            "id": len(salaries) + 1,
+            "cliente_id": None,
+            "vinculo_id": sequence_to_link_id.get(item.sequencia_vinculo),
+            "sequencia_cnis": item.sequencia_vinculo,
+            "competencia": item.competencia,
+            "valor_centavos": 0 if amount is None else int(amount),
+            "indicador_cnis": ", ".join(item.indicadores) if item.indicadores else None,
+            "origem": "CNIS_PDF_OCR" if result.paginas_ocr else "CNIS_PDF",
+            "status_validacao": "PENDENTE_CONFERENCIA",
+            "descartar": 0,
+            "salario_contribuicao_ausente": int(amount is None),
+            "carencia_confirmada": 0,
+            "observacoes": json.dumps(observations, ensure_ascii=False),
+            "data_pagamento": item.data_pagamento,
+            "valor_contribuicao_centavos": item.valor_contribuicao_centavos,
+            "tipo_lancamento": item.tipo_lancamento,
+            "criado_em": now,
+            "atualizado_em": now,
+        })
+
+    return {
+        "cliente_id": None,
+        "vinculos": links,
+        "remuneracoes": salaries,
+        "documentos_atividade_especial": [],
+        "origem_extracao": "CNIS_PREVIA_SEM_CADASTRO",
+        "hash_documento_origem": result.sha256,
+        "arquivo_origem": Path(result.arquivo).name,
+        "paginas_documento": result.paginas,
+        "versao_leitor": result.versao_leitor,
+        "vinculos_sem_data_inicial_ignorados_da_contagem": skipped_links_without_start,
+        "remuneracoes_negativas_ignoradas": skipped_salaries_negative,
+    }
+
+
 def read_cnis(pdf_path: str | Path) -> CNISResult:
     path = Path(pdf_path).expanduser().resolve()
     text, pages, extraction_warnings, ocr_pages, ocr_requested_pages, ocr_rejected = _extract_pdf_text_details(path)
