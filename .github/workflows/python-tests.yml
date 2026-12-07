@@ -39,11 +39,22 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Compile Python modules
-        working-directory: SimuladorPrevidenciario
-        run: |
-          python -m py_compile app.py catalogo_modulos.py database.py leitor_cnis.py motor_calculo.py diagnostico_regras.py integracao_calculos.py comparador_cenarios.py gerador_pdf.py restauracao_backup.py restaurar_backup.py importador_tabelas.py importador_tabua_ibge.py base_juridica.py bases_oficiais.py pacote_bases.py dados_historicos_oficiais.py atualizador_fatores_mps.py projecao_previdenciaria.py catalogo_indicadores_cnis.py cenarios_acerto_cnis.py
+      - name: Check dependency consistency
+        run: python -m pip check
 
-      - name: Run automated tests
+      - name: Compile every Python module and test
         working-directory: SimuladorPrevidenciario
-        run: python -m pytest -q
+        run: python -m compileall -q .
+
+      - name: Run automated tests with machine-readable report
+        working-directory: SimuladorPrevidenciario
+        run: python -m pytest -q --strict-config --strict-markers --junitxml=test-results.xml
+
+      - name: Preserve test report
+        if: always() && hashFiles('SimuladorPrevidenciario/test-results.xml') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-python-${{ github.run_number }}
+          path: SimuladorPrevidenciario/test-results.xml
+          if-no-files-found: error
+          retention-days: 7
