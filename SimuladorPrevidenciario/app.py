@@ -4802,6 +4802,7 @@ class PrevidenciarioApp:
             "Reassociar remuneração a outro vínculo": "REASSOCIAR_REMUNERACAO",
             "Considerar remuneração revisada nesta hipótese": "REVISAR_REMUNERACAO",
             "Confirmar carência da competência (hipótese)": "CONFIRMAR_CARENCIA_REMUNERACAO",
+            "Classificar plano de contribuição da competência (hipótese)": "CORRIGIR_PLANO_CONTRIBUICAO",
             "Retirar indicador exato somente da hipótese": "REMOVER_INDICADOR_CNIS",
         }
         fields = [
@@ -4852,6 +4853,7 @@ class PrevidenciarioApp:
                 "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
                 "REVISAR_REMUNERACAO": "REMUNERACAO",
                 "CONFIRMAR_CARENCIA_REMUNERACAO": "REMUNERACAO",
+                "CORRIGIR_PLANO_CONTRIBUICAO": "REMUNERACAO",
             }.get(action)
             if required and target_type != required:
                 messagebox.showerror("Registro incompatível", "A operação não corresponde ao tipo do registro.", parent=self.root)
@@ -4876,6 +4878,40 @@ class PrevidenciarioApp:
                 parsed_value = raw.upper()
             elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
                 parsed_value = True
+            elif action == "CORRIGIR_PLANO_CONTRIBUICAO":
+                plan_options = {
+                    "Empregado": "EMPREGADO",
+                    "Empregado doméstico": "EMPREGADO_DOMESTICO",
+                    "Trabalhador avulso": "TRABALHADOR_AVULSO",
+                    "Contribuinte individual — normal (20%)": "CONTRIBUINTE_INDIVIDUAL_20",
+                    "Contribuinte individual — simplificado (11%)": "CONTRIBUINTE_INDIVIDUAL_11",
+                    "Facultativo — normal (20%)": "FACULTATIVO_20",
+                    "Facultativo — simplificado (11%)": "FACULTATIVO_11",
+                    "Facultativo baixa renda (5%)": "FACULTATIVO_BAIXA_RENDA_5",
+                    "MEI (5%)": "MEI_5",
+                    "Segurado especial": "SEGURADO_ESPECIAL",
+                }
+                plan_dialog = FormDialog(
+                    self.root,
+                    "Classificar plano da competência — hipótese",
+                    [{
+                        "key": "plano",
+                        "label": "Enquadramento previdenciário informado",
+                        "type": "combo",
+                        "values": list(plan_options),
+                        "hint": (
+                            "Selecione somente após conferir a categoria e o código de recolhimento. "
+                            "A escolha altera apenas a hipótese e não comprova pagamento nem enquadramento administrativo."
+                        ),
+                    }],
+                )
+                self.root.wait_window(plan_dialog)
+                if not plan_dialog.result:
+                    return
+                selected_label = str(plan_dialog.result.get("plano") or "")
+                if selected_label not in plan_options:
+                    raise ValueError("Selecione um plano de contribuição válido.")
+                parsed_value = plan_options[selected_label]
             elif action == "REMOVER_INDICADOR_CNIS":
                 parsed_value = raw.upper()
             elif action in {
@@ -5034,6 +5070,9 @@ class PrevidenciarioApp:
         )
         self._render_calculation_result(hypothetical_result, client_id=None, extra_warnings=extra)
         self._show_pre_registration_cnis_comparison(pending["calculation"], hypothetical_result, scenario)
+        self._show_cnis_analysis_workspace(
+            pending["result"], hypothetical_result, hypothetical_snapshot
+        )
 
     def _show_pre_registration_cnis_comparison(
         self,
@@ -6685,7 +6724,7 @@ class PrevidenciarioApp:
         ttk.Button(
             below_actions,
             text="Abrir correções hipotéticas do CNIS",
-            command=self._simulate_pre_registration_cnis_correction,
+            command=lambda: (window.destroy(), self._simulate_pre_registration_cnis_correction()),
         ).pack(side="left")
         tk.Label(
             below_actions,
