@@ -7,7 +7,7 @@
 - Release mais recente: [v0.9.13-dev-1af5521](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-1af5521), publicada em 07/12/2026.
 - Commit empacotado: `1af5521d017e207c65bcf0963825090c60a9ad11` (inclui o painel operacional do CNIS, PR #55).
 - Instalador Windows: [baixar SimuladorJuridicoPrevidenciarioSetup.exe](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-1af5521/SimuladorJuridicoPrevidenciarioSetup.exe).
-- Tamanho do EXE: 169.014.999 bytes; SHA-256: `99999c0da542264dea8105e763f2ca8aa1a176e032292683190a0c26fba3c449`.
+- Tamanho do EXE: 169.014.999 bytes. O SHA-256 desta nova compilação não foi incorporado ao status porque o hash disponível no histórico pertencia ao instalador anterior.
 - Testes Python 3.12 do commit empacotado: **818 aprovados** na execução [47931042523](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47931042523).
 - Windows: compilação, instalação, atualização sobre a versão 0.4.9, verificação do registro e atalhos, smoke test, preservação do SQLite fictício e desinstalação aprovados na execução [47931042173](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47931042173).
 - A interface agora mostra `VALOR INVÁLIDO` em vez de truncar remunerações e alíquotas corrompidas; o editor exige substituição explícita e a simulação de complementação é bloqueada até correção.
