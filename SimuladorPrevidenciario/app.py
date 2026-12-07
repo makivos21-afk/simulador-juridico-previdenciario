@@ -6721,14 +6721,18 @@ class PrevidenciarioApp:
         link_by_id = {str(item.get("id")): item for item in links_rows}
         indicator_rows = analysis["indicadores"]
 
-        def indicator_detail(item: dict[str, Any]) -> str:
+        def indicator_metadata(item: dict[str, Any]) -> dict[str, Any]:
             code = str(item.get("indicador") or "")
             link = link_by_id.get(str(item.get("vinculo_id"))) or {}
-            metadata = interpretar_indicador_cnis(
+            return interpretar_indicador_cnis(
                 code,
                 competencia=item.get("competencia"),
                 categoria=link.get("tipo_filiado"),
-            )
+            ) or {}
+
+        def indicator_detail(item: dict[str, Any]) -> str:
+            code = str(item.get("indicador") or "")
+            metadata = indicator_metadata(item)
             body = [
                 f"Indicador: {code}",
                 f"Origem: {item.get('origem_registro') or '—'}  •  Vínculo: {item.get('vinculo') or '—'}",
@@ -6754,15 +6758,20 @@ class PrevidenciarioApp:
         build_table_tab(
             "Indicadores",
             [
-                ("code", "Código", 180), ("origin", "Origem", 155),
-                ("sequence", "Seq. CNIS", 85), ("employer", "Vínculo / empregador", 260),
-                ("competence", "Competência", 100), ("link", "ID vínculo", 75),
+                ("code", "Indicador", 125), ("origin", "Origem", 90),
+                ("sequence", "Seq.", 65), ("employer", "Vínculo / empregador", 210),
+                ("competence", "Competência", 90), ("link", "ID", 70),
+                ("description", "Significado", 245), ("effect", "Efeito preliminar", 165),
             ],
             indicator_rows,
             lambda item: (
                 item.get("indicador") or "—", item.get("origem_registro") or "—",
                 item.get("sequencia_cnis") or "—", item.get("vinculo") or "—",
                 item.get("competencia") or "—", item.get("vinculo_id") or "—",
+                indicator_metadata(item).get("titulo")
+                or indicator_metadata(item).get("descricao_oficial")
+                or "Descrição não catalogada",
+                indicator_metadata(item).get("efeito_preliminar") or "Conferir legenda",
             ),
             indicator_detail,
             lambda _item: "problem",
@@ -6856,11 +6865,13 @@ class PrevidenciarioApp:
                 f"Diferença de base até o mínimo: {text_money(item.get('diferenca_base_centavos'))}",
                 f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
                 f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
-                f"Situação: {item.get('status')}",
+                f"Situação: {item.get('situacao_legivel') or item.get('status')}",
+                f"O que fazer agora: {item.get('providencia_sugerida') or 'Confira a categoria e os dados da competência.'}",
+                f"Código interno de validação: {item.get('status')}",
                 "",
                 str(item.get("explicacao") or ""),
                 "",
-                "A diferença de base não é o valor da guia. A estimativa de complemento é apenas para as categorias com enquadramento identificado, não inclui juros/multa e não substitui o cálculo oficial no Meu INSS/GPS.",
+                "A diferença de base não é o valor da guia. A estimativa principal não inclui juros/multa, não otimiza excedentes/agrupamentos e não substitui o cálculo oficial do Meu INSS/GPS.",
             ]
             if item.get("achados_impeditivos"):
                 body.extend(["", "Pendências que impedem a estimativa: " + "; ".join(item["achados_impeditivos"])])
@@ -6885,7 +6896,7 @@ class PrevidenciarioApp:
                 ("competence", "Competência", 100), ("total", "Salário consolidado", 145),
                 ("minimum", "Mínimo oficial", 135), ("gap", "Diferença de base", 140),
                 ("rate", "Alíquota", 80), ("estimated", "Complemento estimado", 160),
-                ("status", "Situação / enquadramento", 235),
+                ("status", "Situação / próximo passo", 270),
             ],
             below_rows,
             lambda item: (
@@ -6895,7 +6906,7 @@ class PrevidenciarioApp:
                 text_money(item.get("diferenca_base_centavos")),
                 (str(item.get("aliquota_complementacao_percentual")) + "%") if item.get("aliquota_complementacao_percentual") else "—",
                 text_money(item.get("complementacao_estimada_centavos")),
-                item.get("status") or "—",
+                item.get("situacao_legivel") or item.get("status") or "—",
             ),
             below_detail,
             lambda item: (
@@ -6967,12 +6978,25 @@ class PrevidenciarioApp:
 
         footer = tk.Frame(window, bg=BG)
         footer.pack(fill="x", padx=18, pady=(0, 12))
-        ttk.Button(
-            footer,
-            text="Recalcular após correções",
-            command=lambda: (window.destroy(), self._simulate_pre_registration_cnis_correction()),
-        ).pack(side="left")
+        if cadastro_cliente_id is None:
+            ttk.Button(
+                footer,
+                text="Recalcular após correções",
+                command=lambda: (window.destroy(), self._simulate_pre_registration_cnis_correction()),
+            ).pack(side="left")
+        else:
+            ttk.Button(
+                footer,
+                text="Atualizar análise",
+                command=lambda: (
+                    window.destroy(),
+                    self._show_selected_client_cnis_analysis(int(cadastro_cliente_id)),
+                ),
+            ).pack(side="left")
         ttk.Button(footer, text="Fechar painel", command=window.destroy).pack(side="right")
+
+        # Abre diretamente a área que mostra diferenças do mínimo e providências.
+        notebook.select(below_tab)
 
     def _complete_registration_from_cnis_preview(self) -> None:
         """Grava o cadastro e o CNIS somente após a prévia ser conferida pelo usuário."""
