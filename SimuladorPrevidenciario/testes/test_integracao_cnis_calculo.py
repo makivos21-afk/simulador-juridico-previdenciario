@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 
 from database import Database
 from integracao_calculos import analisar_cliente
@@ -1346,3 +1347,64 @@ def test_integracao_bloqueia_centavos_fracionarios_sem_bloquear_tempo_do_vinculo
     assert result["carencia_meses"] == 0
     assert result["carencia_tem_pendencias"] is True
     assert any("valor inválido em centavos" in aviso for aviso in result["avisos"])
+
+
+def test_integracao_nao_trunca_salario_minimo_ou_teto_oficial_fracionario(tmp_path: Path) -> None:
+    db = Database(tmp_path / "bases-oficiais-centavos-invalidos.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Cliente com bases oficiais corrompidas",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2020-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2020-01-01', '2020-12-01',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        for competence in ("2020-01", "2020-12"):
+            conn.execute(
+                """INSERT INTO remuneracoes
+                   (cliente_id, vinculo_id, competencia, valor_centavos,
+                    status_validacao, descartar, salario_contribuicao_ausente,
+                    criado_em, atualizado_em)
+                   VALUES (?, ?, ?, 200000, 'REVISADO', 0, 0, ?, ?)""",
+                (client_id, link_id, competence, now, now),
+            )
+
+    raw = sqlite3.connect(str(db.db_path))
+    try:
+        raw.execute("PRAGMA foreign_keys = OFF")
+        for competence in ("2020-01", "2020-12"):
+            raw.execute(
+                """INSERT INTO salario_minimo
+                   (competencia, valor_centavos, conjunto_id, fonte_id)
+                   VALUES (?, 103900.5, 1, 1)""",
+                (competence,),
+            )
+            raw.execute(
+                """INSERT INTO teto_rgps
+                   (competencia, valor_centavos, conjunto_id, fonte_id)
+                   VALUES (?, 610600.5, 1, 1)""",
+                (competence,),
+            )
+        raw.commit()
+    finally:
+        raw.close()
+
+    result = analisar_cliente(db, client_id, data_referencia="2020-12-01")
+
+    assert result["salarios_minimos_oficiais_invalidos"] == 2
+    assert result["tetos_oficiais_invalidos"] == 2
+    assert result["carencia_tem_pendencias"] is True
+    assert any("tabela local de salário mínimo" in aviso for aviso in result["avisos"])
+    assert any("tabela local de teto RGPS" in aviso for aviso in result["avisos"])
+    assert result["memoria_media_100"]["status"] == "BLOQUEADA"
