@@ -1613,8 +1613,11 @@ def analisar_cliente(
         else:
             salary_amount_cents = _centavos_inteiros_nao_negativos(raw_salary_amount)
         if row_salary_id in invalid_salary_amount_ids or salary_amount_cents is None:
+            if row.get("descartar"):
+                excluded_salaries += 1
+                continue
             invalid_salary_values += 1
-            if modo_automatico and not row.get("descartar") and _json_observation(row).get("documento_cnis_id"):
+            if modo_automatico and _json_observation(row).get("documento_cnis_id"):
                 automatic_salaries_blocked += 1
             continue
 
