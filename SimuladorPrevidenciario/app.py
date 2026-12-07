@@ -179,7 +179,10 @@ def digits(value: Optional[str]) -> str:
 def money(cents: Optional[int]) -> str:
     if cents is None:
         return "—"
-    value = int(cents) / 100
+    validated = _ui_centavos_inteiros_nao_negativos(cents)
+    if validated is None:
+        return "VALOR INVÁLIDO"
+    value = validated / 100
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 def _ui_centavos_inteiros_nao_negativos(value: Any) -> Optional[int]:
