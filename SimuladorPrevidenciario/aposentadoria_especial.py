@@ -85,7 +85,13 @@ def _validar_grau_especial(value: Any) -> int:
 
 def _coagir_periodo(item: PeriodoEspecial | dict[str, Any]) -> PeriodoEspecial:
     if isinstance(item, PeriodoEspecial):
-        period = item
+        period = PeriodoEspecial(
+            inicio=item.inicio,
+            fim=item.fim,
+            grau=_validar_grau_especial(item.grau),
+            reconhecido=item.reconhecido,
+            origem=item.origem,
+        )
     elif isinstance(item, dict):
         raw_grade = item.get("grau")
         if raw_grade is None:
