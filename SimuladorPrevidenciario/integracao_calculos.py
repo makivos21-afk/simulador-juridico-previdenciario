@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 import json
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from database import Database, PBC_DATAS_LEGAIS
@@ -996,6 +996,23 @@ def _summarize_cnis_indicator_impact(
     return result
 
 
+def _centavos_inteiros_nao_negativos(value: Any) -> int | None:
+    """Valida centavos sem truncar frações, booleanos ou valores não finitos."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if (
+        not parsed.is_finite()
+        or parsed < 0
+        or parsed != parsed.to_integral_value()
+    ):
+        return None
+    return int(parsed)
+
+
 def _cnis_sequence(row: dict[str, Any]) -> int | None:
     """Obtém a sequência CNIS estruturada; usa o JSON histórico como fallback."""
     value = row.get("sequencia_cnis")
@@ -1297,10 +1314,16 @@ def analisar_cliente(
     }
     audit_blocked_link_ids: set[int] = set()
     audit_blocked_salary_ids: set[int] = set()
+    invalid_salary_amount_ids: set[int] = set()
     audit_blocked_sequences: set[int] = set()
     audit_blocked_salary_competences: set[tuple[int, str]] = set()
     audit_blocked_salary_sequence_competences: set[tuple[int, str]] = set()
     for finding in cnis_audit:
+        if (
+            finding.get("codigo") == "REMUNERACAO_VALOR_INVALIDO"
+            and finding.get("remuneracao_id") is not None
+        ):
+            invalid_salary_amount_ids.add(int(finding["remuneracao_id"]))
         if not _audit_finding_blocks_preview(finding):
             continue
         finding_code = str(finding.get("codigo") or "")
@@ -1577,10 +1600,27 @@ def analisar_cliente(
     pending_salaries = 0
     excluded_salaries = 0
     missing_salary_values = 0
+    invalid_salary_values = 0
     automatic_salaries_included = 0
     automatic_salaries_blocked = 0
     salaries_outside_link_period = 0
     for row in all_salaries:
+        row_salary_id = int(row.get("id") or 0)
+        salary_missing_flag = bool(row.get("salario_contribuicao_ausente"))
+        raw_salary_amount = row.get("valor_centavos")
+        if raw_salary_amount is None and salary_missing_flag:
+            salary_amount_cents = 0
+        else:
+            salary_amount_cents = _centavos_inteiros_nao_negativos(raw_salary_amount)
+        if row_salary_id in invalid_salary_amount_ids or salary_amount_cents is None:
+            if row.get("descartar"):
+                excluded_salaries += 1
+                continue
+            invalid_salary_values += 1
+            if modo_automatico and _json_observation(row).get("documento_cnis_id"):
+                automatic_salaries_blocked += 1
+            continue
+
         salary_link_id = int(row["vinculo_id"]) if row.get("vinculo_id") is not None else None
         salary_sequence = _cnis_sequence(row)
         salary_competence = str(row.get("competencia") or "")
@@ -1670,10 +1710,7 @@ def analisar_cliente(
 
         # Conta a ausência mesmo quando o registro ainda está pendente de revisão.
         # A marcação REVISADO, por si só, nunca transforma salário ausente em zero válido.
-        salary_missing = (
-            bool(row.get("salario_contribuicao_ausente"))
-            or int(row.get("valor_centavos") or 0) <= 0
-        )
+        salary_missing = salary_missing_flag or salary_amount_cents <= 0
         if salary_missing:
             missing_salary_values += 1
         if row.get("status_validacao") != "REVISADO" and not is_auto_salary:
@@ -1693,7 +1730,7 @@ def analisar_cliente(
         )
         salaries.append(Salario(
             competencia=row["competencia"],
-            valor_centavos=int(row["valor_centavos"]),
+            valor_centavos=salary_amount_cents,
             indice_correcao=correction_factors.get(row["competencia"]),
             descartar=False,
             valido=True,
@@ -1716,6 +1753,11 @@ def analisar_cliente(
         warnings.append(f"{excluded_salaries} competência(s) marcadas E foram excluídas da prévia.")
     if missing_salary_values:
         warnings.append(f"{missing_salary_values} competência(s) sem salário de contribuição identificado não foram usadas na carência ou média.")
+    if invalid_salary_values:
+        warnings.append(
+            f"{invalid_salary_values} remuneração(ões) com valor inválido em centavos foram preservadas, "
+            "mas bloqueadas para impedir truncamento e alteração silenciosa do cálculo."
+        )
     if not salaries:
         warnings.append("Nenhuma remuneração revisada e com salário de contribuição identificado está disponível para a prévia de carência.")
     if modo_automatico:
@@ -1867,7 +1909,7 @@ def analisar_cliente(
     carencia_has_pending = bool(
         pending_links or invalid_periods or pending_salaries
         or automatic_salaries_blocked or automatic_links_blocked
-        or missing_salary_values or salaries_outside_link_period
+        or missing_salary_values or invalid_salary_values or salaries_outside_link_period
         or carencia_category_pending or carencia_gap_findings
         or carencia_vinculos_sem_remuneracoes or tempo_has_pending
     )
@@ -2184,6 +2226,7 @@ def analisar_cliente(
         "vinculos_cnis_bloqueados": automatic_links_blocked,
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
+        "remuneracoes_valor_invalido": invalid_salary_values,
         "carencia_tem_pendencias": carencia_has_pending,
         "tempo_tem_pendencias_documentais": tempo_documentos_tem_pendencias,
         "carencia_competencias_pendentes_categoria": carencia_category_pending,
