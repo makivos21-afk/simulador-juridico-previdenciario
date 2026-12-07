@@ -101,7 +101,7 @@ def _validar_tabela_monetaria(value: Any, label: str) -> dict[str, int]:
     normalized: dict[str, int] = {}
     for raw_competence, raw_amount in value.items():
         competence = str(raw_competence)
-        if not re.fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", competence):
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competence):
             raise ValueError(f"{label} contém competência inválida: {competence}.")
         normalized[competence] = _inteiro_monetario_positivo(
             raw_amount, f"{label} da competência {competence}"
@@ -111,7 +111,7 @@ def _validar_tabela_monetaria(value: Any, label: str) -> dict[str, int]:
 
 def _validar_competencia(value: Any) -> str:
     competence = str(value or "")
-    if not re.fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", competence):
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competence):
         raise ValueError(f"Competência salarial inválida: {competence}.")
     return competence
 
