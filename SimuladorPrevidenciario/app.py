@@ -6504,6 +6504,7 @@ class PrevidenciarioApp:
         card_data = [
             ("Vínculos", str(summary["quantidade_vinculos"]), "períodos e fontes"),
             ("Competências", str(summary["quantidade_competencias"]), "registros encontrados"),
+            ("Meses sem lançamento", str(summary.get("quantidade_lacunas_remuneracao", 0)), "lacunas documentais em vínculos encerrados"),
             ("Indicadores", str(summary["quantidade_indicadores"]), "siglas para conferir"),
             ("Com diferença ao mínimo", str(confirmed_below_minimum), "somente meses com salário legível e base oficial"),
             ("Diferença de base", money(summary["soma_diferencas_base_centavos"]), "valor que falta na base salarial, não é guia"),
