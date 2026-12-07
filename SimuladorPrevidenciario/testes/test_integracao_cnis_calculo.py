@@ -1407,4 +1407,4 @@ def test_integracao_nao_trunca_salario_minimo_ou_teto_oficial_fracionario(tmp_pa
     assert result["carencia_tem_pendencias"] is True
     assert any("tabela local de salário mínimo" in aviso for aviso in result["avisos"])
     assert any("tabela local de teto RGPS" in aviso for aviso in result["avisos"])
-    assert result["memoria_media"]["status"] == "BLOQUEADA"
+    assert result["memoria_media_100"]["status"] == "BLOQUEADA"
