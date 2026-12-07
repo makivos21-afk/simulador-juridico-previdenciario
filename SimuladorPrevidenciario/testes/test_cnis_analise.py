@@ -330,3 +330,25 @@ def test_ci_prestador_empresa_concomitante_com_outro_plano_exige_conferencia():
     assert row["status"] == "CONFIRMAR_CONCOMITANCIA"
     assert row["aliquota_complementacao_percentual"] is None
     assert row["complementacao_estimada_centavos"] is None
+
+
+
+def test_ci_prestador_empresa_anterior_a_ec103_mantem_rota_gps_especifica():
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary(
+            "2018-10",
+            90000,
+            categoria_contribuicao="CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+            plano_contribuicao="CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+        )],
+        {"2018-10": 95400},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "REGULARIZACAO_ESPECIFICA_CI_EMPRESA"
+    assert row["diferenca_base_centavos"] == 5400
+    assert row["aliquota_complementacao_percentual"] is None
+    assert row["complementacao_estimada_centavos"] is None
+    assert "GPS" in row["explicacao"]
+    assert "EC 103/2019" not in row["explicacao"]
