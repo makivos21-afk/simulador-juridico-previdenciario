@@ -6622,6 +6622,18 @@ class PrevidenciarioApp:
         def text_money(value: Any) -> str:
             return money(value) if value is not None else "—"
 
+        def salary_amount_text(item: dict[str, Any]) -> str:
+            if item.get("salario_valor_invalido"):
+                return "VALOR INVÁLIDO"
+            if item.get("salario_ausente"):
+                return "SALÁRIO AUSENTE"
+            return text_money(item.get("salario_cents_validado"))
+
+        def contribution_amount_text(item: dict[str, Any]) -> str:
+            if item.get("contribuicao_valor_invalido"):
+                return "VALOR INVÁLIDO"
+            return text_money(item.get("contribuicao_cents_validada"))
+
         def row_observations(item: dict[str, Any]) -> dict[str, Any]:
             raw = item.get("observacoes")
             if isinstance(raw, dict):
@@ -6763,8 +6775,9 @@ class PrevidenciarioApp:
             return "\n".join([
                 f"Competência: {item.get('competencia') or '—'}  •  Sequência: {item.get('sequencia_cnis') or '—'}",
                 f"Empregador/vínculo: {item.get('empregador') or '—'}  •  Categoria: {item.get('categoria') or '—'}",
-                f"Salário de contribuição: {text_money(item.get('salario_cents_validado'))}",
-                f"Valor de contribuição informado: {text_money(item.get('contribuicao_cents_validada'))}",
+                f"Data do pagamento: {formatar_data_br(item.get('data_pagamento'), 'não informada')}",
+                f"Salário de contribuição: {salary_amount_text(item)}",
+                f"Valor de contribuição informado: {contribution_amount_text(item)}",
                 f"Indicadores: {', '.join(item.get('indicadores_lista') or []) or 'nenhum'}",
                 f"Confiança: {item.get('confianca_extracao') or 'não classificada'}  •  Status: {item.get('status_validacao') or 'pendente de conferência'}",
                 f"Observações: {', '.join(row_observations(item).get('avisos_validacao') or []) or '—'}",
@@ -6776,6 +6789,7 @@ class PrevidenciarioApp:
             "Salários e contribuições",
             [
                 ("competence", "Competência", 100), ("sequence", "Seq.", 55),
+                ("paid_date", "Pagamento", 95),
                 ("employer", "Vínculo / empregador", 240), ("category", "Categoria", 140),
                 ("salary", "Salário de contribuição", 150), ("paid", "Contribuição paga", 140),
                 ("type", "Tipo de lançamento", 125), ("confidence", "Confiança", 100),
@@ -6784,15 +6798,19 @@ class PrevidenciarioApp:
             salary_rows,
             lambda item: (
                 item.get("competencia") or "—", item.get("sequencia_cnis") or "—",
+                formatar_data_br(item.get("data_pagamento")),
                 item.get("empregador") or "—", item.get("categoria") or "—",
-                text_money(item.get("salario_cents_validado")),
-                text_money(item.get("contribuicao_cents_validada")),
+                salary_amount_text(item),
+                contribution_amount_text(item),
                 item.get("tipo_lancamento") or "—",
                 item.get("confianca_extracao") or "—",
                 ", ".join(item.get("indicadores_lista") or []) or "—",
             ),
             salary_detail,
-            lambda item: "problem" if item.get("salario_cents_validado") is None else "",
+            lambda item: (
+                "block" if item.get("salario_valor_invalido") or item.get("contribuicao_valor_invalido")
+                else "problem" if item.get("salario_ausente") else ""
+            ),
             "Nenhuma competência de salário/contribuição foi extraída.",
         )
         if cadastro_cliente_id is not None:
