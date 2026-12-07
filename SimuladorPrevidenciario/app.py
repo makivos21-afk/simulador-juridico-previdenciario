@@ -6878,7 +6878,7 @@ class PrevidenciarioApp:
                 f"Diferença de base até o mínimo: {text_money(item.get('diferenca_base_centavos'))}",
                 f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
                 f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
-                f"Situação: {item.get('status')}",
+                f"Situação: {item.get('status_label') or item.get('status')}",
                 "",
                 str(item.get("explicacao") or ""),
                 "",
@@ -6916,7 +6916,7 @@ class PrevidenciarioApp:
                 text_money(item.get("diferenca_base_centavos")),
                 (str(item.get("aliquota_complementacao_percentual")) + "%") if item.get("aliquota_complementacao_percentual") else "—",
                 text_money(item.get("complementacao_estimada_centavos")),
-                item.get("status") or "—",
+                item.get("status_label") or item.get("status") or "—",
             ),
             below_detail,
             lambda item: (
