@@ -1,12 +1,17 @@
 # Estado atual do projeto — 0.9.13-dev
 
-**Atualização: 06/12/2026.**
+**Atualização: 07/12/2026.**
 
 ## Versão publicada
-- Release: [v0.9.13-dev-de51014](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-de51014).
-- Commit principal integrado: `73409b1ffdb00b1a5d535f23c730376b3c866cbe`.
-- Release atual: [v0.9.13-dev-73409b1](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-73409b1), publicada em 06/12/2026 com schema 16 e o módulo autônomo de aposentadoria especial.
-- O pacote passou pela compilação e pelo smoke test automatizado de instalação/desinstalação. A validação não é homologação jurídica/matemática nem substitui teste manual visual em Windows limpo.
+
+- Release mais recente: [v0.9.13-dev-ca67d00](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ca67d00), publicada em 06/12/2026.
+- Commit integrado: `ca67d000cf7a9e82a55131f2da94cac991a9d56c`.
+- Instalador Windows: [baixar SimuladorJuridicoPrevidenciarioSetup.exe](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-ca67d00/SimuladorJuridicoPrevidenciarioSetup.exe).
+- Tamanho do EXE: 168.980.244 bytes; SHA-256: `e9b486381ad26d2e26303df4036d0136f9b5a052ff2ef74c78282c7764aab0fa`.
+- Testes Python 3.12: **549 aprovados** na execução [47702052021](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47702052021).
+- Windows: compilação, instalação, atualização sobre uma versão anterior e desinstalação com preservação dos dados aprovadas na execução [47702052068](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47702052068).
+
+A aprovação do CI vale para os cenários automatizados. Ainda não significa homologação jurídica/matemática de todas as regras nem teste visual manual completo em diferentes computadores Windows.
 
 ## Funcionalidades atualmente integradas
 
@@ -39,8 +44,8 @@
 
 | Verificação | Resultado | Execução |
 |---|---|---|
-| Suíte Python 3.12 do commit integrado | **493 aprovados** | [47676067674](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067674) |
-| Build Windows e teste de instalação/desinstalação da versão atual | **Aprovado** | [47676067605](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47676067605) |
+| Suíte Python 3.12 do commit integrado | **549 aprovados** | [47702052021](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47702052021) |
+| Build Windows, atualização, instalação e desinstalação da versão atual | **Aprovado** | [47702052068](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47702052068) |
 
 Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores, pré-cadastro, normalização de datas, projeções de 5/11/20%, motor de cálculo, bases, backup e restauração. A suíte não prova, por si só, a correção de todos os cenários previdenciários.
 
@@ -116,16 +121,24 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 
 
 
-## Auditoria integral de cálculos, CNIS e bloqueios — iniciada em 06/12/2026
+## Auditoria integral de cálculos, CNIS e bloqueios — integrada em 06/12/2026
 
-- PR [#39 — auditoria de regras, cálculos, CNIS, projeções e bloqueios](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/39) está aberta na branch `audit/full-previdenciario-20261206`; não está integrada à `main` nem à Release publicada.
-- Corrigida a padronização de anos RGPS para 365 dias, com cálculo da pontuação por idade e tempo em dias. A aplicação conserva datas ISO no banco e apresenta datas civis DD/MM/AAAA nas telas cobertas.
-- Corrigido o direito adquirido para filiados até 24/07/1991 com uso da tabela progressiva do art. 142 no ano em que os requisitos são completados em conjunto. Sem histórico anual suficiente, mantém pendência.
-- Pendências de salários e vínculos bloqueados do CNIS agora chegam ao indicador de carência da prévia e da projeção. Vínculo anterior bloqueado permanece como evidência de histórico e impede confirmação automática de uma primeira filiação posterior.
-- Possíveis remunerações duplicadas são bloqueadas por competência na prévia automática sem excluir o período de vínculo. Registros que o profissional já marcou para descarte deixam de participar dos alertas de duplicidade e dos somatórios da auditoria.
-- Otimizador de descarte: margem conservadora de 31 dias por competência, agrupamento de concomitantes e preservação das escolhas manuais; sem margem comprovada, não sugere descarte.
-- Tema 1.499/STF: o texto do motor passou a registrar a suspensão nacional dos processos determinada em 19/11/2026, sem tratá-la como julgamento do mérito nem presumir o divisor aplicável ao cálculo administrativo.
-- O catálogo foi alinhado ao estado real: aposentadoria especial autônoma é **PARCIAL** (motor preliminar disponível); gestão probatória integral de PPP/LTCAT e RMI seguem sem homologação.
-- A suíte do commit de auditoria em validação contém testes de regressão para os pontos acima. O status do último CI e do instalador deve ser verificado no PR antes de integrar ou distribuir.
-- **Limites mantidos:** RMI profissional definitiva ainda não homologada; atividade rural/híbrida, professor, PcD, incapacidade, pensão, BPC, revisão, atrasados, valor da causa e complementação/indenização permanecem planejados ou parciais conforme o catálogo. OCR não substitui conferência do CNIS original; dados não legíveis não são inferidos.
+- PR [#39 — auditoria integral: corrigir CNIS, carência, cálculos e bloqueios](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/39) foi integrada à `main` em 06/12/2026.
+- Commit da integração: `ca67d000cf7a9e82a55131f2da94cac991a9d56c`.
+- A suíte passou de 529 testes aprovados e 10 falhas na etapa inicial da auditoria para **549 testes aprovados**, após as correções e regressões.
+- As correções incluíram: limites históricos conforme a DER solicitada; proteção contra presumir tempo pós-Reforma sem remuneração válida e categoria conhecida; propagação de pendências de vínculos e salários para tempo, carência, diagnóstico e projeção; bloqueio de competências com duplicidade/conflito; exclusão de salários descartados dos somatórios; tratamento de vínculos sem remuneração; e bloqueio conservador de conversão especial quando há sobreposição de graus diferentes.
+- O instalador Windows da integração foi publicado na Release [v0.9.13-dev-ca67d00](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ca67d00).
 
+## Pendências críticas para padrão profissional
+
+1. **RMI:** continua bloqueada como cálculo profissional definitivo. Faltam homologação jurídica e matemática de todas as modalidades, bases completas por competência e referência, fator previdenciário, marco do PBC, coeficientes, concomitância e arredondamentos.
+2. **Art. 29-C:** regra histórica de pontos/afastamento do fator previdenciário ainda não está implementada de forma autônoma e homologada.
+3. **Novembro de 2019:** o tratamento do marco da Reforma precisa de casos oficiais de referência para evitar dupla contagem entre tempo diário até 12/11 e competência mensal de 11/2019. Não alterar essa fronteira sem homologação.
+4. **Contribuições individuais/facultativas:** categoria, recolhimento, complementação, agrupamento, competências abaixo do mínimo e carência exigem revisão específica; nem todo recolhimento é automaticamente válido para todo fim.
+5. **Benefícios especiais:** reconhecimento de atividade especial, rural/híbrida, professor, PcD, incapacidade, pensão e BPC não estão todos implementados como motores completos de concessão e RMI.
+6. **Interface:** os testes automatizados cobrem funções e fluxos simulados, mas ainda é necessário executar homologação visual/manual sistemática em Windows limpo, com diferentes escalas de tela e fluxos completos.
+7. **Distribuição:** o executável não tem assinatura digital Authenticode; o Windows pode exibir aviso de editor não reconhecido.
+
+## Critério de liberação
+
+Uma versão só deve ser distribuída quando a suíte completa e a compilação passarem, o instalador for testado em instalação/atualização/desinstalação, os dados locais forem preservados, e cada funcionalidade anunciada tiver casos de referência e revisão própria. Teste aprovado não autoriza anunciar uma modalidade não homologada como pronta. O objetivo é eliminar falhas conhecidas e reduzir regressões; nenhum processo sério garante matematicamente ausência absoluta de defeitos.

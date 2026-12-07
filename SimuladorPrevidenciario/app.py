@@ -24,7 +24,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Optional
 
-from database import Database
+from database import Database, SCHEMA_VERSION
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database, montar_dados_pre_cadastro
 from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx, interpretar_indicador_cnis
 from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
@@ -6376,7 +6376,98 @@ class PrevidenciarioApp:
         self.root.mainloop()
 
 
-def main() -> int:
+def run_startup_self_test(database: Optional[Database] = None) -> dict[str, Any]:
+    """Valida o banco, o esquema e a base jurídica em ambiente isolado.
+
+    Este modo é usado pelo teste do executável empacotado. Não abre a interface,
+    não cria clientes e não acessa documentos de usuários.
+    """
+    db = database or Database()
+    db.initialize(seed=True)
+    initialize_base_juridica(db)
+
+    with db.connection() as conn:
+        integrity_rows = [str(row[0]) for row in conn.execute("PRAGMA quick_check").fetchall()]
+        foreign_key_violations = [
+            {
+                "tabela": str(row["table"]),
+                "linha": int(row["rowid"]) if row["rowid"] is not None else None,
+                "tabela_referenciada": str(row["parent"]),
+            }
+            for row in conn.execute("PRAGMA foreign_key_check").fetchall()
+        ]
+        tables = {
+            str(row["name"])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        schema_row = conn.execute(
+            "SELECT valor FROM app_meta WHERE chave='schema_version'"
+        ).fetchone() if "app_meta" in tables else None
+        schema_version = int(schema_row["valor"]) if schema_row else None
+        required_tables = {
+            "clientes",
+            "vinculos",
+            "remuneracoes",
+            "estudos_calculo",
+            "fontes_dados",
+            "normas_previdenciarias",
+            "regras_previdenciarias",
+            "jurisprudencia_previdenciaria",
+        }
+        missing_tables = sorted(required_tables - tables)
+        legal_counts = {}
+        for table in (
+            "fontes_dados",
+            "normas_previdenciarias",
+            "regras_previdenciarias",
+            "jurisprudencia_previdenciaria",
+        ):
+            if table in tables:
+                legal_counts[table] = int(
+                    conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                )
+
+    integrity_ok = integrity_rows == ["ok"]
+    legal_catalog_ok = (
+        legal_counts.get("fontes_dados", 0) > 0
+        and legal_counts.get("normas_previdenciarias", 0) > 0
+        and legal_counts.get("regras_previdenciarias", 0) > 0
+        and legal_counts.get("jurisprudencia_previdenciaria", 0) > 0
+    )
+    ok = (
+        integrity_ok
+        and not foreign_key_violations
+        and schema_version == SCHEMA_VERSION
+        and not missing_tables
+        and legal_catalog_ok
+    )
+    return {
+        "ok": ok,
+        "schema_version": schema_version,
+        "schema_version_esperado": SCHEMA_VERSION,
+        "integridade_sqlite": integrity_rows,
+        "violacoes_chaves_estrangeiras": foreign_key_violations,
+        "tabelas_ausentes": missing_tables,
+        "contagens_base_juridica": legal_counts,
+    }
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments == ["--self-test"]:
+        try:
+            report = run_startup_self_test()
+            if sys.stdout is not None:
+                print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+            return 0 if report["ok"] else 2
+        except Exception as exc:
+            # Em builds --windowed stdout/stderr podem ser None.
+            if sys.stderr is not None:
+                print(f"Autoteste de inicialização falhou: {type(exc).__name__}", file=sys.stderr)
+            return 1
+
     try:
         app = PrevidenciarioApp()
         app.run()
@@ -6385,7 +6476,8 @@ def main() -> int:
         try:
             messagebox.showerror("Falha ao iniciar", f"O aplicativo não conseguiu iniciar.\n\n{type(exc).__name__}: {exc}")
         except Exception:
-            print(f"Falha ao iniciar: {type(exc).__name__}: {exc}")
+            if sys.stderr is not None:
+                print(f"Falha ao iniciar: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
 
 
