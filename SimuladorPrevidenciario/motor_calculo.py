@@ -420,11 +420,16 @@ def analisar_tempo_contribuicao(
     competencias_pendentes: list[dict[str, str]] = []
     for competencia in sorted(competencias_candidatas):
         total = totais_por_competencia.get(competencia, 0)
-        minimo = salario_minimo_por_competencia.get(competencia)
+        minimo_bruto = salario_minimo_por_competencia.get(competencia)
+        minimo = _positive_integer_value(minimo_bruto)
         categorias_pendentes_mes = sorted(categorias_nao_confirmadas.get(competencia, set()))
         if minimo is None:
-            motivo = "salário mínimo oficial da competência não cadastrado"
-        elif total >= int(minimo):
+            motivo = (
+                "salário mínimo oficial da competência não cadastrado"
+                if minimo_bruto is None
+                else "salário mínimo oficial da competência inválido (não é inteiro positivo em centavos)"
+            )
+        elif total >= minimo:
             competencias_validas.append(competencia)
             continue
         elif categorias_pendentes_mes:
@@ -436,7 +441,7 @@ def analisar_tempo_contribuicao(
             motivo = "não há remuneração positiva revisada para a competência"
         else:
             motivo = (
-                f"somatório salarial abaixo do mínimo ({total} < {int(minimo)} centavos); "
+                f"somatório salarial abaixo do mínimo ({total} < {minimo} centavos); "
                 "analisar complementação, agrupamento ou utilização"
             )
         competencias_pendentes.append({
@@ -585,11 +590,17 @@ def analisar_carencia_meses(
 
     meses_validos = set(elegiveis_sem_minimo) | set(legado_pre_reforma)
     for competencia, total_centavos in totais_por_competencia.items():
-        minimo = salario_minimo_por_competencia.get(competencia)
+        minimo_bruto = salario_minimo_por_competencia.get(competencia)
+        minimo = _positive_integer_value(minimo_bruto)
         if competencia > competencia_pre_reforma:
-            if minimo is None or total_centavos < int(minimo):
-                if minimo is None:
+            if minimo is None or total_centavos < minimo:
+                if minimo_bruto is None:
                     pendente(competencia, "salário mínimo oficial da competência não cadastrado")
+                elif minimo is None:
+                    pendente(
+                        competencia,
+                        "salário mínimo oficial da competência inválido (não é inteiro positivo em centavos)",
+                    )
                 else:
                     pendente(competencia, "somatório mensal abaixo do salário mínimo")
                 continue
@@ -600,9 +611,14 @@ def analisar_carencia_meses(
             continue
         else:
             # CI/facultativo exigem o mínimo mesmo nas competências antigas (§ 9º).
-            if minimo is None or total_centavos < int(minimo):
-                if minimo is None:
+            if minimo is None or total_centavos < minimo:
+                if minimo_bruto is None:
                     pendente(competencia, "salário mínimo oficial da competência não cadastrado")
+                elif minimo is None:
+                    pendente(
+                        competencia,
+                        "salário mínimo oficial da competência inválido (não é inteiro positivo em centavos)",
+                    )
                 else:
                     pendente(competencia, "contribuição de CI/facultativo abaixo do mínimo")
                 continue
@@ -637,12 +653,25 @@ def somar_salarios_concomitantes(
     """Soma remunerações por competência e limita ao teto informado para o mês."""
     totais: dict[str, int] = {}
     for competencia, valor in lancamentos:
-        totais[competencia] = totais.get(competencia, 0) + max(0, int(valor))
+        valor_validado = _nonnegative_integer_value(valor)
+        if valor_validado is None:
+            raise ValueError(
+                f"Remuneração da competência {competencia} deve ser um inteiro não negativo em centavos."
+            )
+        totais[competencia] = totais.get(competencia, 0) + valor_validado
     tetos = teto_por_competencia or {}
-    return {
-        competencia: min(valor, int(tetos[competencia])) if competencia in tetos else valor
-        for competencia, valor in totais.items()
-    }
+    resultado: dict[str, int] = {}
+    for competencia, valor in totais.items():
+        if competencia not in tetos:
+            resultado[competencia] = valor
+            continue
+        teto = _positive_integer_value(tetos[competencia])
+        if teto is None:
+            raise ValueError(
+                f"Teto RGPS da competência {competencia} deve ser um inteiro positivo em centavos."
+            )
+        resultado[competencia] = min(valor, teto)
+    return resultado
 
 
 def fim_mes_anterior(data_iso: str) -> str:
@@ -660,6 +689,19 @@ def _positive_integer_value(value: Any) -> Optional[int]:
     except (InvalidOperation, TypeError, ValueError):
         return None
     if not parsed.is_finite() or parsed <= 0 or parsed != parsed.to_integral_value():
+        return None
+    return int(parsed)
+
+
+def _nonnegative_integer_value(value: Any) -> Optional[int]:
+    """Valida centavos inteiros não negativos sem truncar frações ou aceitar bool."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value():
         return None
     return int(parsed)
 
@@ -2100,15 +2142,15 @@ def otimizar_descarte(
             elif len({value for value in factors}) > 1:
                 raise ValueError(f"Fatores de correção divergentes na competência concomitante {competence}.")
 
-            ceiling = ceilings.get(competence)
-            if ceiling is None or isinstance(ceiling, bool) or int(ceiling) <= 0:
+            ceiling = _positive_integer_value(ceilings.get(competence))
+            if ceiling is None:
                 missing_ceilings.append(competence)
 
         if competence >= "2019-11":
-            minimum = minimums.get(competence)
-            if minimum is None or isinstance(minimum, bool) or int(minimum) <= 0:
+            minimum = _positive_integer_value(minimums.get(competence))
+            if minimum is None:
                 missing_minimums.append(competence)
-            elif sum(int(item.valor_centavos) for item in items) < int(minimum):
+            elif sum(int(item.valor_centavos) for item in items) < minimum:
                 below_minimum.append(competence)
 
     if missing_factors or missing_ceilings or missing_minimums or below_minimum:
