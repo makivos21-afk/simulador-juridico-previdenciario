@@ -5632,8 +5632,8 @@ class PrevidenciarioApp:
             messagebox.showwarning(
                 "Bases oficiais ausentes",
                 (
-                    f"Não há { ' e '.join(missing_bases) } oficial(is) cadastrado(s) "
-                    f"para {reference_competence}. A projeção foi interrompida; "
+                    f"Faltam as seguintes bases oficiais para {reference_competence}: "
+                    f"{' e '.join(missing_bases)}. A projeção foi interrompida; "
                     "nenhum valor presumido será usado. Atualize as bases oficiais "
                     "e tente novamente."
                 ),
