@@ -6057,7 +6057,7 @@ class PrevidenciarioApp:
             profile = {
                 "nome": person_label,
                 "cpf": digits(personal.get("cpf")),
-                "nit_pis_pasep": personal.get("pis_pis_pasep") or personal.get("pis_pasep"),
+                "nit_pis_pasep": personal.get("pis_pasep"),
                 "data_nascimento": str(birth_iso),
                 "sexo": sex,
             }
