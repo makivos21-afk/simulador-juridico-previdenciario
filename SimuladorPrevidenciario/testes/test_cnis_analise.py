@@ -187,3 +187,45 @@ def test_mei_extraido_nao_recebe_formula_padrao_de_contribuinte_individual():
     row = result["abaixo_minimo"][0]
     assert row["status"] == "REGULARIZACAO_ESPECIFICA"
     assert row["complementacao_estimada_centavos"] is None
+
+
+def test_salario_descartado_da_media_continua_na_consolidacao_do_minimo():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", 90000, descartar=1)],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["total_salario_centavos"] == 90000
+    assert row["diferenca_base_centavos"] == 14500
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+
+
+def test_salario_ausente_nao_presume_falta_da_competencia_inteira():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", None)],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "SALARIO_NAO_IDENTIFICADO"
+    assert row["diferenca_base_centavos"] is None
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_registro_sem_salario_concomitante_bloqueia_estimativa_do_mes():
+    result = analisar_cnis(
+        [_link(1, "EMPREGADO", "Empresa A"), _link(2, "EMPREGADO", "Empresa B")],
+        [
+            _salary("2020-03", 60000, 1),
+            _salary("2020-03", None, 2),
+        ],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "CONFERENCIA_OBRIGATORIA"
+    assert row["diferenca_base_centavos"] is None
+    assert row["complementacao_estimada_centavos"] is None
