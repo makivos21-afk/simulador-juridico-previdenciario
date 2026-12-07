@@ -837,6 +837,8 @@ def gerar_relatorio_previdenciario(database: Database, client_id: int, destino: 
             "Auditoria documental parcial de competências — "
             f"{historical_audit.get('competencias_com_remuneracao_revisada_positiva', 0)} "
             "competência(s) com remuneração positiva e revisão registrada; "
+            f"{historical_audit.get('registros_valor_centavos_invalidos', 0)} "
+            "registro(s) com valor em centavos inválido; "
             f"{historical_audit.get('competencias_com_registro_pendente', 0)} "
             "competência(s) com lançamentos pendentes; "
             f"{historical_audit.get('competencias_concomitantes', 0)} "
