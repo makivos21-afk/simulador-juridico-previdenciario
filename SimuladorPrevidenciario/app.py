@@ -6642,7 +6642,7 @@ class PrevidenciarioApp:
             ])
 
         links_rows = analysis["vinculos"]
-        build_table_tab(
+        link_tree, _link_detail_box, link_by_iid = build_table_tab(
             "Vínculos e períodos",
             [
                 ("sequence", "Seq.", 55), ("employer", "Empregador / origem", 250),
@@ -6665,6 +6665,40 @@ class PrevidenciarioApp:
             lambda item: "problem" if item.get("quantidade_indicadores") else "",
             "O leitor não identificou vínculos neste PDF.",
         )
+        if cadastro_cliente_id is not None:
+            link_actions = tk.Frame(link_tree.master.master, bg=BG)
+            link_actions.pack(fill="x", padx=7, pady=(0, 7))
+
+            def edit_registered_link() -> None:
+                selection = link_tree.selection()
+                row = link_by_iid.get(selection[0]) if selection else None
+                if not row:
+                    messagebox.showwarning(
+                        "Selecione um vínculo",
+                        "Selecione a linha do vínculo que deseja revisar.",
+                        parent=window,
+                    )
+                    return
+                previous_client_id = self.selected_client_id
+                self.selected_client_id = int(cadastro_cliente_id)
+                try:
+                    saved = self._edit_selected_vinculo(row_override=row, refresh=False)
+                finally:
+                    self.selected_client_id = previous_client_id
+                if saved:
+                    window.destroy()
+                    self._show_selected_client_cnis_analysis(int(cadastro_cliente_id))
+
+            ttk.Button(
+                link_actions,
+                text="Editar vínculo selecionado",
+                command=edit_registered_link,
+            ).pack(side="left")
+            tk.Label(
+                link_actions,
+                text="A edição fica registrada no histórico de alterações.",
+                bg=BG, fg=MUTED, font=("Segoe UI", 8),
+            ).pack(side="left", padx=10)
 
         link_by_id = {str(item.get("id")): item for item in links_rows}
         indicator_rows = analysis["indicadores"]
@@ -6732,7 +6766,7 @@ class PrevidenciarioApp:
                 "Salário de contribuição não é salário líquido nem valor de contribuição paga.",
             ])
 
-        build_table_tab(
+        salary_tree, _salary_detail_box, salary_by_iid = build_table_tab(
             "Salários e contribuições",
             [
                 ("competence", "Competência", 100), ("sequence", "Seq.", 55),
@@ -6755,6 +6789,40 @@ class PrevidenciarioApp:
             lambda item: "problem" if item.get("salario_cents_validado") is None else "",
             "Nenhuma competência de salário/contribuição foi extraída.",
         )
+        if cadastro_cliente_id is not None:
+            salary_actions = tk.Frame(salary_tree.master.master, bg=BG)
+            salary_actions.pack(fill="x", padx=7, pady=(0, 7))
+
+            def edit_registered_salary() -> None:
+                selection = salary_tree.selection()
+                row = salary_by_iid.get(selection[0]) if selection else None
+                if not row:
+                    messagebox.showwarning(
+                        "Selecione uma competência",
+                        "Selecione a linha da remuneração/contribuição que deseja revisar.",
+                        parent=window,
+                    )
+                    return
+                previous_client_id = self.selected_client_id
+                self.selected_client_id = int(cadastro_cliente_id)
+                try:
+                    saved = self._edit_remuneracao(row_override=row, refresh=False)
+                finally:
+                    self.selected_client_id = previous_client_id
+                if saved:
+                    window.destroy()
+                    self._show_selected_client_cnis_analysis(int(cadastro_cliente_id))
+
+            ttk.Button(
+                salary_actions,
+                text="Editar salário/contribuição selecionado",
+                command=edit_registered_salary,
+            ).pack(side="left")
+            tk.Label(
+                salary_actions,
+                text="A revisão é gravada no cadastro e no histórico de alterações.",
+                bg=BG, fg=MUTED, font=("Segoe UI", 8),
+            ).pack(side="left", padx=10)
 
         def below_detail(item: dict[str, Any]) -> str:
             body = [
