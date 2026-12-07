@@ -384,7 +384,7 @@ def aplicar_cenario_acerto(
         elif action in {
             "EXCLUIR_VINCULO_DO_CENARIO", "CORRIGIR_DATA_INICIO_VINCULO",
             "CORRIGIR_DATA_FIM_VINCULO", "CORRIGIR_CATEGORIA_VINCULO",
-            "CORRIGIR_GRAU_ESPECIAL", "REVISAR_VINCULO",
+            "CORRIGIR_TIPO_FILIADO", "CORRIGIR_GRAU_ESPECIAL", "REVISAR_VINCULO",
         }:
             row = link_map.get(int(target_id))
             if row is None:
@@ -417,7 +417,7 @@ def aplicar_cenario_acerto(
         elif action in {
             "EXCLUIR_REMUNERACAO_DO_CENARIO", "CORRIGIR_VALOR_REMUNERACAO",
             "CORRIGIR_COMPETENCIA_REMUNERACAO", "REASSOCIAR_REMUNERACAO",
-            "REVISAR_REMUNERACAO",
+            "REVISAR_REMUNERACAO", "CONFIRMAR_CARENCIA_REMUNERACAO",
         }:
             row = salary_map.get(int(target_id))
             if row is None:
