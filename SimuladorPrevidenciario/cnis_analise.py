@@ -445,21 +445,20 @@ def analisar_cnis(
             explanation = "A soma preliminar dos salários de contribuição alcança o limite mínimo mensal."
         else:
             gap = minimum - total
-            if competence < "2019-11":
-                status = "REVISAR_REGRA_ANTERIOR"
-                rate = None
-                estimated = None
-                explanation = "A comparação com o mínimo é informativa. O ajuste do art. 29 da EC 103/2019 não é aplicado automaticamente a esta competência."
-            else:
-                status, rate, explanation = _eligible_adjustment(competence, categories, included)
-                if rate is not None:
-                    estimated = int(
-                        (Decimal(gap) * rate / Decimal(100)).quantize(
-                            Decimal("1"), rounding=ROUND_HALF_UP
-                        )
+            # Toda decisão de enquadramento fica centralizada na mesma função,
+            # inclusive para não ocultar a rota específica de CI prestador em
+            # competências anteriores à EC 103/2019.
+            status, rate, explanation = _eligible_adjustment(
+                competence, categories, included
+            )
+            if rate is not None:
+                estimated = int(
+                    (Decimal(gap) * rate / Decimal(100)).quantize(
+                        Decimal("1"), rounding=ROUND_HALF_UP
                     )
-                else:
-                    estimated = None
+                )
+            else:
+                estimated = None
 
         below_minimum_rows.append({
             "competencia": competence,
