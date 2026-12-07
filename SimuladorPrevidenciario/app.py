@@ -6484,7 +6484,7 @@ class PrevidenciarioApp:
             title_bar,
             text=(
                 f"Arquivo: {Path(parsed.arquivo).name}  •  "
-                f"{parsed.paginas} página(s)  •  "
+                f"{parsed.paginas} página(s)" if parsed.paginas else "dados já importados  •  "
                 f"Data-base: {formatar_data_br(calculation.get('data_referencia'))}  •  "
                 f"{source_description}"
             ),
@@ -6519,15 +6519,18 @@ class PrevidenciarioApp:
 
         overview = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
         overview.pack(fill="x", padx=18, pady=(0, 10))
+        time_days = calculation.get("tempo_dias")
         time_text = (
-            f"Tempo preliminar: {calculation.get('tempo_anos_decimal', 'não calculado')} "
-            f"({calculation.get('tempo_dias', 0)} dias)"
+            f"Tempo preliminar: {calculation.get('tempo_anos_decimal') or 'não calculado'} "
+            + (f"({time_days} dias)" if time_days is not None else "")
         )
+        grace_period = calculation.get("carencia_meses")
         overview_text = (
-            f"{time_text}   •   Carência preliminar: {calculation.get('carencia_meses', 0)} competência(s)   •   "
-            f"Vínculos pendentes: {calculation.get('vinculos_pendentes', 0)}   •   "
-            f"Salários pendentes: {calculation.get('competencias_pendentes_revisao', 0)}   •   "
-            f"Salários sem valor legível: {calculation.get('competencias_sem_salario_identificado', 0)}"
+            f"{time_text}   •   Carência preliminar: "
+            f"{grace_period if grace_period is not None else 'não calculada'} competência(s)   •   "
+            f"Vínculos pendentes: {calculation.get('vinculos_pendentes', '—')}   •   "
+            f"Salários pendentes: {calculation.get('competencias_pendentes_revisao', '—')}   •   "
+            f"Salários sem valor legível: {calculation.get('competencias_sem_salario_identificado', '—')}"
         )
         tk.Label(
             overview, text=overview_text, bg=PANEL, fg=TEXT,
