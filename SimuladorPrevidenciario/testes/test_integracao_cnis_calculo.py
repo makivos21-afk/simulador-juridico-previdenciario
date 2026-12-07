@@ -1307,3 +1307,42 @@ def test_vinculo_com_datas_invalidas_nao_gera_negativa_definitiva_de_carencia(tm
     assert result["carencia_tem_pendencias"] is True
     assert result["tempo_tem_pendencias_documentais"] is True
     assert any("datas inválidas" in warning for warning in result["avisos"])
+
+
+def test_integracao_bloqueia_centavos_fracionarios_sem_bloquear_tempo_do_vinculo(tmp_path: Path) -> None:
+    db = Database(tmp_path / "salario-centavos-fracionarios.sqlite3")
+    db.initialize(seed=False)
+    client_id = db.add_client(
+        nome="Segurado com remuneração fracionária",
+        cpf="52998224725",
+        data_nascimento="1965-01-01",
+        sexo="M",
+        der="2026-12-01",
+    )
+    now = "2026-12-02T12:00:00-03:00"
+    with db.connection() as conn:
+        link = conn.execute(
+            """INSERT INTO vinculos
+               (cliente_id, categoria, tipo_filiado, data_inicio, data_fim,
+                incluir_calculo, status_revisao, criado_em, atualizado_em)
+               VALUES (?, 'COMUM', 'EMPREGADO', '2010-01-01', '2026-12-01',
+                       1, 'REVISADO', ?, ?)""",
+            (client_id, now, now),
+        )
+        link_id = int(link.lastrowid)
+        conn.execute(
+            """INSERT INTO remuneracoes
+               (cliente_id, vinculo_id, competencia, valor_centavos,
+                status_validacao, descartar, salario_contribuicao_ausente,
+                criado_em, atualizado_em)
+               VALUES (?, ?, '2015-03', 200000.5, 'REVISADO', 0, 0, ?, ?)""",
+            (client_id, link_id, now, now),
+        )
+
+    result = analisar_cliente(db, client_id, data_referencia="2026-12-01")
+
+    assert result["tempo_dias"] > 0
+    assert result["remuneracoes_revisadas"] == 0
+    assert result["carencia_meses"] == 0
+    assert result["carencia_tem_pendencias"] is True
+    assert any("valor inválido em centavos" in aviso for aviso in result["avisos"])

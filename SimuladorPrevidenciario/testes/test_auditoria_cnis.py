@@ -1429,3 +1429,34 @@ def test_auditoria_ignora_salario_descartado_nos_duplicados_e_somatorios():
     assert "COMPETENCIA_AGREGADA_ABAIXO_MINIMO" in codes
     assert "POSSIVEL_REMUNERACAO_DUPLICADA" not in codes
     assert "SOMA_CONCOMITANTE_SUPERA_TETO" not in codes
+
+
+def test_auditoria_bloqueia_valor_de_remuneracao_fracionario_em_centavos():
+    links = [{
+        "id": 71, "categoria": "COMUM", "data_inicio": "2010-01-01",
+        "data_fim": "2020-12-31", "sequencia_cnis": 71,
+    }]
+    salaries = [{
+        "id": 72, "vinculo_id": 71, "competencia": "2015-03",
+        "valor_centavos": 200000.5, "salario_contribuicao_ausente": 0,
+        "indicador_cnis": "IREM-INDPEND",
+        "observacoes": '{"confianca_extracao":"ALTA","indicadores":["IREM-INDPEND"]}',
+    }]
+    findings = auditar_registros_cnis(links, salaries)
+    invalid = next(item for item in findings if item["codigo"] == "REMUNERACAO_VALOR_INVALIDO")
+    assert invalid["severidade"] == "BLOQUEIA_PREVIA"
+    assert invalid["remuneracao_id"] == 72
+    assert invalid["competencia"] == "2015-03"
+    assert any(item["codigo"] == "INDICADOR_CNIS_IREM_INDPEND" for item in findings)
+
+
+def test_auditoria_bloqueia_valor_nao_finito_booleano_ou_negativo():
+    links = []
+    salaries = [
+        {"id": 1, "competencia": "2015-01", "valor_centavos": True},
+        {"id": 2, "competencia": "2015-02", "valor_centavos": "NaN"},
+        {"id": 3, "competencia": "2015-03", "valor_centavos": -100},
+    ]
+    findings = auditar_registros_cnis(links, salaries)
+    blocked = [item for item in findings if item["codigo"] == "REMUNERACAO_VALOR_INVALIDO"]
+    assert {item["remuneracao_id"] for item in blocked} == {1, 2, 3}

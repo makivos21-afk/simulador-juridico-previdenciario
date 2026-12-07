@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal, InvalidOperation
 import csv
 import json
 import re
@@ -491,6 +492,23 @@ def _indice_competencia_mes(value: int) -> str:
     return f"{year:04d}-{month_zero_based + 1:02d}"
 
 
+def _centavos_inteiros_nao_negativos(value: Any) -> int | None:
+    """Valida centavos monetários sem truncar frações nem aceitar bool/NaN."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if (
+        not parsed.is_finite()
+        or parsed < 0
+        or parsed != parsed.to_integral_value()
+    ):
+        return None
+    return int(parsed)
+
+
 def _finding(
     code: str,
     severity: str,
@@ -818,6 +836,25 @@ def auditar_registros_cnis(
             ))
             continue
 
+        raw_amount = salary.get("valor_centavos")
+        if raw_amount is None and bool(salary.get("salario_contribuicao_ausente")):
+            amount_cents = 0
+        else:
+            amount_cents = _centavos_inteiros_nao_negativos(raw_amount)
+        if amount_cents is None:
+            findings.append(_finding(
+                "REMUNERACAO_VALOR_INVALIDO", "BLOQUEIA_PREVIA",
+                "Valor de remuneração inválido",
+                (
+                    "O salário de contribuição está armazenado com valor não inteiro em centavos, "
+                    "booleano, negativo ou não numérico. O registro foi preservado, mas bloqueado "
+                    "para impedir truncamento e alteração silenciosa da média ou da carência. "
+                    "Os demais indicadores do registro continuam sendo auditados."
+                ),
+                link_id=link_id, remuneration_id=salary_id, sequence=sequence,
+                competence=competence,
+            ))
+
         if link is not None and link_id is not None:
             linked_sequence = _sequence_number(link.get("sequencia_cnis"))
             sequence_matches = (
@@ -831,15 +868,17 @@ def auditar_registros_cnis(
             # lacuna nem servir de marco para aquele vínculo.
             if sequence_matches:
                 competencias_por_vinculo[link_id].add(competence)
-                amount_cents = int(salary.get("valor_centavos") or 0)
                 if (
-                    not bool(salary.get("salario_contribuicao_ausente"))
+                    amount_cents is not None
+                    and not bool(salary.get("salario_contribuicao_ausente"))
                     and amount_cents > 0
                 ):
                     competencias_com_salario_por_vinculo[link_id].add(competence)
 
         payload = _payload(salary)
-        if bool(salary.get("salario_contribuicao_ausente")) or int(salary.get("valor_centavos") or 0) <= 0:
+        if amount_cents is not None and (
+            bool(salary.get("salario_contribuicao_ausente")) or amount_cents <= 0
+        ):
             findings.append(_finding(
                 "SALARIO_CONTRIBUICAO_AUSENTE", "BLOQUEIA_PREVIA", "Salário de contribuição ausente ou ilegível",
                 "A competência foi preservada, mas não contém salário positivo legível. O valor da contribuição paga não foi reutilizado como salário.",
@@ -946,7 +985,7 @@ def auditar_registros_cnis(
         # Registros já excluídos pelo revisor permanecem no histórico do
         # CNIS, mas não entram nos somatórios nem geram alerta de duplicidade
         # da seleção atualmente utilizada no cálculo.
-        if not bool(salary.get("descartar")):
+        if not bool(salary.get("descartar")) and amount_cents is not None:
             by_competence[competence].append(salary)
             launch_type = str(salary.get("tipo_lancamento") or "REMUNERACAO")
             if link_id is not None:

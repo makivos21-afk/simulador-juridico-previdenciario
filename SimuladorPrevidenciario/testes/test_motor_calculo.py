@@ -1554,3 +1554,17 @@ def test_media_beneficio_bloqueia_concomitancia_com_fator_ausente():
         Salario("2020-01", 100000, indice_correcao=Decimal("1.10")),
     ]
     assert media_beneficio(salarios, "2020-01-31") is None
+
+
+@pytest.mark.parametrize(
+    "invalid_value",
+    [True, False, -1, 100.5, "100.5", "NaN", "Infinity", "invalido", None],
+)
+def test_salario_rejeita_valores_invalidos_em_centavos(invalid_value):
+    with pytest.raises(ValueError, match="inteiro não negativo em centavos"):
+        Salario("2015-01", invalid_value)
+
+
+def test_salario_normaliza_centavos_inteiros_e_preserva_zero_para_salario_ausente():
+    assert Salario("2015-01", "100000").valor_centavos == 100000
+    assert Salario("2015-02", 0).valor_centavos == 0
