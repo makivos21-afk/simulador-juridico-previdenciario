@@ -438,3 +438,16 @@ def test_especial_exige_booleano_para_pendencias_de_carencia():
             carencia_meses=180,
             carencia_tem_pendencias="false",
         )
+
+
+@pytest.mark.parametrize("invalid_grade", [True, 25.5, "25.5", "vinte e cinco"])
+def test_especial_rejeita_grau_invalido_em_objeto_periodo(invalid_grade):
+    with pytest.raises(ValueError, match="Grau de atividade especial"):
+        analisar_aposentadoria_especial(
+            [PeriodoEspecial("2000-01-01", "2026-12-07", invalid_grade, True)],
+            nascimento="1960-01-01",
+            primeira_filiacao="1980-01-01",
+            data_base="2026-12-07",
+            tempo_contribuicao_dias=30 * 365,
+            carencia_meses=180,
+        )
