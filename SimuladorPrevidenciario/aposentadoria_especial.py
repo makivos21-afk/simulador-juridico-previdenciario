@@ -599,7 +599,7 @@ def analisar_aposentadoria_especial(
             except (TypeError, ValueError) as exc:
                 raise ValueError("Histórico anual de carência inválido.") from exc
             months = _inteiro_nao_negativo(raw_months, "Carência do ano")
-            if year < 1991 or year > 9999 or months > 12:
+            if year < 1991 or year > 9999:
                 raise ValueError("Histórico anual de carência contém ano ou quantidade inválida.")
             normalized_history[str(year)] = months
         carencia_meses_por_ano = normalized_history
