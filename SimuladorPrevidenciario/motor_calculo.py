@@ -56,6 +56,21 @@ class Salario:
     inicio_vinculo: Optional[str] = None
     carencia_confirmada: bool = False
 
+    def __post_init__(self) -> None:
+        if isinstance(self.valor_centavos, bool) or self.valor_centavos is None:
+            raise ValueError("Salário deve ser um inteiro não negativo em centavos.")
+        try:
+            parsed = Decimal(str(self.valor_centavos).strip())
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("Salário deve ser um inteiro não negativo em centavos.") from exc
+        if (
+            not parsed.is_finite()
+            or parsed < 0
+            or parsed != parsed.to_integral_value()
+        ):
+            raise ValueError("Salário deve ser um inteiro não negativo em centavos.")
+        self.valor_centavos = int(parsed)
+
 @dataclass
 class Segurado:
     nascimento: str
