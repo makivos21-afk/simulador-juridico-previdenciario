@@ -6352,7 +6352,7 @@ class PrevidenciarioApp:
             ("Indicadores", str(summary["quantidade_indicadores"]), "siglas para conferir"),
             ("Abaixo do mínimo", str(len(below_rows)), "competências com pendência"),
             ("Base a complementar", money(summary["soma_diferencas_base_centavos"]), "diferença de salário, não guia"),
-            ("Complemento estimado", money(summary["soma_complementacao_estimadas_centavos"]), "somente categorias com fórmula identificada"),
+            ("Complemento principal estimado", money(summary["soma_complementacao_estimadas_centavos"]), "sem juros, multa ou agrupamentos"),
         ]
         for index, (label, value, note) in enumerate(card_data):
             card = tk.Frame(
@@ -6464,6 +6464,16 @@ class PrevidenciarioApp:
         def text_money(value: Any) -> str:
             return money(value) if value is not None else "—"
 
+        def row_observations(item: dict[str, Any]) -> dict[str, Any]:
+            raw = item.get("observacoes")
+            if isinstance(raw, dict):
+                return raw
+            try:
+                payload = json.loads(str(raw or "{}"))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return {}
+            return payload if isinstance(payload, dict) else {}
+
         def link_detail(item: dict[str, Any]) -> str:
             return "\n".join([
                 f"Empregador/origem: {item.get('empregador') or 'não identificado'}",
@@ -6563,7 +6573,7 @@ class PrevidenciarioApp:
                 f"Valor de contribuição informado: {text_money(item.get('contribuicao_cents_validada'))}",
                 f"Indicadores: {', '.join(item.get('indicadores_lista') or []) or 'nenhum'}",
                 f"Confiança: {item.get('confianca_extracao') or 'não classificada'}  •  Status: {item.get('status_validacao') or 'pendente de conferência'}",
-                f"Observações: {', '.join((json.loads(str(item.get('observacoes') or '{}')) if isinstance(item.get('observacoes'), str) else (item.get('observacoes') or {})).get('avisos_validacao') or []) or '—'}",
+                f"Observações: {', '.join(row_observations(item).get('avisos_validacao') or []) or '—'}",
                 "Salário de contribuição não é salário líquido nem valor de contribuição paga.",
             ])
 
@@ -6615,8 +6625,9 @@ class PrevidenciarioApp:
             below_tab,
             text=(
                 "O sistema consolida os salários por competência. Para o ajuste EC 103/2019, "
-                "a regra começa em 11/2019. A fórmula só é estimada automaticamente quando a "
-                "categoria está identificada e a competência não tem conflito impeditivo."
+                "a regra começa em 11/2019. A fórmula só é estimada quando a categoria está identificada "
+                "e não há conflito impeditivo. O painel ainda não otimiza uso de excedentes nem agrupamento "
+                "entre competências do mesmo ano civil; a estimativa isolada pode diminuir após esses ajustes."
             ),
             bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1380, justify="left",
         )
