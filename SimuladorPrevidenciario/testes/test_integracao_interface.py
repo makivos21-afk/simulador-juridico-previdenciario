@@ -2016,12 +2016,13 @@ def test_projection_screen_blocks_when_official_minimum_is_missing(monkeypatch):
 
     instance._project_retirement_scenarios()
 
-    assert captured["title"] == "Base oficial ausente"
+    assert captured["title"] == "Bases oficiais ausentes"
     assert captured["competence"] == app_module.date.today().strftime("%Y-%m")
+    assert captured["ceiling_competence"] == captured["competence"]
     assert "nenhum valor presumido será usado" in captured["message"]
 
 
-def test_projection_screen_reports_invalid_official_minimum(monkeypatch):
+def test_projection_screen_reports_invalid_official_ceiling(monkeypatch):
     import app as app_module
 
     captured = {}
