@@ -37,6 +37,8 @@ O workflow usa um runner descartável para instalar o pacote, conferir o execut�
 
 Esse smoke test verifica a instalação e a reinstalação do mesmo pacote; não substitui o teste de atualização entre duas versões distintas. A escolha interativa de apagar dados e as duas confirmações devem ser testadas apenas em ambiente descartável.
 
+O smoke test também executa o próprio EXE instalado com o argumento `--self-test`, em uma pasta de dados temporária e isolada. O autoteste inicializa o esquema e a base jurídica, executa `PRAGMA quick_check` e `PRAGMA foreign_key_check`, confere a versão do esquema e exige as tabelas essenciais. O runner valida novamente o banco criado pelo executável. Esse caminho detecta falhas de importação/empacotamento e de inicialização sem abrir a interface gráfica; não substitui a homologação manual dos fluxos visuais.
+
 ## macOS
 
 O fluxo único de pacotes também contém uma etapa macOS, executada em tags de versão ou por acionamento manual. A existência da etapa não significa que há um pacote macOS homologado; consulte os resultados reais em Actions antes de distribuir.
