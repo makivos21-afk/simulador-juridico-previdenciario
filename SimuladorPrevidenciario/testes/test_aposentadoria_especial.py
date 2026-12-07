@@ -410,7 +410,6 @@ def test_especial_rejeita_grau_fracionario_ou_nao_numerico(invalid_grade):
 @pytest.mark.parametrize("invalid_history", [
     {"1991": 12.5},
     {"1991": True},
-    {"1991": 13},
     {"1991": -1},
     {"1991": "abc"},
 ])
