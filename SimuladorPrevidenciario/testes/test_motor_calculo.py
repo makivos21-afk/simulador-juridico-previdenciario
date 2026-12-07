@@ -1395,3 +1395,58 @@ def test_coeficiente_ec103_rejeita_sexo_nao_identificado(invalid_sex):
 def test_coeficiente_ec103_aceita_sexo_em_minusculas():
     assert coeficiente_ec103(20 * 365, "m") == Decimal("0.60")
     assert coeficiente_ec103(15 * 365, "f") == Decimal("0.60")
+
+
+def test_transicao_reforma_novembro_2019_conta_dias_anteriores_e_competencia_integral():
+    period = Periodo("2019-11-01", "2019-11-30", categoria="COMUM")
+    salary = Salario("2019-11", 110000, tipo_filiado="EMPREGADO")
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2019-11": 100000}, "2019-11-30"
+    )
+
+    # Até 12/11: data a data (12 dias). A partir de 13/11,
+    # a competência 11/2019 é integral, se atingido o mínimo.
+    assert result["dias_pre_reforma"] == 12
+    assert result["dias_pos_reforma"] == 30
+    assert result["dias"] == 42
+    assert result["competencias_validas_pos_reforma"] == ["2019-11"]
+
+
+def test_transicao_reforma_novembro_2019_salario_abaixo_minimo_nao_adiciona_mes():
+    period = Periodo("2019-11-01", "2019-11-30", categoria="COMUM")
+    salary = Salario("2019-11", 90000, tipo_filiado="EMPREGADO")
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2019-11": 100000}, "2019-11-30"
+    )
+
+    # A parcela anterior à Reforma permanece data a data; o mês pós-Reforma
+    # fica pendente até ajuste válido do salário de contribuição.
+    assert result["dias_pre_reforma"] == 12
+    assert result["dias_pos_reforma"] == 0
+    assert result["dias"] == 12
+    assert result["tem_pendencias"] is True
+    assert result["competencias_pendentes_pos_reforma"][0]["competencia"] == "2019-11"
+
+
+def test_carencia_novembro_2019_empregado_domestico_e_avulso_iniciados_antes_da_reforma_contam_abaixo_minimo():
+    for categoria in ("EMPREGADO", "EMPREGADO_DOMESTICO", "TRABALHADOR_AVULSO"):
+        salario = Salario(
+            "2019-11", 50000,
+            tipo_filiado=categoria,
+            inicio_vinculo="2019-11-01",
+        )
+        assert carencia_meses(
+            [salario], {"2019-11": 100000}, "2019-11-30"
+        ) == 1
+
+
+def test_carencia_novembro_2019_ci_e_facultativo_abaixo_minimo_nao_recebem_excecao():
+    for categoria in ("CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO"):
+        salario = Salario(
+            "2019-11", 50000,
+            tipo_filiado=categoria,
+            carencia_confirmada=True,
+        )
+        assert carencia_meses(
+            [salario], {"2019-11": 100000}, "2019-11-30"
+        ) == 0
