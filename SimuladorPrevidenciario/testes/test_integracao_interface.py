@@ -1961,3 +1961,95 @@ def test_editor_nao_permite_salvar_valor_invalido_sem_substituicao():
     assert invalid_placeholder.startswith("VALOR INVÁLIDO")
     with pytest.raises(ValueError, match="Valor monetário inválido"):
         Database.money_to_cents(invalid_placeholder)
+
+
+@pytest.mark.parametrize(
+    "invalid_value",
+    [200000.5, "200000.5", True, False, -1, "NaN", "Infinity", "invalido"],
+)
+def test_money_nao_trunca_centavos_invalidos(invalid_value):
+    assert money(invalid_value) == "VALOR INVÁLIDO"
+
+
+def test_money_mantem_none_e_centavos_inteiros():
+    assert money(None) == "—"
+    assert money(200000) == "R$ 2.000,00"
+
+
+def test_alerta_cnis_mostra_centavos_fracionarios_sem_truncar():
+    formatted = cnis_validation_findings_text([{
+        "codigo": "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
+        "severidade": "REVISAO_OBRIGATORIA",
+        "valores_centavos": [200000, 200000.5],
+    }])
+    assert "R$ 2.000,00" in formatted
+    assert "VALOR INVÁLIDO" in formatted
+    assert "R$ 2.000,01" not in formatted
+
+def test_projection_screen_blocks_when_official_minimum_is_missing(monkeypatch):
+    import app as app_module
+
+    captured = {}
+
+    class MissingBase:
+        def get_salario_minimo(self, competence):
+            captured["competence"] = competence
+            return None
+
+        def get_teto_rgps(self, competence):
+            captured["ceiling_competence"] = competence
+            return 847555
+
+    instance = object.__new__(app_module.PrevidenciarioApp)
+    instance.selected_client_id = 1
+    instance.selected_client = {"id": 1}
+    instance.db = MissingBase()
+    instance.root = None
+
+    monkeypatch.setattr(
+        app_module.messagebox,
+        "showwarning",
+        lambda title, message, parent=None: captured.update(
+            title=title, message=message
+        ),
+    )
+
+    instance._project_retirement_scenarios()
+
+    assert captured["title"] == "Bases oficiais ausentes"
+    assert captured["competence"] == app_module.date.today().strftime("%Y-%m")
+    assert captured["ceiling_competence"] == captured["competence"]
+    assert "nenhum valor presumido será usado" in captured["message"]
+
+
+def test_projection_screen_reports_invalid_official_ceiling(monkeypatch):
+    import app as app_module
+
+    captured = {}
+
+    class CorruptedBase:
+        def get_salario_minimo(self, competence):
+            return 162100
+
+        def get_teto_rgps(self, competence):
+            raise ValueError(f"teto RGPS inválido em {competence}")
+
+    instance = object.__new__(app_module.PrevidenciarioApp)
+    instance.selected_client_id = 1
+    instance.selected_client = {"id": 1}
+    instance.db = CorruptedBase()
+    instance.root = None
+
+    monkeypatch.setattr(
+        app_module.messagebox,
+        "showerror",
+        lambda title, message, parent=None: captured.update(
+            title=title, message=message
+        ),
+    )
+
+    instance._project_retirement_scenarios()
+
+    assert captured["title"] == "Bases oficiais indisponíveis"
+    assert "teto RGPS inválido" in captured["message"]
+

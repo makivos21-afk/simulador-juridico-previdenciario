@@ -28,7 +28,7 @@ import tempfile
 import zipfile
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterator, Optional, Sequence
 from dados_historicos_oficiais import seed_historico_oficial
@@ -2162,6 +2162,32 @@ class Database:
             ).fetchall()
             return [dict(row) for row in rows]
 
+    @staticmethod
+    def _validar_centavos_oficiais(value: Any, tabela: str, competencia: str) -> int:
+        """Lê valor oficial sem truncar frações ou aceitar base monetária inválida."""
+        if value is None or isinstance(value, bool):
+            raise ValueError(
+                f"Valor de {tabela} inválido na competência {competencia}: "
+                "esperado inteiro positivo em centavos."
+            )
+        try:
+            parsed = Decimal(str(value).strip())
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Valor de {tabela} inválido na competência {competencia}: "
+                "esperado inteiro positivo em centavos."
+            ) from exc
+        if (
+            not parsed.is_finite()
+            or parsed <= 0
+            or parsed != parsed.to_integral_value()
+        ):
+            raise ValueError(
+                f"Valor de {tabela} inválido na competência {competencia}: "
+                "esperado inteiro positivo em centavos."
+            )
+        return int(parsed)
+
     def get_salario_minimo(self, competencia: str) -> Optional[int]:
         self._month_date(competencia)
         with self.connection() as conn:
@@ -2169,7 +2195,11 @@ class Database:
                 "SELECT valor_centavos FROM salario_minimo WHERE competencia = ?",
                 (competencia,),
             ).fetchone()
-            return int(row["valor_centavos"]) if row else None
+            if row is None:
+                return None
+            return self._validar_centavos_oficiais(
+                row["valor_centavos"], "salário mínimo", competencia
+            )
 
     def get_teto_rgps(self, competencia: str) -> Optional[int]:
         self._month_date(competencia)
@@ -2178,7 +2208,11 @@ class Database:
                 "SELECT valor_centavos FROM teto_rgps WHERE competencia = ?",
                 (competencia,),
             ).fetchone()
-            return int(row["valor_centavos"]) if row else None
+            if row is None:
+                return None
+            return self._validar_centavos_oficiais(
+                row["valor_centavos"], "teto RGPS", competencia
+            )
 
     def get_expectativa_vida(self, ano_tabu: int, sexo: str, idade: int) -> Optional[float]:
         if sexo not in {"M", "F"}:

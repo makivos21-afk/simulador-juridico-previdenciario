@@ -179,7 +179,10 @@ def digits(value: Optional[str]) -> str:
 def money(cents: Optional[int]) -> str:
     if cents is None:
         return "—"
-    value = int(cents) / 100
+    validated = _ui_centavos_inteiros_nao_negativos(cents)
+    if validated is None:
+        return "VALOR INVÁLIDO"
+    value = validated / 100
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 def _ui_centavos_inteiros_nao_negativos(value: Any) -> Optional[int]:
@@ -552,7 +555,7 @@ def cnis_validation_findings_text(findings: list[dict[str, Any]], limit: int = 8
             details.append(f"competência {item['competencia']}")
         values = item.get("valores_centavos")
         if isinstance(values, list) and values:
-            details.append("valores preservados: " + ", ".join(money(int(value)) for value in values))
+            details.append("valores preservados: " + ", ".join(money(value) for value in values))
         date_fields = item.get("campos")
         if isinstance(date_fields, list) and date_fields:
             details.append("campos: " + ", ".join(str(value) for value in date_fields))
@@ -5604,11 +5607,40 @@ class PrevidenciarioApp:
                 parent=self.root,
             )
             return
+        reference_competence = date.today().strftime("%Y-%m")
         try:
-            current_minimum = self.db.get_salario_minimo(date.today().strftime("%Y-%m"))
-        except Exception:
-            current_minimum = None
-        minimum_text = money(current_minimum or 162100).replace("R$ ", "")
+            current_minimum = self.db.get_salario_minimo(reference_competence)
+            current_ceiling = self.db.get_teto_rgps(reference_competence)
+        except Exception as exc:
+            messagebox.showerror(
+                "Bases oficiais indisponíveis",
+                (
+                    f"Não foi possível validar o salário mínimo e/ou o teto RGPS "
+                    f"da competência {reference_competence}. Corrija ou atualize "
+                    "as bases oficiais antes de projetar a aposentadoria.\n\n"
+                    f"Detalhe: {exc}"
+                ),
+                parent=self.root,
+            )
+            return
+        missing_bases = []
+        if current_minimum is None:
+            missing_bases.append("salário mínimo")
+        if current_ceiling is None:
+            missing_bases.append("teto RGPS")
+        if missing_bases:
+            messagebox.showwarning(
+                "Bases oficiais ausentes",
+                (
+                    f"Faltam as seguintes bases oficiais para {reference_competence}: "
+                    f"{' e '.join(missing_bases)}. A projeção foi interrompida; "
+                    "nenhum valor presumido será usado. Atualize as bases oficiais "
+                    "e tente novamente."
+                ),
+                parent=self.root,
+            )
+            return
+        minimum_text = money(current_minimum).replace("R$ ", "")
         modality_labels = {
             "Contribuinte individual — plano normal (20%)": "CONTRIBUINTE_INDIVIDUAL_20",
             "Facultativo — plano normal (20%)": "FACULTATIVO_20",
@@ -6800,6 +6832,7 @@ class PrevidenciarioApp:
                 f"Status: {auditoria_60.get('status', 'não avaliado')}",
                 f"Meses de julho/1994 até a DIB: {auditoria_60.get('meses_no_periodo_jul1994_ate_dib', '—')}",
                 f"Competências com remuneração positiva revisada: {auditoria_60.get('competencias_com_remuneracao_revisada_positiva', 0)}",
+                f"Registros com valor em centavos inválido: {auditoria_60.get('registros_valor_centavos_invalidos', 0)}",
                 f"Competências com lançamento pendente: {auditoria_60.get('competencias_com_registro_pendente', 0)}",
                 f"Competências sem confirmação: {auditoria_60.get('competencias_sem_confirmacao', 0)}",
                 f"Percentual mínimo documentado: {auditoria_60.get('percentual_minimo_documentado', '—')}%",
