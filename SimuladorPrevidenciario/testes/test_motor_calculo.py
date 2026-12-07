@@ -1377,3 +1377,20 @@ def test_analisador_de_tempo_informa_pendencia_de_graus_especiais_concomitantes(
 
     assert result["sobreposicoes_especial_graus_pendentes"]
     assert result["dias"] == dias_contribuicao(periodos, "2010-01-15", True, "M")
+
+
+@pytest.mark.parametrize("invalid_days", [-1, True, False, 1.5, "7300", None])
+def test_coeficiente_ec103_rejeita_tempo_invalido(invalid_days):
+    with pytest.raises(ValueError, match="inteiro não negativo"):
+        coeficiente_ec103(invalid_days, "M")
+
+
+@pytest.mark.parametrize("invalid_sex", ["", "X", "NAO_INFORMADO", None])
+def test_coeficiente_ec103_rejeita_sexo_nao_identificado(invalid_sex):
+    with pytest.raises(ValueError, match="Sexo deve ser M ou F"):
+        coeficiente_ec103(20 * 365, invalid_sex)
+
+
+def test_coeficiente_ec103_aceita_sexo_em_minusculas():
+    assert coeficiente_ec103(20 * 365, "m") == Decimal("0.60")
+    assert coeficiente_ec103(15 * 365, "f") == Decimal("0.60")
