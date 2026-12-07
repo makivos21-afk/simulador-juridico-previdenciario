@@ -6850,6 +6850,29 @@ class PrevidenciarioApp:
                 bg=BG, fg=MUTED, font=("Segoe UI", 8),
             ).pack(side="left", padx=10)
 
+        below_status_labels = {
+            "ACIMA_DO_MINIMO": "Acima do mínimo",
+            "NO_MINIMO": "No mínimo",
+            "BASE_OFICIAL_AUSENTE": "Base oficial ausente",
+            "CONFERENCIA_OBRIGATORIA": "Conferência obrigatória",
+            "SALARIO_NAO_IDENTIFICADO": "Salário não identificado",
+            "REVISAR_REGRA_ANTERIOR": "Revisar regra anterior à EC 103/2019",
+            "REGULARIZACAO_ESPECIFICA": "Regularização específica",
+            "REGULARIZACAO_ESPECIFICA_CI_EMPRESA": "Regularização específica — CI prestador a empresa/cooperativa",
+            "CONFIRMAR_PLANO_CI": "Confirmar plano do contribuinte individual",
+            "CONFIRMAR_CONCOMITANCIA": "Confirmar concomitância",
+            "CONFIRMAR_CATEGORIA": "Confirmar categoria",
+            "CATEGORIA_NAO_IDENTIFICADA": "Categoria não identificada",
+            "ESTIMATIVA_POR_CATEGORIA": "Estimativa preliminar por categoria",
+        }
+
+        def below_status_label(item: dict[str, Any]) -> str:
+            status = str(item.get("status") or "")
+            return below_status_labels.get(
+                status,
+                status.replace("_", " ").capitalize() if status else "—",
+            )
+
         def below_detail(item: dict[str, Any]) -> str:
             body = [
                 f"Competência: {item.get('competencia')}",
@@ -6858,7 +6881,7 @@ class PrevidenciarioApp:
                 f"Diferença de base até o mínimo: {text_money(item.get('diferenca_base_centavos'))}",
                 f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
                 f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
-                f"Situação: {item.get('status')}",
+                f"Situação: {below_status_label(item)}",
                 "",
                 str(item.get("explicacao") or ""),
                 "",
@@ -6897,7 +6920,7 @@ class PrevidenciarioApp:
                 text_money(item.get("diferenca_base_centavos")),
                 (str(item.get("aliquota_complementacao_percentual")) + "%") if item.get("aliquota_complementacao_percentual") else "—",
                 text_money(item.get("complementacao_estimada_centavos")),
-                item.get("status") or "—",
+                below_status_label(item),
             ),
             below_detail,
             lambda item: (
