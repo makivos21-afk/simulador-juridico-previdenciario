@@ -848,12 +848,12 @@ def auditar_registros_cnis(
                 (
                     "O salário de contribuição está armazenado com valor não inteiro em centavos, "
                     "booleano, negativo ou não numérico. O registro foi preservado, mas bloqueado "
-                    "para impedir truncamento e alteração silenciosa da média ou da carência."
+                    "para impedir truncamento e alteração silenciosa da média ou da carência. "
+                    "Os demais indicadores do registro continuam sendo auditados."
                 ),
                 link_id=link_id, remuneration_id=salary_id, sequence=sequence,
                 competence=competence,
             ))
-            continue
 
         if link is not None and link_id is not None:
             linked_sequence = _sequence_number(link.get("sequencia_cnis"))
@@ -869,13 +869,16 @@ def auditar_registros_cnis(
             if sequence_matches:
                 competencias_por_vinculo[link_id].add(competence)
                 if (
-                    not bool(salary.get("salario_contribuicao_ausente"))
+                    amount_cents is not None
+                    and not bool(salary.get("salario_contribuicao_ausente"))
                     and amount_cents > 0
                 ):
                     competencias_com_salario_por_vinculo[link_id].add(competence)
 
         payload = _payload(salary)
-        if bool(salary.get("salario_contribuicao_ausente")) or amount_cents <= 0:
+        if amount_cents is not None and (
+            bool(salary.get("salario_contribuicao_ausente")) or amount_cents <= 0
+        ):
             findings.append(_finding(
                 "SALARIO_CONTRIBUICAO_AUSENTE", "BLOQUEIA_PREVIA", "Salário de contribuição ausente ou ilegível",
                 "A competência foi preservada, mas não contém salário positivo legível. O valor da contribuição paga não foi reutilizado como salário.",
@@ -982,7 +985,7 @@ def auditar_registros_cnis(
         # Registros já excluídos pelo revisor permanecem no histórico do
         # CNIS, mas não entram nos somatórios nem geram alerta de duplicidade
         # da seleção atualmente utilizada no cálculo.
-        if not bool(salary.get("descartar")):
+        if not bool(salary.get("descartar")) and amount_cents is not None:
             by_competence[competence].append(salary)
             launch_type = str(salary.get("tipo_lancamento") or "REMUNERACAO")
             if link_id is not None:
