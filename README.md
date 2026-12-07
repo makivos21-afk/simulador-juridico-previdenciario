@@ -2,13 +2,13 @@
 
 Aplicativo desktop local para organizar CNIS, revisar dados contributivos e apoiar a análise previdenciária do RGPS.
 
-> **Última pré-versão publicada:** [v0.9.13-dev-ca67d00](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ca67d00), de 06/12/2026. Builds com sufixo `-dev` são versões de desenvolvimento; não equivalem à homologação jurídica e matemática de todas as modalidades.
+> **Última pré-versão publicada:** [v0.9.13-dev-1af5521](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-1af5521), de 07/12/2026. Builds com sufixo `-dev` são versões de desenvolvimento; não equivalem à homologação jurídica e matemática de todas as modalidades.
 
 ## Instalação Windows
 
-[**Baixar instalador Windows (.exe)**](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-ca67d00/SimuladorJuridicoPrevidenciarioSetup.exe)
+[**Baixar instalador Windows (.exe)**](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-1af5521/SimuladorJuridicoPrevidenciarioSetup.exe)
 
-Versão: `0.9.13-dev-ca67d00` · Tamanho publicado: 168.980.244 bytes.
+Versão: `0.9.13-dev-ca67d00` · Tamanho publicado: 169.014.999 bytes.
 
 O instalador foi compilado e passou pelo teste automatizado de instalação, atualização sobre versão anterior e desinstalação com preservação dos dados. O teste automatizado não substitui a conferência visual e funcional em Windows limpo.
 
@@ -23,6 +23,8 @@ O instalador foi compilado e passou pelo teste automatizado de instalação, atu
 - Auditoria de datas, vínculos, competências, salários ausentes ou conflitantes, concomitância, indicadores conhecidos e pendências; exportação dos achados em CSV/XLSX.
 - Pré-análise do CNIS antes do cadastro definitivo. O usuário pode conferir os dados e a simulação preliminar antes de escolher **Cadastrar pessoa e importar CNIS**; cancelar a pré-análise não cria cadastro no banco principal.
 - Datas civis em **DD/MM/AAAA** nas telas cobertas; competências mensais em **AAAA-MM**. O banco mantém datas normalizadas em ISO.
+- Painel operacional pós-leitura com resumo de vínculos, competências, indicadores, remunerações, confiança de extração e texto de origem; consulta de significado/efeito de indicadores e edição auditada dos dados do cliente.
+- Área **Mínimo e regularização** aberta inicialmente, com consolidação mensal de vínculos concomitantes, comparação com o mínimo histórico, diferença de base, situação em linguagem clara e orientação do que conferir. A estimativa de complemento só aparece quando categoria e dados permitem; conflitos, salários ausentes e enquadramentos específicos ficam explicados, sem valor presumido.
 
 A extração automática não inventa salários nem transforma indicador desconhecido em conclusão jurídica. Dados com baixa confiança, divergência ou pendência bloqueante ficam fora da prévia automática e são apresentados para conferência.
 
