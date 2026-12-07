@@ -4673,22 +4673,28 @@ class PrevidenciarioApp:
         existing_operations = list(pending.get("correction_operations") or [])
         target_options = ["NOVO — adicionar registro hipotético"]
         target_map = {target_options[0]: {"alvo_tipo": "NOVO", "alvo_id": None}}
+        # Use a fotografia hipotética ativa para exibir também os registros
+        # incluídos em operações anteriores. Os IDs negativos são estáveis,
+        # pois o cenário cumulativo é reaplicado sempre a partir da base original.
+        active_snapshot = pending.get("hypothetical_snapshot") or base_snapshot
 
-        for row in base_snapshot["vinculos"]:
+        for row in active_snapshot["vinculos"]:
+            hypothetical_label = " HIPOTÉTICO" if row.get("origem_cenario") else ""
             label = (
-                f"VÍNCULO #{row['id']} — {row.get('empregador') or row.get('categoria') or 'Vínculo'} "
+                f"VÍNCULO{hypothetical_label} #{row['id']} — {row.get('empregador') or row.get('categoria') or 'Vínculo'} "
                 f"({formatar_data_br(row.get('data_inicio'), 'sem início')} a "
                 f"{formatar_data_br(row.get('data_fim'), 'em aberto')})"
             )
             target_options.append(label)
             target_map[label] = {"alvo_tipo": "VINCULO", "alvo_id": int(row["id"])}
-        for row in base_snapshot["remuneracoes"]:
+        for row in active_snapshot["remuneracoes"]:
             amount = (
                 "salário não identificado"
                 if row.get("salario_contribuicao_ausente")
                 else money(int(row.get("valor_centavos") or 0))
             )
-            label = f"REMUNERAÇÃO #{row['id']} — {row.get('competencia') or 'sem competência'} ({amount})"
+            hypothetical_label = " HIPOTÉTICA" if row.get("origem_cenario") else ""
+            label = f"REMUNERAÇÃO{hypothetical_label} #{row['id']} — {row.get('competencia') or 'sem competência'} ({amount})"
             target_options.append(label)
             target_map[label] = {"alvo_tipo": "REMUNERACAO", "alvo_id": int(row["id"])}
 
@@ -4796,7 +4802,17 @@ class PrevidenciarioApp:
                      "values": ["COMUM", "RECOLHIMENTO", "ESPECIAL", "RURAL", "PCD", "MAGISTERIO"]},
                     {"key": "data_inicio", "label": "Data inicial", "hint": "DD/MM/AAAA"},
                     {"key": "data_fim", "label": "Data final (opcional)", "hint": "DD/MM/AAAA"},
-                    {"key": "tipo_filiado", "label": "Tipo de filiado (opcional)"},
+                    {
+                        "key": "tipo_filiado",
+                        "label": "Tipo de filiado (quando conhecido)",
+                        "type": "combo",
+                        "values": [
+                            "NAO_INFORMADO", "EMPREGADO", "EMPREGADO_DOMESTICO",
+                            "CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO",
+                            "TRABALHADOR_AVULSO", "SEGURADO_ESPECIAL",
+                        ],
+                        "default": "NAO_INFORMADO",
+                    },
                     {"key": "especial_grau", "label": "Grau especial 15/20/25 (se especial)"},
                 ]
                 add_dialog = FormDialog(self.root, "Adicionar período hipotético", add_fields)
@@ -4812,15 +4828,36 @@ class PrevidenciarioApp:
                     "categoria": str(data_add.get("categoria") or "COMUM").upper(),
                     "data_inicio": str(start_date),
                     "data_fim": end_date,
-                    "tipo_filiado": str(data_add.get("tipo_filiado") or "").strip() or None,
+                    "tipo_filiado": (
+                        str(data_add.get("tipo_filiado") or "").strip().upper()
+                        if str(data_add.get("tipo_filiado") or "").strip().upper() not in {"", "NAO_INFORMADO"}
+                        else None
+                    ),
                     "especial_grau": int(grade_raw) if grade_raw else None,
                 }
             elif action == "INCLUIR_REMUNERACAO_HIPOTETICA":
+                link_options = ["Sem vínculo específico"]
+                link_option_ids: dict[str, Optional[int]] = {link_options[0]: None}
+                for link_row in active_snapshot["vinculos"]:
+                    label = (
+                        f"#{link_row['id']} — {link_row.get('empregador') or link_row.get('categoria') or 'Vínculo'} "
+                        f"({formatar_data_br(link_row.get('data_inicio'), 'sem início')})"
+                    )
+                    if link_row.get("origem_cenario"):
+                        label += " [HIPOTÉTICO]"
+                    link_options.append(label)
+                    link_option_ids[label] = int(link_row["id"])
                 add_fields = [
                     {"key": "competencia", "label": "Competência", "hint": "AAAA-MM"},
                     {"key": "valor", "label": "Salário de contribuição", "hint": "R$ 1.500,00"},
-                    {"key": "vinculo_id", "label": "ID do vínculo (opcional)",
-                     "hint": "Use #1, #2 ou o ID negativo de vínculo hipotético já adicionado."},
+                    {
+                        "key": "vinculo_id",
+                        "label": "Vínculo associado (opcional)",
+                        "type": "combo",
+                        "values": link_options,
+                        "default": link_options[0],
+                        "hint": "Selecione inclusive um vínculo hipotético adicionado nesta mesma simulação.",
+                    },
                 ]
                 add_dialog = FormDialog(self.root, "Adicionar competência hipotética", add_fields)
                 self.root.wait_window(add_dialog)
@@ -4829,11 +4866,13 @@ class PrevidenciarioApp:
                 data_add = add_dialog.result
                 month = str(data_add.get("competencia") or "").strip()
                 amount = self.db.money_to_cents(str(data_add.get("valor") or ""))
-                link_raw = str(data_add.get("vinculo_id") or "").strip().replace("#", "")
+                link_choice = str(data_add.get("vinculo_id") or link_options[0])
+                if link_choice not in link_option_ids:
+                    raise ValueError("Selecione um vínculo válido para associar a competência.")
                 parsed_value = {
                     "competencia": month,
                     "valor_centavos": amount,
-                    "vinculo_id": int(link_raw) if link_raw else None,
+                    "vinculo_id": link_option_ids[link_choice],
                 }
 
             operation = {
