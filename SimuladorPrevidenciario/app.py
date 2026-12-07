@@ -2861,6 +2861,10 @@ class PrevidenciarioApp:
         if rate is None:
             messagebox.showwarning("Alíquota ausente", "Informe e confira a alíquota original antes de simular.", parent=self.root)
             return
+        rate_bps = _ui_centavos_inteiros_nao_negativos(rate)
+        if rate_bps is None or rate_bps <= 0:
+            messagebox.showwarning("Alíquota inválida", "A alíquota cadastrada está inválida. Corrija-a antes de simular.", parent=self.root)
+            return
         if category not in {"CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "MEI", "SEGURADO_ESPECIAL"}:
             messagebox.showwarning(
                 "Categoria exige análise",
@@ -2877,7 +2881,7 @@ class PrevidenciarioApp:
             )
             return
         expected_rate = 1100 if plan == "SIMPLIFICADO_11" else 500
-        if int(rate) != expected_rate:
+        if rate_bps != expected_rate:
             messagebox.showwarning(
                 "Alíquota e plano divergentes",
                 "A alíquota informada não corresponde ao plano selecionado. Corrija os dados antes de simular.",
@@ -2885,7 +2889,6 @@ class PrevidenciarioApp:
             )
             return
         salary_cents = _ui_centavos_inteiros_nao_negativos(row.get("valor_centavos"))
-        rate_bps = _ui_centavos_inteiros_nao_negativos(rate)
         if salary_cents is None:
             messagebox.showwarning(
                 "Base inválida",
@@ -2895,9 +2898,6 @@ class PrevidenciarioApp:
             return
         if row.get("salario_contribuicao_ausente") or salary_cents <= 0:
             messagebox.showwarning("Base ausente", "Informe o salário de contribuição da competência antes de simular.", parent=self.root)
-            return
-        if rate_bps is None or rate_bps <= 0:
-            messagebox.showwarning("Alíquota inválida", "A alíquota cadastrada está inválida. Corrija-a antes de simular.", parent=self.root)
             return
         try:
             amount = estimate_completion_to_20(salary_cents, rate_bps)
@@ -2909,7 +2909,7 @@ class PrevidenciarioApp:
             "Complemento nominal estimado para 20%",
             f"Competência: {row['competencia']}\n"
             f"Salário de contribuição informado: {money(salary_cents)}\n"
-            f"Alíquota original cadastrada: {int(rate) / 100:.2f}%\n"
+            f"Alíquota original cadastrada: {Decimal(rate_bps) / Decimal(100):.2f}%\n"
             f"Complemento aritmético estimado: {money(amount)}\n\n"
             "ATENÇÃO: este valor é apenas a diferença nominal entre a alíquota cadastrada e 20% sobre a base informada. "
             "Não inclui juros, multa, atualização, vencimento ou eventuais regras específicas da competência. "
