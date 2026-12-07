@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+import pytest
+
 from projecao_previdenciaria import simular_projecao
 
 
@@ -36,6 +38,31 @@ def _projection_base():
     minimums["2026-12"] = 162100
     ceilings["2026-12"] = 847555
     return salary_rows, factors, minimums, ceilings
+
+
+def _projection_args():
+    salaries, factors, minimums, ceilings = _projection_base()
+    return {
+        "nascimento": "1965-01-01",
+        "sexo": "M",
+        "primeira_filiacao_confirmada": "2000-01-01",
+        "periodos_historicos": [{
+            "inicio": "2000-01-01",
+            "fim": None,
+            "categoria": "COMUM",
+            "especial_grau": None,
+            "contar": True,
+            "especial_conversao_confirmada": False,
+        }],
+        "salarios_historicos": salaries,
+        "fatores_correcao_atuais": factors,
+        "salario_minimo_historico": minimums,
+        "teto_historico": ceilings,
+        "data_referencia": "2026-12-03",
+        "salario_contribuicao_centavos": 400000,
+        "horizonte_anos": 1,
+        "modalidade": "FACULTATIVO_20",
+    }
 
 
 def test_projecao_compara_primeira_data_e_maior_rmi_sem_gravar_contribuicoes():
@@ -374,3 +401,54 @@ def test_projecao_preserva_pendencia_documental_de_tempo_em_todos_os_cenarios():
     assert result["tempo_tem_pendencias_documentais"] is True
     assert any("Tempo histórico pendente de conferência documental" in warning
                for warning in result["avisos"])
+
+
+@pytest.mark.parametrize("invalid_value", ["false", "0", 0, 1, None])
+def test_projecao_rejeita_declaracao_de_enquadramento_nao_booleana(invalid_value):
+    with pytest.raises(ValueError, match="declaração de enquadramento.*booleano"):
+        simular_projecao(**_projection_args(), declaracao_enquadramento=invalid_value)
+
+
+@pytest.mark.parametrize("field", ["contar", "especial_conversao_confirmada"])
+@pytest.mark.parametrize("invalid_value", ["false", "0", 0, 1, None])
+def test_projecao_rejeita_flags_de_periodo_nao_booleanas(field, invalid_value):
+    args = _projection_args()
+    args["periodos_historicos"][0][field] = invalid_value
+    with pytest.raises(ValueError, match=field):
+        simular_projecao(**args)
+
+
+@pytest.mark.parametrize("field", ["descartar", "valido", "carencia_confirmada"])
+@pytest.mark.parametrize("invalid_value", ["false", "0", 0, 1, None])
+def test_projecao_rejeita_flags_de_salario_nao_booleanas(field, invalid_value):
+    args = _projection_args()
+    args["salarios_historicos"][0][field] = invalid_value
+    with pytest.raises(ValueError, match=field):
+        simular_projecao(**args)
+
+
+@pytest.mark.parametrize("field", ["salario_minimo_historico", "teto_historico"])
+@pytest.mark.parametrize("invalid_value", [True, 100.5, "100.5", 0, -1, "NaN"])
+def test_projecao_rejeita_tabelas_monetarias_invalidas(field, invalid_value):
+    args = _projection_args()
+    competence = "2026-11"
+    args[field][competence] = invalid_value
+    with pytest.raises(ValueError, match="inteiro positivo em centavos"):
+        simular_projecao(**args)
+
+
+@pytest.mark.parametrize("invalid_salary", [True, 100.5, "100.5", 0, -1, "NaN"])
+def test_projecao_rejeita_salario_historico_invalido(invalid_salary):
+    args = _projection_args()
+    args["salarios_historicos"][0]["valor_centavos"] = invalid_salary
+    with pytest.raises(ValueError, match="inteiro positivo em centavos"):
+        simular_projecao(**args)
+
+
+@pytest.mark.parametrize("field", ["carencia_tem_pendencias", "tempo_tem_pendencias_documentais"])
+@pytest.mark.parametrize("invalid_value", ["false", "0", 0, 1, None])
+def test_projecao_rejeita_flags_de_pendencia_nao_booleanas(field, invalid_value):
+    args = _projection_args()
+    args[field] = invalid_value
+    with pytest.raises(ValueError, match="booleano"):
+        simular_projecao(**args)
