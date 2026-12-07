@@ -8,7 +8,7 @@ Aplicativo desktop local para organizar CNIS, revisar dados contributivos e apoi
 
 [**Baixar instalador Windows (.exe)**](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-1af5521/SimuladorJuridicoPrevidenciarioSetup.exe)
 
-Versão: `0.9.13-dev-ca67d00` · Tamanho publicado: 169.014.999 bytes.
+Versão: `0.9.13-dev-1af5521` · Tamanho publicado: 169.014.999 bytes.
 
 O instalador foi compilado e passou pelo teste automatizado de instalação, atualização sobre versão anterior e desinstalação com preservação dos dados. O teste automatizado não substitui a conferência visual e funcional em Windows limpo.
 
