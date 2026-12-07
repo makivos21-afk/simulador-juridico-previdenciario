@@ -559,6 +559,26 @@ def analisar_cnis(
     below_minimum_rows.sort(
         key=lambda item: (str(item.get("competencia") or ""), str(item.get("status") or ""))
     )
+    status_labels = {
+        "BASE_OFICIAL_AUSENTE": "Salário mínimo oficial não cadastrado",
+        "CONFERENCIA_OBRIGATORIA": "Conferência obrigatória",
+        "SALARIO_NAO_IDENTIFICADO": "Salário não identificado",
+        "ACIMA_DO_MINIMO": "Acima do mínimo",
+        "NO_MINIMO": "No mínimo",
+        "ESTIMATIVA_POR_CATEGORIA": "Complemento estimado — revisar",
+        "CONFIRMAR_PLANO_CI": "Confirmar plano do contribuinte individual",
+        "REGULARIZACAO_ESPECIFICA": "Regularização específica",
+        "REVISAR_REGRA_ANTERIOR": "Revisar regra anterior à Reforma",
+        "CONFIRMAR_CONCOMITANCIA": "Conferir vínculos concomitantes",
+        "CONFIRMAR_CATEGORIA": "Confirmar categoria",
+        "CATEGORIA_NAO_IDENTIFICADA": "Categoria não identificada",
+        "SEM_LANCAMENTO_NO_VINCULO": "Sem lançamento no vínculo",
+    }
+    for item in below_minimum_rows:
+        item["status_label"] = status_labels.get(
+            str(item.get("status") or ""),
+            str(item.get("status") or "Situação não classificada").replace("_", " ").title(),
+        )
 
     indicator_rows = []
     for item in all_indicators:
