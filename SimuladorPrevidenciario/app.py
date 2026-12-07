@@ -2762,9 +2762,9 @@ class PrevidenciarioApp:
             {"key": "data_pagamento", "label": "Data de pagamento", "hint": "Formato brasileiro DD/MM/AAAA, se disponível."},
             {"key": "valor_contribuicao", "label": "Valor da contribuição", "hint": "Ex.: 165,00"},
             {"key": "aliquota_percentual", "label": "Alíquota (%)", "hint": "Ex.: 5, 11 ou 20. A alíquota válida depende da categoria e da competência."},
-            {"key": "categoria_contribuicao", "label": "Categoria do recolhimento", "type": "combo", "values": ["", "CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO", "MEI", "EMPREGADO", "DOMESTICO", "AVULSO", "SEGURADO_ESPECIAL", "SEGURADO_ESPECIAL_FACULTATIVO", "NAO_IDENTIFICADA"]},
+            {"key": "categoria_contribuicao", "label": "Categoria do recolhimento", "type": "combo", "values": ["", "CONTRIBUINTE_INDIVIDUAL", "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA", "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA", "FACULTATIVO", "MEI", "EMPREGADO", "DOMESTICO", "AVULSO", "SEGURADO_ESPECIAL", "SEGURADO_ESPECIAL_FACULTATIVO", "NAO_IDENTIFICADA"]},
             {"key": "carencia_confirmada", "label": "Confirmar uso desta contribuição na carência", "type": "check", "check_text": "Conferi a tempestividade do primeiro recolhimento e a regularidade aplicável (art. 27, II, Lei 8.213/91)", "hint": "Validação separada da revisão do valor. Necessária para CI/facultativo e segurado especial que recolhe facultativamente. Marque somente após conferir datas de pagamento, primeira contribuição sem atraso e regularidade das competências."},
-            {"key": "plano_contribuicao", "label": "Plano de contribuição", "type": "combo", "values": ["", "NORMAL_20", "SIMPLIFICADO_11", "BAIXA_RENDA_5", "OUTRO_OU_NAO_IDENTIFICADO"]},
+            {"key": "plano_contribuicao", "label": "Plano/categoria de contribuição", "type": "combo", "values": ["", "NORMAL_20", "SIMPLIFICADO_11", "BAIXA_RENDA_5", "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA", "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA", "OUTRO_OU_NAO_IDENTIFICADO"]},
             {"key": "salario_contribuicao", "label": "Salário de contribuição", "hint": "Ex.: 1.500,00"},
             {"key": "indicador_cnis", "label": "Indicadores CNIS"},
             {"key": "tipo_lancamento", "label": "Tipo de lançamento", "type": "combo", "values": ["REMUNERACAO", "CONTRIBUICAO"]},
@@ -4973,6 +4973,8 @@ class PrevidenciarioApp:
                     "Trabalhador avulso": "TRABALHADOR_AVULSO",
                     "Contribuinte individual — normal (20%)": "CONTRIBUINTE_INDIVIDUAL_20",
                     "Contribuinte individual — simplificado (11%)": "CONTRIBUINTE_INDIVIDUAL_11",
+                    "CI prestador de serviço a empresa — confirmar regularização": "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+                    "CI associado/prestador por cooperativa — confirmar regularização": "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
                     "Facultativo — normal (20%)": "FACULTATIVO_20",
                     "Facultativo — simplificado (11%)": "FACULTATIVO_11",
                     "Facultativo baixa renda (5%)": "FACULTATIVO_BAIXA_RENDA_5",
@@ -6848,6 +6850,29 @@ class PrevidenciarioApp:
                 bg=BG, fg=MUTED, font=("Segoe UI", 8),
             ).pack(side="left", padx=10)
 
+        below_status_labels = {
+            "ACIMA_DO_MINIMO": "Acima do mínimo",
+            "NO_MINIMO": "No mínimo",
+            "BASE_OFICIAL_AUSENTE": "Base oficial ausente",
+            "CONFERENCIA_OBRIGATORIA": "Conferência obrigatória",
+            "SALARIO_NAO_IDENTIFICADO": "Salário não identificado",
+            "REVISAR_REGRA_ANTERIOR": "Revisar regra anterior à EC 103/2019",
+            "REGULARIZACAO_ESPECIFICA": "Regularização específica",
+            "REGULARIZACAO_ESPECIFICA_CI_EMPRESA": "Regularização específica — CI prestador a empresa/cooperativa",
+            "CONFIRMAR_PLANO_CI": "Confirmar plano do contribuinte individual",
+            "CONFIRMAR_CONCOMITANCIA": "Confirmar concomitância",
+            "CONFIRMAR_CATEGORIA": "Confirmar categoria",
+            "CATEGORIA_NAO_IDENTIFICADA": "Categoria não identificada",
+            "ESTIMATIVA_POR_CATEGORIA": "Estimativa preliminar por categoria",
+        }
+
+        def below_status_label(item: dict[str, Any]) -> str:
+            status = str(item.get("status") or "")
+            return below_status_labels.get(
+                status,
+                status.replace("_", " ").capitalize() if status else "—",
+            )
+
         def below_detail(item: dict[str, Any]) -> str:
             body = [
                 f"Competência: {item.get('competencia')}",
@@ -6856,7 +6881,7 @@ class PrevidenciarioApp:
                 f"Diferença de base até o mínimo: {text_money(item.get('diferenca_base_centavos'))}",
                 f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
                 f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
-                f"Situação: {item.get('status')}",
+                f"Situação: {below_status_label(item)}",
                 "",
                 str(item.get("explicacao") or ""),
                 "",
@@ -6895,7 +6920,7 @@ class PrevidenciarioApp:
                 text_money(item.get("diferenca_base_centavos")),
                 (str(item.get("aliquota_complementacao_percentual")) + "%") if item.get("aliquota_complementacao_percentual") else "—",
                 text_money(item.get("complementacao_estimada_centavos")),
-                item.get("status") or "—",
+                below_status_label(item),
             ),
             below_detail,
             lambda item: (

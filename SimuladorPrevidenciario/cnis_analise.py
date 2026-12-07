@@ -21,6 +21,12 @@ CATEGORIAS_CI = {
     "CI",
     "AUTONOMO",
     "CONTRIBUINTE_INDIVIDUAL_20",
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
+}
+CATEGORIAS_CI_PRESTADOR_EMPRESA = {
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
 }
 CATEGORIAS_FORA_AJUSTE_EC103 = {
     "CONTRIBUINTE_INDIVIDUAL_11",
@@ -105,20 +111,52 @@ def _eligible_adjustment(
     categories: set[str],
     rows: list[dict[str, Any]],
 ) -> tuple[str, Decimal | None, str]:
-    """Determina se há base documental suficiente para estimar o complemento EC103."""
+    """Determina se há base documental suficiente para estimar a regularização."""
+    if not categories:
+        return (
+            "CATEGORIA_NAO_IDENTIFICADA",
+            None,
+            "O CNIS não permitiu identificar a categoria de filiação vinculada ao salário.",
+        )
+
+    # O CI que presta serviços a empresa/cooperativa tem rota própria de
+    # regularização por GPS. Para competências a partir de 11/2019 também
+    # deve ser conferida a possibilidade de ajuste da EC 103/2019.
+    # Não presumir via, guia, acréscimos ou alíquota apenas pelo CNIS.
+    if categories & CATEGORIAS_CI_PRESTADOR_EMPRESA:
+        if categories <= CATEGORIAS_CI_PRESTADOR_EMPRESA:
+            explanation = (
+                "Contribuinte individual prestador de serviço a empresa ou cooperativa: "
+                "o INSS prevê regularização específica por GPS, pelo serviço de Cálculo "
+                "de GPS Diferença de Valor Devido. O painel mostra somente a diferença "
+                "entre remuneração e piso; não emite guia, não calcula encargos e não "
+                "presume o valor final a recolher."
+            )
+            if competence >= "2019-11":
+                explanation += (
+                    " Para competências a partir de 11/2019, confira também a "
+                    "possibilidade de ajuste pelo art. 29 da EC 103/2019 e a via "
+                    "adequada ao histórico concreto."
+                )
+            return (
+                "REGULARIZACAO_ESPECIFICA_CI_EMPRESA",
+                None,
+                explanation,
+            )
+        return (
+            "CONFIRMAR_CONCOMITANCIA",
+            None,
+            "Há enquadramento de CI prestador a empresa/cooperativa junto com outra "
+            "categoria ou plano. Confirme a composição mensal e a via de regularização "
+            "antes de qualquer estimativa.",
+        )
+
     if competence < "2019-11":
         return (
             "REVISAR_REGRA_ANTERIOR",
             None,
             "Competência anterior à aplicação dos ajustes do art. 29 da EC 103/2019. "
             "Não foi aplicada automaticamente a fórmula pós-Reforma.",
-        )
-
-    if not categories:
-        return (
-            "CATEGORIA_NAO_IDENTIFICADA",
-            None,
-            "O CNIS não permitiu identificar a categoria de filiação vinculada ao salário.",
         )
 
     if categories & CATEGORIAS_FORA_AJUSTE_EC103:
@@ -194,7 +232,6 @@ def _eligible_adjustment(
         "A categoria ou o enquadramento não foi identificado com segurança suficiente "
         "para calcular uma complementação.",
     )
-
 
 def analisar_cnis(
     vinculos: list[dict[str, Any]],
@@ -408,21 +445,20 @@ def analisar_cnis(
             explanation = "A soma preliminar dos salários de contribuição alcança o limite mínimo mensal."
         else:
             gap = minimum - total
-            if competence < "2019-11":
-                status = "REVISAR_REGRA_ANTERIOR"
-                rate = None
-                estimated = None
-                explanation = "A comparação com o mínimo é informativa. O ajuste do art. 29 da EC 103/2019 não é aplicado automaticamente a esta competência."
-            else:
-                status, rate, explanation = _eligible_adjustment(competence, categories, included)
-                if rate is not None:
-                    estimated = int(
-                        (Decimal(gap) * rate / Decimal(100)).quantize(
-                            Decimal("1"), rounding=ROUND_HALF_UP
-                        )
+            # Toda decisão de enquadramento fica centralizada na mesma função,
+            # inclusive para não ocultar a rota específica de CI prestador em
+            # competências anteriores à EC 103/2019.
+            status, rate, explanation = _eligible_adjustment(
+                competence, categories, included
+            )
+            if rate is not None:
+                estimated = int(
+                    (Decimal(gap) * rate / Decimal(100)).quantize(
+                        Decimal("1"), rounding=ROUND_HALF_UP
                     )
-                else:
-                    estimated = None
+                )
+            else:
+                estimated = None
 
         below_minimum_rows.append({
             "competencia": competence,
@@ -464,6 +500,7 @@ def analisar_cnis(
                     "CONFIRMAR_CATEGORIA",
                     "CONFIRMAR_CONCOMITANCIA",
                     "REGULARIZACAO_ESPECIFICA",
+                    "REGULARIZACAO_ESPECIFICA_CI_EMPRESA",
                     "REVISAR_REGRA_ANTERIOR",
                     "CONFERENCIA_OBRIGATORIA",
                 }
