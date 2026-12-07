@@ -5610,24 +5610,32 @@ class PrevidenciarioApp:
         reference_competence = date.today().strftime("%Y-%m")
         try:
             current_minimum = self.db.get_salario_minimo(reference_competence)
+            current_ceiling = self.db.get_teto_rgps(reference_competence)
         except Exception as exc:
             messagebox.showerror(
-                "Base oficial indisponível",
+                "Bases oficiais indisponíveis",
                 (
-                    f"Não foi possível validar o salário mínimo oficial de {reference_competence}. "
-                    "Corrija ou atualize a base oficial antes de projetar a aposentadoria.\n\n"
+                    f"Não foi possível validar o salário mínimo e/ou o teto RGPS "
+                    f"da competência {reference_competence}. Corrija ou atualize "
+                    "as bases oficiais antes de projetar a aposentadoria.\n\n"
                     f"Detalhe: {exc}"
                 ),
                 parent=self.root,
             )
             return
+        missing_bases = []
         if current_minimum is None:
+            missing_bases.append("salário mínimo")
+        if current_ceiling is None:
+            missing_bases.append("teto RGPS")
+        if missing_bases:
             messagebox.showwarning(
-                "Base oficial ausente",
+                "Bases oficiais ausentes",
                 (
-                    f"Não há salário mínimo oficial cadastrado para {reference_competence}. "
-                    "A projeção foi interrompida; nenhum valor presumido será usado. "
-                    "Atualize as bases oficiais e tente novamente."
+                    f"Não há { ' e '.join(missing_bases) } oficial(is) cadastrado(s) "
+                    f"para {reference_competence}. A projeção foi interrompida; "
+                    "nenhum valor presumido será usado. Atualize as bases oficiais "
+                    "e tente novamente."
                 ),
                 parent=self.root,
             )
