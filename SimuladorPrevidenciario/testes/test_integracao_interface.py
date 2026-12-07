@@ -1974,3 +1974,14 @@ def test_money_nao_trunca_centavos_invalidos(invalid_value):
 def test_money_mantem_none_e_centavos_inteiros():
     assert money(None) == "—"
     assert money(200000) == "R$ 2.000,00"
+
+
+def test_alerta_cnis_mostra_centavos_fracionarios_sem_truncar():
+    formatted = cnis_validation_findings_text([{
+        "codigo": "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
+        "severidade": "REVISAO_OBRIGATORIA",
+        "valores_centavos": [200000, 200000.5],
+    }])
+    assert "R$ 2.000,00" in formatted
+    assert "VALOR INVÁLIDO" in formatted
+    assert "R$ 2.000,01" not in formatted
