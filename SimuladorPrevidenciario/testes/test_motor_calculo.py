@@ -1408,3 +1408,27 @@ def test_transicao_reforma_novembro_2019_salario_abaixo_minimo_nao_adiciona_mes(
     assert result["dias"] == 12
     assert result["tem_pendencias"] is True
     assert result["competencias_pendentes_pos_reforma"][0]["competencia"] == "2019-11"
+
+
+def test_carencia_novembro_2019_empregado_domestico_e_avulso_iniciados_antes_da_reforma_contam_abaixo_minimo():
+    for categoria in ("EMPREGADO", "EMPREGADO_DOMESTICO", "TRABALHADOR_AVULSO"):
+        salario = Salario(
+            "2019-11", 50000,
+            tipo_filiado=categoria,
+            inicio_vinculo="2019-11-01",
+        )
+        assert carencia_meses(
+            [salario], {"2019-11": 100000}, "2019-11-30"
+        ) == 1
+
+
+def test_carencia_novembro_2019_ci_e_facultativo_abaixo_minimo_nao_recebem_excecao():
+    for categoria in ("CONTRIBUINTE_INDIVIDUAL", "FACULTATIVO"):
+        salario = Salario(
+            "2019-11", 50000,
+            tipo_filiado=categoria,
+            carencia_confirmada=True,
+        )
+        assert carencia_meses(
+            [salario], {"2019-11": 100000}, "2019-11-30"
+        ) == 0
