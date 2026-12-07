@@ -9,6 +9,7 @@ apresentados como aptos a emitir RMI ou parecer definitivo.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 import os
 import re
 import sqlite3
@@ -5509,10 +5510,10 @@ class PrevidenciarioApp:
 
 
     def _preview_cnis_before_registration(self) -> None:
-        """Calcula o CNIS em banco temporário, sem cadastrar ou persistir no banco principal."""
+        """Lê, audita e calcula o CNIS sem criar pessoa no cadastro de clientes."""
         path = filedialog.askopenfilename(
             parent=self.root,
-            title="Selecionar CNIS para análise antes do cadastro",
+            title="Selecionar CNIS para prévia, diagnóstico e planejamento",
             filetypes=[("PDF", "*.pdf"), ("Todos os arquivos", "*.*")],
         )
         if not path:
@@ -5520,93 +5521,179 @@ class PrevidenciarioApp:
         self.pending_cnis_registration = None
         if hasattr(self, "cnis_register_pending_button"):
             self.cnis_register_pending_button.configure(state="disabled")
+
+        created_study_id: Optional[int] = None
         try:
             parsed = read_cnis(path)
             suggestion = montar_dados_pre_cadastro(parsed)
             personal = dict(suggestion.get("dados_pessoais") or {})
-            initial = {
-                "nome": personal.get("nome_completo") or "",
-                "cpf": personal.get("cpf") or "",
-                "nit_pis_pasep": personal.get("pis_pasep") or "",
-                "data_nascimento": formatar_data_br(personal.get("data_nascimento"), ""),
-                "sexo": personal.get("sexo") or "NAO_INFORMADO",
-            }
             fields = [
-                {"key": "nome", "label": "Nome identificado no CNIS"},
-                {"key": "cpf", "label": "CPF identificado no CNIS", "hint": "Pode ser conferido agora e corrigido no cadastro definitivo."},
-                {"key": "nit_pis_pasep", "label": "PIS/PASEP/NIT"},
-                {"key": "data_nascimento", "label": "Data de nascimento", "hint": "Formato brasileiro DD/MM/AAAA."},
+                {
+                    "key": "data_nascimento",
+                    "label": "Data de nascimento",
+                    "hint": "Extraída do CNIS quando disponível. Se estiver ausente, informe aqui; não é necessário anexar CTPS ou outro documento para executar a prévia.",
+                },
                 {
                     "key": "sexo",
-                    "label": "Sexo para as regras previdenciárias",
+                    "label": "Sexo para avaliação das regras",
                     "type": "combo",
                     "values": ["M", "F", "NAO_INFORMADO"],
                     "default": "NAO_INFORMADO",
-                    "hint": "O motor precisa de M ou F para avaliar as regras dependentes de sexo. Confira o dado antes de continuar.",
+                    "hint": "O dado é usado nas regras que têm requisitos diferentes para homens e mulheres. Se não estiver no CNIS, informe para liberar a análise completa.",
+                },
+                {
+                    "key": "data_referencia",
+                    "label": "Data-base da prévia",
+                    "hint": "Data até a qual o CNIS será analisado (DD/MM/AAAA). Não significa DER protocolada.",
                 },
             ]
-            dialog = FormDialog(self.root, "Dados mínimos para a prévia do CNIS", fields, initial)
+            initial = {
+                "data_nascimento": formatar_data_br(personal.get("data_nascimento"), ""),
+                "sexo": personal.get("sexo") or "NAO_INFORMADO",
+                "data_referencia": date.today().strftime("%d/%m/%Y"),
+            }
+            dialog = FormDialog(
+                self.root,
+                "Dados mínimos para calcular somente com o CNIS",
+                fields,
+                initial,
+            )
             self.root.wait_window(dialog)
             if not dialog.result:
                 return
-            profile = dict(dialog.result)
+
             birth_iso = iso_date_or_none(
-                str(profile.get("data_nascimento") or ""),
+                str(dialog.result.get("data_nascimento") or ""),
                 "Data de nascimento",
                 required=True,
             )
-            sex = str(profile.get("sexo") or "").strip().upper()
+            sex = str(dialog.result.get("sexo") or "").strip().upper()
             if sex not in {"M", "F"}:
-                raise ValueError("Para calcular os requisitos previdenciários, informe o sexo como M ou F. O cadastro definitivo ainda poderá ser conferido depois.")
-
-            with tempfile.TemporaryDirectory(prefix="simprev_cnis_previa_") as temporary_dir:
-                preview_db = Database(Path(temporary_dir) / "previa.sqlite3")
-                # Copia o estado local de referência (tabelas legais e fatores importados)
-                # para ambiente descartável. Nada é gravado no banco principal.
-                with self.db.connection() as source_connection:
-                    target_connection = sqlite3.connect(str(preview_db.db_path), timeout=15.0)
-                    try:
-                        source_connection.backup(target_connection)
-                    finally:
-                        target_connection.close()
-
-                used_cpfs = {digits(client.get("cpf")) for client in preview_db.list_clients()}
-                temporary_cpf = next(
-                    (f"{number:011d}" for number in range(1, 1000000) if f"{number:011d}" not in used_cpfs),
-                    None,
+                raise ValueError(
+                    "Informe M ou F para calcular as regras previdenciárias dependentes do sexo. "
+                    "Não é necessário anexar outro documento."
                 )
-                if temporary_cpf is None:
-                    raise RuntimeError("Não foi possível reservar um identificador temporário para a prévia.")
-                preview_client_id = preview_db.add_client(
-                    nome=str(profile.get("nome") or "").strip() or "Segurado — prévia CNIS",
-                    cpf=temporary_cpf,
-                    nit_pis_pasep=str(profile.get("nit_pis_pasep") or "").strip() or None,
-                    data_nascimento=str(birth_iso),
-                    sexo=sex,
-                )
-                imported = save_to_database(parsed, preview_client_id, database=preview_db)
-                calculation = analisar_cliente(
-                    preview_db,
-                    preview_client_id,
-                    modo_automatico=True,
-                )
+            reference_iso = iso_date_or_none(
+                str(dialog.result.get("data_referencia") or ""),
+                "Data-base da prévia",
+                required=True,
+            )
+            assert reference_iso is not None
 
-            profile["data_nascimento"] = str(birth_iso)
-            profile["cpf"] = digits(profile.get("cpf"))
+            # Cria uma fotografia local e avulsa diretamente dos dados extraídos.
+            # Não cria cliente temporário, não copia o banco do escritório e não
+            # grava dados pessoais nas tabelas de clientes.
+            snapshot_cnis = desvincular_snapshot_cnis(
+                montar_snapshot_calculo_cnis(parsed)
+            )
+            snapshot_cnis["origem_extracao"] = "CNIS_PREVIA_SEM_CADASTRO"
+            snapshot_segurado = {
+                "data_nascimento": str(birth_iso),
+                "sexo": sex,
+                "der": None,
+                "dib": None,
+                "pbc_marco": "DER",
+                "pbc_data": None,
+                "tipo_beneficio": "NAO_INFORMADO",
+                "data_fato_gerador": None,
+            }
+            calculation = analisar_cliente(
+                self.db,
+                None,
+                str(reference_iso),
+                modo_automatico=True,
+                snapshot_cnis=snapshot_cnis,
+                snapshot_segurado=snapshot_segurado,
+            )
+
+            study_snapshot = {
+                "formato_snapshot": 1,
+                "origem": "CNIS_PREVIA_SEM_CADASTRO",
+                "cliente_id": None,
+                "capturado_em": Database._now(),
+                "segurado": deepcopy(snapshot_segurado),
+                "vinculos": deepcopy(snapshot_cnis["vinculos"]),
+                "remuneracoes": deepcopy(snapshot_cnis["remuneracoes"]),
+                "documentos_atividade_especial": [],
+                "cnis_origem": {
+                    "nome_arquivo": Path(path).name,
+                    "caminho_original": str(Path(path).expanduser().resolve()),
+                    "sha256": parsed.sha256,
+                    "paginas": parsed.paginas,
+                    "tipo_extrato": list(parsed.tipo_extrato or []),
+                    "versao_leitor": parsed.versao_leitor,
+                },
+            }
+            person_label = str(personal.get("nome_completo") or "Segurado sem cadastro").strip()
+            title = f"Prévia CNIS — {person_label} — {date.fromisoformat(reference_iso).strftime('%d/%m/%Y')}"
+            created_study_id = self.db.create_calculation_study(
+                titulo=title[:160],
+                cliente_id=None,
+                tipo_calculo="ESTUDO_AVULSO",
+                data_referencia=str(reference_iso),
+                der=None,
+                versao_motor=VERSAO_MOTOR,
+                parametros={
+                    "origem": "CNIS_PDF",
+                    "modo_analise_inicial": "AUTOMATICA_COM_REVISAO",
+                    "arquivo_cnis": Path(path).name,
+                    "hash_cnis": parsed.sha256,
+                    "paginas_cnis": parsed.paginas,
+                    "data_referencia": str(reference_iso),
+                    "sem_cadastro_de_cliente": True,
+                    "documentos_adicionais_exigidos_para_previa": [],
+                },
+                snapshot=study_snapshot,
+            )
+            study = self.db.get_calculation_study(created_study_id)
+            stored_result = montar_snapshot_calculo(calculation)
+            stored_result["id_estudo"] = created_study_id
+            stored_result["hash_fotografia_entrada"] = study["snapshot_sha256"]
+            stored_result["natureza_resultado"] = "PREVIA_AUTOMATICA_CNIS_SEM_CADASTRO"
+            self.db.save_calculation_study_result(
+                created_study_id,
+                stored_result,
+                status="EM_ANALISE",
+            )
+
             warnings = [
-                "PRÉVIA ANTES DO CADASTRO: o cálculo foi feito em banco SQLite temporário local, descartado ao concluir a análise.",
-                "Nenhum cliente, vínculo, remuneração ou PDF foi gravado no banco principal. O CNIS original não foi modificado nem enviado.",
-                "Os registros importados na prévia continuam sujeitos à confiança de extração e aos bloqueios de auditoria; revise o PDF original.",
-                f"Leitura temporária: {imported['vinculos_inseridos']} vínculo(s), {imported['remuneracoes_inseridas']} competência(s), {parsed.paginas} página(s).",
+                "PRÉVIA AUTOMÁTICA SOMENTE COM O CNIS: o sistema leu o PDF, estruturou vínculos e competências, aplicou os bloqueios conhecidos e calculou o cenário inicial.",
+                "Nenhuma pessoa ou cliente fictício foi criado. O estudo foi salvo como avulso, sem CPF/NIT no cadastro e sem alterar o CNIS original.",
+                "Não é necessário anexar CTPS, carnês, PPP ou outros documentos para executar esta primeira prévia. Dados ausentes ou duvidosos aparecem como pendências para o advogado avaliar.",
+                "A prévia utiliza registros de confiança suficiente e sem bloqueio conhecido. Registros não utilizados permanecem identificados na auditoria e não são inventados.",
+                f"CNIS analisado: {Path(path).name} | {parsed.paginas} página(s) | {len(snapshot_cnis['vinculos'])} vínculo(s) | {len(snapshot_cnis['remuneracoes'])} competência(s).",
+                f"Estudo avulso salvo: #{created_study_id}. As hipóteses posteriores serão guardadas em novas versões da fotografia, sem tocar no cadastro de clientes.",
             ]
+            if snapshot_cnis.get("vinculos_sem_data_inicial_ignorados_da_contagem"):
+                warnings.append(
+                    f"{snapshot_cnis['vinculos_sem_data_inicial_ignorados_da_contagem']} vínculo(s) sem data inicial não entraram na contagem; permanecem para conferência no CNIS original."
+                )
             warnings.extend(parsed.avisos[:8])
+            warnings.extend(calculation.get("avisos") or [])
+            profile = {
+                "nome": person_label,
+                "cpf": digits(personal.get("cpf")),
+                "nit_pis_pasep": personal.get("pis_pis_pasep") or personal.get("pis_pasep"),
+                "data_nascimento": str(birth_iso),
+                "sexo": sex,
+            }
             self.pending_cnis_registration = {
                 "result": parsed,
                 "suggestion": suggestion,
                 "personal": profile,
                 "calculation": calculation,
+                "snapshot_cnis": snapshot_cnis,
+                "snapshot_segurado": snapshot_segurado,
+                "study_snapshot": study_snapshot,
+                "study_snapshot_original": deepcopy(study_snapshot),
+                "study_snapshot_sha256": study["snapshot_sha256"],
+                "study_id": created_study_id,
+                "data_referencia": str(reference_iso),
+                "correction_operations": [],
+                "hypothetical_calculation": None,
                 "warnings": warnings,
             }
+            created_study_id = None  # O estudo foi concluído e deve ser preservado.
             if getattr(self, "current_view", None) != "calculos":
                 self.show_calculos()
             else:
@@ -5617,17 +5704,29 @@ class PrevidenciarioApp:
                     extra_warnings=warnings,
                 )
             messagebox.showinfo(
-                "Prévia CNIS calculada",
-                "A análise preliminar foi concluída sem cadastrar a pessoa no banco principal. "
-                "Confira os resultados e use “Cadastrar pessoa e importar CNIS” somente quando desejar gravar o cadastro.",
+                "Prévia CNIS concluída",
+                "O CNIS foi calculado sem cadastrar a pessoa e sem exigir outros documentos. "
+                f"Os problemas encontrados podem ser consultados na auditoria. O estudo avulso #{self.pending_cnis_registration['study_id']} foi salvo para o advogado simular correções e recalcular.",
                 parent=self.root,
             )
-        except (CNISReaderError, OSError, ValueError, sqlite3.Error, LookupError) as exc:
+        except (CNISReaderError, OSError, ValueError, sqlite3.Error, LookupError, TypeError) as exc:
+            if created_study_id is not None:
+                try:
+                    self.db.delete_calculation_study(created_study_id)
+                except Exception:
+                    pass
             messagebox.showerror("Não foi possível calcular o CNIS", str(exc), parent=self.root)
         except Exception as exc:
+            if created_study_id is not None:
+                try:
+                    self.db.delete_calculation_study(created_study_id)
+                except Exception:
+                    pass
             messagebox.showerror(
                 "Erro inesperado na prévia do CNIS",
-                f"A prévia não foi concluída. Nenhum cadastro definitivo foi criado.\n\n{type(exc).__name__}: {exc}",
+                f"A prévia não foi concluída. Nenhum cliente foi cadastrado.
+
+{type(exc).__name__}: {exc}",
                 parent=self.root,
             )
 
