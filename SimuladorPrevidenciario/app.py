@@ -6832,6 +6832,7 @@ class PrevidenciarioApp:
                 f"Status: {auditoria_60.get('status', 'não avaliado')}",
                 f"Meses de julho/1994 até a DIB: {auditoria_60.get('meses_no_periodo_jul1994_ate_dib', '—')}",
                 f"Competências com remuneração positiva revisada: {auditoria_60.get('competencias_com_remuneracao_revisada_positiva', 0)}",
+                f"Registros com valor em centavos inválido: {auditoria_60.get('registros_valor_centavos_invalidos', 0)}",
                 f"Competências com lançamento pendente: {auditoria_60.get('competencias_com_registro_pendente', 0)}",
                 f"Competências sem confirmação: {auditoria_60.get('competencias_sem_confirmacao', 0)}",
                 f"Percentual mínimo documentado: {auditoria_60.get('percentual_minimo_documentado', '—')}%",
