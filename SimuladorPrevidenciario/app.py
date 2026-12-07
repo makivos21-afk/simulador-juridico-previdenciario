@@ -25,9 +25,12 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Optional
 
 from database import Database, SCHEMA_VERSION
-from leitor_cnis import CNISReaderError, read_cnis, save_to_database, montar_dados_pre_cadastro
+from leitor_cnis import CNISReaderError, read_cnis, save_to_database, montar_dados_pre_cadastro, montar_snapshot_calculo_cnis
 from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx, interpretar_indicador_cnis
-from cenarios_acerto_cnis import capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto
+from cenarios_acerto_cnis import (
+    capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto,
+    desvincular_snapshot_cnis,
+)
 from integracao_calculos import analisar_cliente
 from comparador_cenarios import comparar_cenarios_por_data, formatar_detalhe_cenario
 from motor_calculo import VERSAO_MOTOR, _years_days
@@ -649,6 +652,7 @@ def montar_snapshot_calculo(result: dict[str, Any]) -> dict[str, Any]:
         "rmi_disponivel": bool(result.get("rmi_disponivel", False)),
         "avisos": list(result.get("avisos") or []),
         "indicadores_cnis_impacto": list(result.get("indicadores_cnis_impacto") or []),
+        "auditoria_cnis": list(result.get("auditoria_cnis") or []),
         "memoria_media_100": result.get("memoria_media_100") or {},
         "memoria_media_80": result.get("memoria_media_80") or {},
         "divisor_minimo_108": result.get("divisor_minimo_108") or {},
