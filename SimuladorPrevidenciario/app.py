@@ -6359,12 +6359,17 @@ class PrevidenciarioApp:
 
         cards = tk.Frame(window, bg=BG)
         cards.pack(fill="x", padx=18, pady=(8, 12))
+        confirmed_below_minimum = sum(
+            1 for item in below_rows
+            if item.get("diferenca_base_centavos") is not None
+            and item.get("diferenca_base_centavos") > 0
+        )
         card_data = [
             ("Vínculos", str(summary["quantidade_vinculos"]), "períodos e fontes"),
             ("Competências", str(summary["quantidade_competencias"]), "registros encontrados"),
             ("Indicadores", str(summary["quantidade_indicadores"]), "siglas para conferir"),
-            ("Abaixo do mínimo", str(len(below_rows)), "competências com pendência"),
-            ("Base a complementar", money(summary["soma_diferencas_base_centavos"]), "diferença de salário, não guia"),
+            ("Com diferença ao mínimo", str(confirmed_below_minimum), "somente meses com salário legível e base oficial"),
+            ("Diferença de base", money(summary["soma_diferencas_base_centavos"]), "valor que falta na base salarial, não é guia"),
             ("Complemento principal estimado", money(summary["soma_complementacao_estimadas_centavos"]), "sem juros, multa ou agrupamentos"),
         ]
         for index, (label, value, note) in enumerate(card_data):
@@ -6636,7 +6641,7 @@ class PrevidenciarioApp:
             return "\n".join(body)
 
         below_tab = tk.Frame(notebook, bg=BG)
-        notebook.add(below_tab, text="Abaixo do mínimo")
+        notebook.add(below_tab, text="Mínimo e regularização")
         below_note = tk.Label(
             below_tab,
             text=(
@@ -6649,7 +6654,7 @@ class PrevidenciarioApp:
         )
         below_note.pack(anchor="w", padx=8, pady=(8, 4))
         _, below_detail_box, _ = build_table_tab(
-            "Pendências abaixo do mínimo",
+            "Diferenças e registros pendentes",
             [
                 ("competence", "Competência", 100), ("total", "Salário consolidado", 145),
                 ("minimum", "Mínimo oficial", 135), ("gap", "Diferença de base", 140),
