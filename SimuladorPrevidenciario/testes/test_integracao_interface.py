@@ -1892,3 +1892,37 @@ def test_previa_cnis_exibe_datas_com_formato_brasileiro() -> None:
 
     assert "Período: 01/01/1990 a 31/12/1995" in preview
     assert "Pagamento: 15/02/1990" in preview
+
+
+def test_autoteste_de_inicializacao_valida_banco_e_base_juridica(tmp_path: Path) -> None:
+    from app import run_startup_self_test
+
+    db = Database(tmp_path / "self-test" / "simulador.sqlite3")
+    report = run_startup_self_test(db)
+
+    assert report["ok"] is True
+    assert report["schema_version"] == report["schema_version_esperado"]
+    assert report["integridade_sqlite"] == ["ok"]
+    assert report["violacoes_chaves_estrangeiras"] == []
+    assert report["tabelas_ausentes"] == []
+    assert report["contagens_base_juridica"]["normas_previdenciarias"] > 0
+    assert report["contagens_base_juridica"]["regras_previdenciarias"] > 0
+    assert report["contagens_base_juridica"]["jurisprudencia_previdenciaria"] > 0
+
+
+def test_autoteste_de_inicializacao_bloqueia_catalogo_juridico_ausente(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import app
+
+    db = Database(tmp_path / "sem-base-juridica.sqlite3")
+    monkeypatch.setattr(app, "initialize_base_juridica", lambda _database: None)
+
+    report = app.run_startup_self_test(db)
+
+    assert report["ok"] is False
+    assert {
+        "normas_previdenciarias",
+        "regras_previdenciarias",
+        "jurisprudencia_previdenciaria",
+    } <= set(report["tabelas_ausentes"])
