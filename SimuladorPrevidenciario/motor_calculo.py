@@ -657,7 +657,7 @@ def _positive_correction_factor(value: Any) -> Optional[Decimal]:
         parsed = Decimal(str(value).strip())
     except (InvalidOperation, TypeError, ValueError):
         return None
-    if not parsed.is_finite() or parsed <= 0:
+    if not parsed.is_finite() or parsed <= 0 or parsed > Decimal("1000000000"):
         return None
     return parsed
 
