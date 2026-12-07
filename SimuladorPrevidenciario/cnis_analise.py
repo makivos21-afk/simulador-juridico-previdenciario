@@ -21,6 +21,12 @@ CATEGORIAS_CI = {
     "CI",
     "AUTONOMO",
     "CONTRIBUINTE_INDIVIDUAL_20",
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
+}
+CATEGORIAS_CI_PRESTADOR_EMPRESA = {
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
 }
 CATEGORIAS_FORA_AJUSTE_EC103 = {
     "CONTRIBUINTE_INDIVIDUAL_11",
@@ -119,6 +125,31 @@ def _eligible_adjustment(
             "CATEGORIA_NAO_IDENTIFICADA",
             None,
             "O CNIS não permitiu identificar a categoria de filiação vinculada ao salário.",
+        )
+
+    # O contribuinte individual que presta serviços a empresa/cooperativa não
+    # deve ser confundido com CI por conta própria nem receber automaticamente
+    # uma alíquota de empregado. O INSS prevê regularização específica por GPS;
+    # para competências a partir de 11/2019 também há a via de ajustes da EC 103.
+    # Sem confirmação da via, pagamentos e enquadramento, o painel não estima guia.
+    if categories & CATEGORIAS_CI_PRESTADOR_EMPRESA:
+        if categories <= CATEGORIAS_CI_PRESTADOR_EMPRESA:
+            return (
+                "REGULARIZACAO_ESPECIFICA_CI_EMPRESA",
+                None,
+                "Contribuinte individual prestador de serviço a empresa ou cooperativa: "
+                "o INSS prevê regularização específica por GPS (serviço de Cálculo de "
+                "GPS Diferença de Valor Devido). Para competências a partir de 11/2019 "
+                "também deve ser conferida a possibilidade de ajuste da EC 103/2019. "
+                "O painel mostra somente a diferença entre remuneração e piso; não "
+                "emite guia, não calcula encargos e não presume a via aplicável.",
+            )
+        return (
+            "CONFIRMAR_CONCOMITANCIA",
+            None,
+            "Há enquadramento de CI prestador a empresa/cooperativa junto com outra "
+            "categoria ou plano. Confirme a composição mensal e a via de regularização "
+            "antes de qualquer estimativa.",
         )
 
     if categories & CATEGORIAS_FORA_AJUSTE_EC103:
@@ -464,6 +495,7 @@ def analisar_cnis(
                     "CONFIRMAR_CATEGORIA",
                     "CONFIRMAR_CONCOMITANCIA",
                     "REGULARIZACAO_ESPECIFICA",
+                    "REGULARIZACAO_ESPECIFICA_CI_EMPRESA",
                     "REVISAR_REGRA_ANTERIOR",
                     "CONFERENCIA_OBRIGATORIA",
                 }
