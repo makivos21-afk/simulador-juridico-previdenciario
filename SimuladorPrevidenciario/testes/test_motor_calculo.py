@@ -1450,3 +1450,107 @@ def test_carencia_novembro_2019_ci_e_facultativo_abaixo_minimo_nao_recebem_excec
         assert carencia_meses(
             [salario], {"2019-11": 100000}, "2019-11-30"
         ) == 0
+
+
+@pytest.mark.parametrize("invalid_value", [0, -1, True, Decimal("100.5"), "NaN", "invalido"])
+def test_memoria_media_bloqueia_teto_historico_invalido(invalid_value):
+    salario = Salario("2020-01", 200000, indice_correcao=Decimal("1.10"))
+    memoria = memoria_media_beneficio(
+        [salario],
+        "2020-01-31",
+        teto_por_competencia={"2020-01": invalid_value},
+        salario_minimo_por_competencia={"2020-01": 100000},
+    )
+
+    linha = memoria["linhas"][0]
+    assert memoria["status"] == "BLOQUEADA"
+    assert memoria["media_previa_centavos"] is None
+    assert linha["salario_limitado_centavos"] is None
+    assert linha["salario_corrigido_centavos"] is None
+    assert any("Teto histórico do RGPS inválido" in item for item in linha["pendencias"])
+
+
+@pytest.mark.parametrize("invalid_value", [0, -1, True, Decimal("100.5"), "Infinity", "invalido"])
+def test_memoria_media_bloqueia_salario_minimo_oficial_invalido(invalid_value):
+    salario = Salario("2020-01", 200000, indice_correcao=Decimal("1.10"))
+    memoria = memoria_media_beneficio(
+        [salario],
+        "2020-01-31",
+        teto_por_competencia={"2020-01": 500000},
+        salario_minimo_por_competencia={"2020-01": invalid_value},
+    )
+
+    linha = memoria["linhas"][0]
+    assert memoria["status"] == "BLOQUEADA"
+    assert memoria["media_previa_centavos"] is None
+    assert linha["incluida_na_media"] is None
+    assert any("Salário mínimo oficial da competência inválido" in item for item in linha["pendencias"])
+
+
+@pytest.mark.parametrize("invalid_factor", [0, -1, Decimal("NaN"), Decimal("Infinity"), Decimal("1000000001"), "invalido"])
+def test_memoria_media_bloqueia_fator_mps_invalido(invalid_factor):
+    salario = Salario("2020-01", 200000, indice_correcao=invalid_factor)
+    memoria = memoria_media_beneficio(
+        [salario],
+        "2020-01-31",
+        teto_por_competencia={"2020-01": 500000},
+        salario_minimo_por_competencia={"2020-01": 100000},
+    )
+
+    linha = memoria["linhas"][0]
+    assert memoria["status"] == "BLOQUEADA"
+    assert memoria["media_previa_centavos"] is None
+    assert linha["fator_correcao"] is None
+    assert linha["salario_corrigido_centavos"] is None
+    assert any("Fator oficial MPS inválido" in item for item in linha["pendencias"])
+
+
+def test_memoria_media_bloqueia_mes_concomitante_com_fator_ausente_e_outro_presente():
+    salarios = [
+        Salario("2020-01", 100000, indice_correcao=None),
+        Salario("2020-01", 100000, indice_correcao=Decimal("1.10")),
+    ]
+    memoria = memoria_media_beneficio(
+        salarios,
+        "2020-01-31",
+        teto_por_competencia={"2020-01": 500000},
+        salario_minimo_por_competencia={"2020-01": 100000},
+    )
+
+    assert memoria["status"] == "BLOQUEADA"
+    assert memoria["media_previa_centavos"] is None
+    assert any("Fator oficial MPS ausente" in item for item in memoria["linhas"][0]["pendencias"])
+
+
+@pytest.mark.parametrize("invalid_divisor", [True, 108.5, "108", 0, -1])
+def test_memoria_media_rejeita_divisor_minimo_nao_inteiro(invalid_divisor):
+    with pytest.raises(ValueError, match="inteiro positivo"):
+        memoria_media_beneficio(
+            [Salario("2018-01", 200000, Decimal("1"))],
+            "2018-01-31",
+            teto_por_competencia={"2018-01": 600000},
+            divisor_minimo_meses=invalid_divisor,
+        )
+
+
+def test_media_beneficio_bloqueia_fator_e_teto_informados_invalidos():
+    salarios_fator = [
+        Salario("2020-01", 200000, indice_correcao=Decimal("0"))
+    ]
+    salarios_teto = [
+        Salario("2020-01", 200000, indice_correcao=Decimal("1.10"))
+    ]
+
+    assert media_beneficio(salarios_fator, "2020-01-31") is None
+    assert media_beneficio(
+        salarios_teto, "2020-01-31",
+        teto_por_competencia={"2020-01": -1},
+    ) is None
+
+
+def test_media_beneficio_bloqueia_concomitancia_com_fator_ausente():
+    salarios = [
+        Salario("2020-01", 100000, indice_correcao=None),
+        Salario("2020-01", 100000, indice_correcao=Decimal("1.10")),
+    ]
+    assert media_beneficio(salarios, "2020-01-31") is None

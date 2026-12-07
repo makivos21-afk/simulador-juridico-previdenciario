@@ -1,15 +1,16 @@
 # Estado atual do projeto — 0.9.13-dev
 
-**Atualização: 07/12/2026 — após integração do PR #41.**
+**Atualização: 07/12/2026 — após integração dos PRs #43 e #44; auditoria adicional da memória da média em revisão no PR #45.**
 
 ## Versão publicada
 
-- Release mais recente: [v0.9.13-dev-ca67d00](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ca67d00), publicada em 06/12/2026.
-- Commit integrado: `ca67d000cf7a9e82a55131f2da94cac991a9d56c`.
-- Instalador Windows: [baixar SimuladorJuridicoPrevidenciarioSetup.exe](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-ca67d00/SimuladorJuridicoPrevidenciarioSetup.exe).
-- Tamanho do EXE: 168.980.244 bytes; SHA-256: `e9b486381ad26d2e26303df4036d0136f9b5a052ff2ef74c78282c7764aab0fa`.
-- Testes Python 3.12: **549 aprovados** na execução [47702052021](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47702052021).
-- Windows: compilação, instalação, atualização sobre uma versão anterior e desinstalação com preservação dos dados aprovadas na execução [47702052068](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47702052068).
+- Release mais recente: [v0.9.13-dev-33c51c7](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-33c51c7), publicada em 07/12/2026.
+- Commit integrado: `33c51c7ac5566978a8008f1cef35da38ba3a5953`.
+- Instalador Windows: [baixar SimuladorJuridicoPrevidenciarioSetup.exe](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-33c51c7/SimuladorJuridicoPrevidenciarioSetup.exe).
+- Tamanho do EXE: 168.993.224 bytes; SHA-256: `50f88f90d1835bc780a94e76feae9d93df89670c81fd103f2a2b8638cc701d53`.
+- Testes Python 3.12 da versão publicada: **573 aprovados** na execução [47849383836](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47849383836).
+- Windows: compilação, instalação, atualização sobre a versão 0.4.9, execução do autoteste do EXE, preservação do banco/sentinela e desinstalação com preservação dos dados aprovadas na execução [47849383828](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47849383828).
+- Auditoria adicional em branch, ainda não publicada: **599 testes aprovados** na execução [47852631737](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47852631737); aguarda revisão e nova compilação Windows após integração.
 
 A aprovação do CI vale para os cenários automatizados. Ainda não significa homologação jurídica/matemática de todas as regras nem teste visual manual completo em diferentes computadores Windows.
 
@@ -59,8 +60,9 @@ A aprovação do CI vale para os cenários automatizados. Ainda não significa h
 
 | Verificação | Resultado | Execução |
 |---|---|---|
-| Suíte Python 3.12 do commit integrado | **549 aprovados** | [47702052021](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47702052021) |
-| Build Windows, atualização, instalação e desinstalação da versão atual | **Aprovado** | [47702052068](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47702052068) |
+| Suíte Python 3.12 da versão publicada `33c51c7` | **573 aprovados** | [47849383836](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47849383836) |
+| Build Windows, atualização, instalação e desinstalação da versão publicada | **Aprovado** | [47849383828](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47849383828) |
+| Auditoria da memória da média — branch PR #45 | **599 aprovados** | [47852631737](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47852631737) |
 
 Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores, pré-cadastro, normalização de datas, projeções de 5/11/20%, motor de cálculo, bases, backup e restauração. A suíte não prova, por si só, a correção de todos os cenários previdenciários.
 
@@ -143,6 +145,17 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - A suíte passou de 529 testes aprovados e 10 falhas na etapa inicial da auditoria para **549 testes aprovados**, após as correções e regressões.
 - As correções incluíram: limites históricos conforme a DER solicitada; proteção contra presumir tempo pós-Reforma sem remuneração válida e categoria conhecida; propagação de pendências de vínculos e salários para tempo, carência, diagnóstico e projeção; bloqueio de competências com duplicidade/conflito; exclusão de salários descartados dos somatórios; tratamento de vínculos sem remuneração; e bloqueio conservador de conversão especial quando há sobreposição de graus diferentes.
 - O instalador Windows da integração foi publicado na Release [v0.9.13-dev-ca67d00](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ca67d00).
+
+## Validação defensiva da memória da média — PR #45 em revisão
+
+- A memória da média passa a bloquear fatores MPS ausentes, inválidos, não finitos, não positivos ou fora do limite aceito pelo importador oficial.
+- Tetos históricos e salários mínimos por competência são validados como valores monetários positivos e inteiros antes de participar da média.
+- Fator ausente em apenas um lançamento de uma competência concomitante não é tratado como fator neutro; a média fica bloqueada até a correção do dado.
+- A função simples de média também deixa de retornar um valor quando recebe fator ou teto expressamente inválido; a compatibilidade legada de chamadas sem fator foi preservada.
+- O divisor mínimo da memória exige inteiro positivo estrito; booleanos, frações, texto numérico e valores não positivos são rejeitados.
+- A fórmula legal da média, o coeficiente previdenciário e as regras de elegibilidade não foram alterados. A RMI permanece bloqueada até homologação.
+- Python 3.12: **599 testes aprovados** e compilação integral na execução [47852631737](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47852631737).
+- O conjunto aguarda revisão e build Windows após eventual integração; não substitui a Release publicada.
 
 ## Pendências críticas para padrão profissional
 
