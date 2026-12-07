@@ -626,3 +626,43 @@ def test_estudo_avulso_cnis_guarda_versoes_original_hipotetica_e_restaurada(tmp_
         assert conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0] == before_clients
         assert conn.execute("SELECT COUNT(*) FROM vinculos").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM remuneracoes").fetchone()[0] == 0
+
+
+def test_corrige_tipo_filiado_e_confirma_carencia_somente_na_hipotese(tmp_path: Path):
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+
+    db, client_id, link_id, _second_link_id, salary_id = _db_with_client(tmp_path)
+    snapshot = desvincular_snapshot_cnis(capturar_snapshot_cnis(db, client_id))
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Categoria e carência hipotéticas",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op("CORRIGIR_TIPO_FILIADO", "VINCULO", link_id, "FACULTATIVO"),
+            _op("CONFIRMAR_CARENCIA_REMUNERACAO", "REMUNERACAO", salary_id, True),
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+
+    assert hypothetical["vinculos"][0]["tipo_filiado"] == "FACULTATIVO"
+    salary = next(row for row in hypothetical["remuneracoes"] if row["id"] == salary_id)
+    assert salary["carencia_confirmada"] == 1
+    assert salary["status_validacao"] == "REVISADO"
+    assert all(change["situacao_prova"] == "REFERENCIA_INFORMADA" for change in hypothetical["alteracoes"])
+    with db.connection() as conn:
+        original_link = conn.execute("SELECT tipo_filiado FROM vinculos WHERE id=?", (link_id,)).fetchone()
+        original_salary = conn.execute("SELECT carencia_confirmada FROM remuneracoes WHERE id=?", (salary_id,)).fetchone()
+    assert original_link["tipo_filiado"] != "FACULTATIVO"
+    assert int(original_salary["carencia_confirmada"]) == 0
+
+
+def test_tipo_filiado_desconhecido_e_bloqueado_na_hipotese(tmp_path: Path):
+    db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    with pytest.raises(ValueError, match="Tipo de filiado inválido"):
+        criar_cenario_acerto(
+            snapshot,
+            nome="Tipo inválido",
+            responsavel="Advogado responsável",
+            operacoes=[_op("CORRIGIR_TIPO_FILIADO", "VINCULO", link_id, "CATEGORIA INVENTADA")],
+        )
