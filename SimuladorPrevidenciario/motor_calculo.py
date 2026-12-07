@@ -285,13 +285,14 @@ def analisar_tempo_contribuicao(
     """Apura o tempo RGPS sem presumir competências pós-EC103 abaixo do mínimo.
 
     Até 12/11/2019, mantém a contagem de data a data e as conversões
-    expressamente confirmadas. A partir da competência 11/2019, conta cada
-    competência uma única vez, como 30 dias, desde que a soma dos salários
-    de contribuição válidos alcance o mínimo mensal (IN 128/2022, arts. 145,
-    206-209 e 207, parágrafo único). Competências sem salário válido, com
-    salário abaixo do mínimo ou sem piso oficial ficam pendentes e não
-    aumentam o tempo confirmado. Complementação, agrupamento e utilização
-    de excedente não são simulados automaticamente nesta etapa.
+    expressamente confirmadas. A partir de 13/11/2019, inclusive a competência
+    11/2019, conta cada competência uma única vez como 30 dias, desde que a
+    soma dos salários de contribuição válidos alcance o mínimo mensal
+    (IN PRES/INSS 128/2022, art. 206, §§ 1º e 2º, na redação vigente).
+    Competências sem salário válido, com salário abaixo do mínimo ou sem piso
+    oficial ficam pendentes e não aumentam o tempo confirmado. Complementação,
+    agrupamento e utilização de excedente não são simulados automaticamente
+    nesta etapa.
     """
     limite = _d(ate)
     sexo_limpo = str(sexo or "").upper()
