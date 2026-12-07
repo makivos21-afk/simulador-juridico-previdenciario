@@ -328,3 +328,57 @@ def test_grau_especial_nao_pode_ser_corrigido_em_vinculo_comum(tmp_path: Path):
     )
     with pytest.raises(ValueError, match="só pode ser corrigido em vínculo classificado como ESPECIAL"):
         aplicar_cenario_acerto(snapshot, scenario)
+
+
+def test_cenario_cnis_avulso_permide_correcao_sem_cliente_e_sem_documento_anexado(tmp_path: Path):
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+
+    db, _client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    captured = capturar_snapshot_cnis(db, _client_id)
+    snapshot = desvincular_snapshot_cnis(captured)
+
+    assert snapshot["cliente_id"] is None
+    assert all(row["cliente_id"] is None for row in snapshot["vinculos"])
+    assert all(row["cliente_id"] is None for row in snapshot["remuneracoes"])
+
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Prévia CNIS sem cadastro",
+        responsavel="Advogado responsável",
+        operacoes=[{
+            "acao": "CORRIGIR_DATA_INICIO_VINCULO",
+            "alvo_tipo": "VINCULO",
+            "alvo_id": link_id,
+            "valor": "2009-06-01",
+            "justificativa": "Simular data inicial conforme hipótese informada pelo segurado.",
+            "fundamento_normativo": "",
+            "documento_prova": "",
+        }],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+
+    assert hypothetical["cliente_id"] is None
+    assert hypothetical["dados_gravados"] is False
+    assert hypothetical["base_original_preservada"] is True
+    assert hypothetical["alteracoes"][0]["situacao_prova"] == "SEM_DOCUMENTO_ANEXADO"
+    assert "Não anexado" in hypothetical["alteracoes"][0]["documento_prova"]
+
+    original = analisar_cliente(
+        db, None, data_referencia="2026-12-01", modo_automatico=True,
+        snapshot_cnis=snapshot,
+        snapshot_segurado={"data_nascimento": "1965-04-23", "sexo": "M"},
+    )
+    corrected = analisar_cliente(
+        db, None, data_referencia="2026-12-01", modo_automatico=True,
+        snapshot_cnis=hypothetical,
+        snapshot_segurado={"data_nascimento": "1965-04-23", "sexo": "M"},
+    )
+
+    assert corrected["tempo_dias"] > original["tempo_dias"]
+    assert corrected["cenario_acerto"]["cnis_original_alterado"] is False
+
+    with db.connection() as conn:
+        unchanged = conn.execute(
+            "SELECT data_inicio FROM vinculos WHERE id=?", (link_id,)
+        ).fetchone()
+    assert unchanged["data_inicio"] == "2010-01-01"
