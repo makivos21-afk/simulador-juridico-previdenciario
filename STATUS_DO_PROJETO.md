@@ -1,6 +1,6 @@
 # Estado atual do projeto — 0.9.13-dev
 
-**Atualização: 07/12/2026 — PRs #43 a #49 integrados; suíte principal 717/717 aprovada; compilação Windows do commit `613e228` em andamento.**
+**Atualização: 07/12/2026 — PRs #43 a #50 integrados; suíte principal 718/718 aprovada; compilação Windows do commit `fc06165` em andamento.**
 
 ## Versão publicada
 
@@ -9,8 +9,8 @@
 - Instalador Windows: [baixar SimuladorJuridicoPrevidenciarioSetup.exe](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-31f2f23/SimuladorJuridicoPrevidenciarioSetup.exe).
 - Tamanho do EXE: 169.008.569 bytes; SHA-256: `d8b83d2f4aa40468faf69d6fd98a3a25d4ec5b023694664aaf7c94e0afdaac58`.
 - Testes Python 3.12 da versão empacotada: **704 aprovados** na execução [47858389516](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47858389516).
-- Windows: compilação, instalação, atualização sobre versão anterior, smoke test do EXE, teste de preservação dos dados e desinstalação aprovados na execução [47858389553](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47858389553).
-- Código principal atual: commit `613e22825147cbd4eac95c627626a23cb4e1c16b` (PR #49 integrado). Python 3.12: **717 testes aprovados** na execução [47861049302](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47861049302); nova compilação Windows em andamento na [execução 47861049376](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47861049376).
+- Windows: compilação, instalação, atualização sobre versão anterior, smoke test do EXE, preservação dos dados e desinstalação aprovados na execução [47858389553](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47858389553).
+- Código principal atual: commit `fc06165c85d6639726baf68ef5e199ce77058e40` (PRs #49 e #50 integrados). Python 3.12: **718 testes aprovados** na execução [47862290504](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47862290504); nova compilação Windows em andamento na [execução 47862290302](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47862290302).
 
 A aprovação do CI vale para os cenários automatizados. Ainda não significa homologação jurídica/matemática de todas as regras nem teste visual manual completo em diferentes computadores Windows.
 
@@ -62,11 +62,14 @@ A aprovação do CI vale para os cenários automatizados. Ainda não significa h
 |---|---|---|
 | Verificação | Resultado | Execução |
 |---|---|---|
+| Verificação | Resultado | Execução |
+|---|---|---|
 | Suíte Python 3.12 do instalador publicado `31f2f23` | **704 aprovados** | [47858389516](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47858389516) |
 | Build Windows, instalação, atualização e desinstalação da versão publicada | **Aprovado** | [47858389553](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47858389553) |
-| Auditoria de remunerações fracionárias — PR #49 | **717 aprovados** | [47860742228](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47860742228) |
-| Suíte Python do commit atual `613e228` | **717 aprovados** | [47861049302](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47861049302) |
-| Build Windows do commit atual `613e228` | **Em andamento** | [47861049376](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47861049376) |
+| Auditoria de remunerações com centavos inválidos — PR #49 | **717 aprovados** | [47860742228](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47860742228) |
+| Auditoria de bases oficiais fracionárias — PR #50 | **718 aprovados** | [47861883612](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47861883612) |
+| Suíte Python do commit atual `fc06165` | **718 aprovados** | [47862290504](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47862290504) |
+| Build Windows do commit atual `fc06165` | **Em andamento** | [47862290302](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47862290302) |
 
 Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores, pré-cadastro, normalização de datas, projeções de 5/11/20%, motor de cálculo, bases, backup e restauração. A suíte não prova, por si só, a correção de todos os cenários previdenciários.
 
@@ -150,15 +153,16 @@ Os testes cobrem, entre outros temas, leitura e layout do CNIS, OCR, indicadores
 - As correções incluíram: limites históricos conforme a DER solicitada; proteção contra presumir tempo pós-Reforma sem remuneração válida e categoria conhecida; propagação de pendências de vínculos e salários para tempo, carência, diagnóstico e projeção; bloqueio de competências com duplicidade/conflito; exclusão de salários descartados dos somatórios; tratamento de vínculos sem remuneração; e bloqueio conservador de conversão especial quando há sobreposição de graus diferentes.
 - O instalador Windows da integração foi publicado na Release [v0.9.13-dev-ca67d00](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-ca67d00).
 
-## Auditorias integradas — PRs #45 a #49
+## Auditorias integradas — PRs #45 a #50
 
-- **PR #45 — memória da média:** valida fatores MPS como positivos, finitos e dentro do limite aceito; bloqueia fatores ausentes em concomitância; valida teto histórico e salário mínimo em centavos; rejeita divisores inválidos. A média não é calculada quando as bases oficiais estão inválidas. Suíte: **599 testes aprovados**.
+- **PR #45 — memória da média:** valida fatores MPS como positivos, finitos e dentro do limite aceito; bloqueia fatores ausentes em concomitância; valida teto histórico e salário mínimo em centavos; rejeita divisores inválidos. Suíte: **599 testes aprovados**.
 - **PR #46 — aposentadoria especial:** rejeita truncamento de tempo em dias, carência e grau de atividade especial; valida histórico anual do art. 142 sem destruir contagens acumuladas; exige flag booleana. Registra a consulta oficial da ADI 6.309 em 07/12/2026 e a pauta virtual dos embargos de 18/12/2026 a 05/02/2027. Suíte: **623 testes aprovados**.
 - **PR #47 — projeção:** rejeita strings como `"false"` e `"0"` em flags; valida salários, tetos e mínimos como centavos positivos e inteiros; valida competências e datas. Suíte: **681 testes aprovados**.
 - **PR #48 — wrapper da projeção:** valida ID, horizonte, salário inicial, declaração e data de referência antes de acessar o banco; remove conversões `int()` que poderiam truncar dados oficiais lidos do banco. Suíte: **704 testes aprovados**.
 - **PR #49 — salários do CNIS e motor:** rejeita valores de remuneração fracionários, negativos, booleanos e não finitos em centavos; preserva os demais indicadores da linha; bloqueia a remuneração na média/carência sem excluir o tempo do vínculo; valida a classe `Salario` também para uso direto do motor. Suíte: **717 testes aprovados**.
+- **PR #50 — bases oficiais:** valida salário mínimo e teto RGPS locais como valores positivos e inteiros em centavos; retira competências corrompidas dos mapas utilizados na auditoria e na média, sem truncamento. A prévia informa quantas linhas oficiais são inválidas. Suíte: **718 testes aprovados**.
 - Esses PRs não alteram fórmulas legais ou coeficientes; endurecem a validação de entradas e o bloqueio de bases inconsistentes. A RMI continua sem homologação jurídica e matemática.
-- O commit principal atual após o PR #49 é `613e22825147cbd4eac95c627626a23cb4e1c16b`; os testes Python passaram e a nova compilação Windows está em execução.
+- O commit principal atual após o PR #50 é `fc06165c85d6639726baf68ef5e199ce77058e40`; os testes Python passaram e a nova compilação Windows está em execução.
 
 
 ## Pendências críticas para padrão profissional
