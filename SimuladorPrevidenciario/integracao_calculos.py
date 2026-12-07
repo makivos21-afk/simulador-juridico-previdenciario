@@ -2223,6 +2223,7 @@ def analisar_cliente(
         "vinculos_cnis_bloqueados": automatic_links_blocked,
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
+        "remuneracoes_valor_invalido": invalid_salary_values,
         "carencia_tem_pendencias": carencia_has_pending,
         "tempo_tem_pendencias_documentais": tempo_documentos_tem_pendencias,
         "carencia_competencias_pendentes_categoria": carencia_category_pending,
