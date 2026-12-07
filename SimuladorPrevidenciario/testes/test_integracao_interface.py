@@ -1985,3 +1985,63 @@ def test_alerta_cnis_mostra_centavos_fracionarios_sem_truncar():
     assert "R$ 2.000,00" in formatted
     assert "VALOR INVÁLIDO" in formatted
     assert "R$ 2.000,01" not in formatted
+
+def test_projection_screen_blocks_when_official_minimum_is_missing(monkeypatch):
+    import app as app_module
+
+    captured = {}
+
+    class MissingBase:
+        def get_salario_minimo(self, competence):
+            captured["competence"] = competence
+            return None
+
+    instance = object.__new__(app_module.PrevidenciarioApp)
+    instance.selected_client_id = 1
+    instance.selected_client = {"id": 1}
+    instance.db = MissingBase()
+    instance.root = None
+
+    monkeypatch.setattr(
+        app_module.messagebox,
+        "showwarning",
+        lambda title, message, parent=None: captured.update(
+            title=title, message=message
+        ),
+    )
+
+    instance._project_retirement_scenarios()
+
+    assert captured["title"] == "Base oficial ausente"
+    assert captured["competence"] == app_module.date.today().strftime("%Y-%m")
+    assert "nenhum valor presumido será usado" in captured["message"]
+
+
+def test_projection_screen_reports_invalid_official_minimum(monkeypatch):
+    import app as app_module
+
+    captured = {}
+
+    class CorruptedBase:
+        def get_salario_minimo(self, competence):
+            raise ValueError(f"salário mínimo inválido em {competence}")
+
+    instance = object.__new__(app_module.PrevidenciarioApp)
+    instance.selected_client_id = 1
+    instance.selected_client = {"id": 1}
+    instance.db = CorruptedBase()
+    instance.root = None
+
+    monkeypatch.setattr(
+        app_module.messagebox,
+        "showerror",
+        lambda title, message, parent=None: captured.update(
+            title=title, message=message
+        ),
+    )
+
+    instance._project_retirement_scenarios()
+
+    assert captured["title"] == "Base oficial indisponível"
+    assert "salário mínimo inválido" in captured["message"]
+
