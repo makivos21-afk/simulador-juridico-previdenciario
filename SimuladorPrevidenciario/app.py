@@ -4699,6 +4699,7 @@ class PrevidenciarioApp:
             "Corrigir data inicial do vínculo": "CORRIGIR_DATA_INICIO_VINCULO",
             "Corrigir data final do vínculo": "CORRIGIR_DATA_FIM_VINCULO",
             "Corrigir categoria do vínculo": "CORRIGIR_CATEGORIA_VINCULO",
+            "Corrigir tipo de filiado (empregado/CI/facultativo etc.)": "CORRIGIR_TIPO_FILIADO",
             "Corrigir grau de atividade especial (15/20/25)": "CORRIGIR_GRAU_ESPECIAL",
             "Considerar vínculo revisado nesta hipótese": "REVISAR_VINCULO",
             "Excluir remuneração apenas da hipótese": "EXCLUIR_REMUNERACAO_DO_CENARIO",
@@ -4706,6 +4707,7 @@ class PrevidenciarioApp:
             "Corrigir competência da remuneração": "CORRIGIR_COMPETENCIA_REMUNERACAO",
             "Reassociar remuneração a outro vínculo": "REASSOCIAR_REMUNERACAO",
             "Considerar remuneração revisada nesta hipótese": "REVISAR_REMUNERACAO",
+            "Confirmar carência da competência (hipótese)": "CONFIRMAR_CARENCIA_REMUNERACAO",
             "Retirar indicador exato somente da hipótese": "REMOVER_INDICADOR_CNIS",
         }
         fields = [
@@ -4747,6 +4749,7 @@ class PrevidenciarioApp:
                 "CORRIGIR_DATA_INICIO_VINCULO": "VINCULO",
                 "CORRIGIR_DATA_FIM_VINCULO": "VINCULO",
                 "CORRIGIR_CATEGORIA_VINCULO": "VINCULO",
+                "CORRIGIR_TIPO_FILIADO": "VINCULO",
                 "CORRIGIR_GRAU_ESPECIAL": "VINCULO",
                 "REVISAR_VINCULO": "VINCULO",
                 "EXCLUIR_REMUNERACAO_DO_CENARIO": "REMUNERACAO",
@@ -4754,6 +4757,7 @@ class PrevidenciarioApp:
                 "CORRIGIR_COMPETENCIA_REMUNERACAO": "REMUNERACAO",
                 "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
                 "REVISAR_REMUNERACAO": "REMUNERACAO",
+                "CONFIRMAR_CARENCIA_REMUNERACAO": "REMUNERACAO",
             }.get(action)
             if required and target_type != required:
                 messagebox.showerror("Registro incompatível", "A operação não corresponde ao tipo do registro.", parent=self.root)
@@ -4774,8 +4778,10 @@ class PrevidenciarioApp:
                 parsed_value = int(raw.replace("#", "").strip())
             elif action == "CORRIGIR_COMPETENCIA_REMUNERACAO":
                 parsed_value = raw
-            elif action == "CORRIGIR_CATEGORIA_VINCULO":
+            elif action in {"CORRIGIR_CATEGORIA_VINCULO", "CORRIGIR_TIPO_FILIADO"}:
                 parsed_value = raw.upper()
+            elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
+                parsed_value = True
             elif action == "REMOVER_INDICADOR_CNIS":
                 parsed_value = raw.upper()
             elif action in {
