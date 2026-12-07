@@ -41,6 +41,7 @@ CODIGOS_QUE_IMPEDEM_ESTIMATIVA = {
     "SEQUENCIA_REMUNERACAO_ASSOCIACAO_AMBIGUA",
     "REMUNERACAO_SEM_VINCULO_OU_SEQUENCIA",
     "COMPETENCIA_INVALIDA",
+    "SALARIO_CONTRIBUICAO_AUSENTE",
 }
 
 
@@ -313,11 +314,18 @@ def analisar_cnis(
     for competence in sorted(rows_by_competence):
         month_rows = rows_by_competence[competence]
         minimum = _centavos(salarios_minimos.get(competence))
+        # O descarte de salário é uma opção para a média do benefício; não
+        # apaga a remuneração realmente existente na competência para verificar
+        # o piso contributivo mensal.
         included = [
             row for row in month_rows
-            if not bool(row.get("descartar"))
-            and not bool(row.get("salario_contribuicao_ausente"))
+            if not bool(row.get("salario_contribuicao_ausente"))
             and _centavos(row.get("valor_centavos")) not in (None, 0)
+        ]
+        missing_rows = [
+            row for row in month_rows
+            if bool(row.get("salario_contribuicao_ausente"))
+            or _centavos(row.get("valor_centavos")) in (None, 0)
         ]
         invalid_rows = [
             row for row in month_rows
@@ -332,7 +340,7 @@ def analisar_cnis(
             finding for finding in evidence
             if str(finding.get("codigo") or "") in CODIGOS_QUE_IMPEDEM_ESTIMATIVA
         ]
-        conflict = bool(blocking or invalid_rows)
+        conflict = bool(blocking or invalid_rows or missing_rows)
         total = sum(_centavos(row.get("valor_centavos")) or 0 for row in included)
         paid_total = sum(_centavos(row.get("valor_contribuicao_centavos")) or 0 for row in included)
         categories: set[str] = set()
@@ -357,18 +365,30 @@ def analisar_cnis(
             rate = None
             estimated = None
             explanation = "Não existe salário mínimo histórico validado para esta competência. Nenhum valor foi presumido."
+        elif not included:
+            status = "SALARIO_NAO_IDENTIFICADO"
+            gap = None
+            rate = None
+            estimated = None
+            explanation = (
+                "O CNIS não forneceu salário de contribuição positivo e legível para esta competência. "
+                "Não é correto presumir que o segurado deve complementar o mês inteiro; confira o documento e a categoria."
+            )
+        elif conflict:
+            status = "CONFERENCIA_OBRIGATORIA"
+            gap = None
+            rate = None
+            estimated = None
+            explanation = (
+                "Há conflito, registro sem salário legível, duplicidade, associação ou valor inválido nesta competência. "
+                "O total mensal pode estar incompleto; reconcilie todos os registros antes de comparar com o mínimo."
+            )
         elif total >= minimum:
             status = "ACIMA_DO_MINIMO" if total > minimum else "NO_MINIMO"
             gap = 0
             rate = None
             estimated = 0
             explanation = "A soma preliminar dos salários de contribuição alcança o limite mínimo mensal."
-        elif conflict:
-            status = "CONFERENCIA_OBRIGATORIA"
-            gap = minimum - total
-            rate = None
-            estimated = None
-            explanation = "Há conflito, duplicidade, associação ou valor inválido nesta competência. Corrija/concilie os dados antes de estimar complemento."
         else:
             gap = minimum - total
             if competence < "2019-11":
@@ -402,6 +422,7 @@ def analisar_cnis(
             "sequencias": sorted(sequences),
             "quantidade_registros": len(month_rows),
             "quantidade_salarios_validos": len(included),
+            "quantidade_salarios_sem_valor": len(missing_rows),
             "quantidade_registros_invalidos": len(invalid_rows),
             "achados_impeditivos": [
                 str(item.get("titulo") or item.get("codigo") or "Pendência")
