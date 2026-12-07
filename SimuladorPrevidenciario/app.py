@@ -6459,13 +6459,18 @@ class PrevidenciarioApp:
             text=profile_text,
             bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold"), wraplength=1380, justify="left",
         ).pack(anchor="w", pady=(3, 0))
+        source_description = (
+            f"Cliente cadastrado #{cadastro_cliente_id}"
+            if cadastro_cliente_id is not None
+            else f"Estudo avulso #{getattr(self, 'pending_cnis_registration', {}).get('study_id', '—')}"
+        )
         tk.Label(
             title_bar,
             text=(
                 f"Arquivo: {Path(parsed.arquivo).name}  •  "
                 f"{parsed.paginas} página(s)  •  "
                 f"Data-base: {formatar_data_br(calculation.get('data_referencia'))}  •  "
-                f"{f'Cliente cadastrado #{cadastro_cliente_id}' if cadastro_cliente_id is not None else f'Estudo avulso #{getattr(self, \"pending_cnis_registration\", {}).get(\"study_id\", \"—\")}'}"
+                f"{source_description}"
             ),
             bg=BG, fg=MUTED, font=("Segoe UI", 9),
         ).pack(anchor="w", pady=(3, 0))
