@@ -14,6 +14,15 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 CENARIO_SCHEMA_VERSION = 1
+TIPOS_FILIADO_PERMITIDOS = {
+    "EMPREGADO",
+    "EMPREGADO_DOMESTICO",
+    "CONTRIBUINTE_INDIVIDUAL",
+    "FACULTATIVO",
+    "TRABALHADOR_AVULSO",
+    "SEGURADO_ESPECIAL",
+}
+
 CATEGORIAS_PERMITIDAS = {
     "COMUM", "RECOLHIMENTO", "ESPECIAL", "RURAL",
     "BENEFICIO", "PCD", "MAGISTERIO",
@@ -24,6 +33,7 @@ _ACOES = {
     "CORRIGIR_DATA_INICIO_VINCULO": "VINCULO",
     "CORRIGIR_DATA_FIM_VINCULO": "VINCULO",
     "CORRIGIR_CATEGORIA_VINCULO": "VINCULO",
+    "CORRIGIR_TIPO_FILIADO": "VINCULO",
     "CORRIGIR_GRAU_ESPECIAL": "VINCULO",
     "REVISAR_VINCULO": "VINCULO",
     "EXCLUIR_REMUNERACAO_DO_CENARIO": "REMUNERACAO",
@@ -31,6 +41,7 @@ _ACOES = {
     "CORRIGIR_COMPETENCIA_REMUNERACAO": "REMUNERACAO",
     "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
     "REVISAR_REMUNERACAO": "REMUNERACAO",
+    "CONFIRMAR_CARENCIA_REMUNERACAO": "REMUNERACAO",
     "REMOVER_INDICADOR_CNIS": "QUALQUER",
     "INCLUIR_VINCULO_HIPOTETICO": "NOVO",
     "INCLUIR_REMUNERACAO_HIPOTETICA": "NOVO",
@@ -231,6 +242,12 @@ def _validar_operacao(op: Mapping[str, Any]) -> None:
         category = str(value or "").strip().upper()
         if category not in CATEGORIAS_PERMITIDAS:
             raise ValueError(f"Categoria de vínculo não reconhecida: {value!r}.")
+    elif action == "CORRIGIR_TIPO_FILIADO":
+        affiliate_type = str(value or "").strip().upper()
+        if affiliate_type not in TIPOS_FILIADO_PERMITIDOS:
+            raise ValueError(
+                "Tipo de filiado inválido. Use uma categoria previdenciária reconhecida."
+            )
     elif action == "CORRIGIR_GRAU_ESPECIAL":
         if value not in (15, 20, 25):
             raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.")
@@ -242,6 +259,9 @@ def _validar_operacao(op: Mapping[str, Any]) -> None:
     elif action == "REASSOCIAR_REMUNERACAO":
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError("Informe o ID numérico do vínculo de destino.")
+    elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
+        if value not in (True, False, 0, 1):
+            raise ValueError("A confirmação de carência deve ser booleana.")
     elif action == "REMOVER_INDICADOR_CNIS":
         _texto_obrigatorio(value, "código exato do indicador", 2)
     elif action == "INCLUIR_VINCULO_HIPOTETICO":
@@ -378,6 +398,8 @@ def aplicar_cenario_acerto(
                 row["data_fim"] = _validar_data(op["valor"], permitir_none=True)
             elif action == "CORRIGIR_CATEGORIA_VINCULO":
                 row["categoria"] = str(op["valor"]).upper()
+            elif action == "CORRIGIR_TIPO_FILIADO":
+                row["tipo_filiado"] = str(op["valor"]).upper()
             elif action == "CORRIGIR_GRAU_ESPECIAL":
                 if str(row.get("categoria") or "").upper() != "ESPECIAL":
                     raise ValueError(
@@ -418,6 +440,9 @@ def aplicar_cenario_acerto(
             elif action == "REVISAR_REMUNERACAO":
                 row["status_validacao"] = "REVISADO"
                 row["salario_contribuicao_ausente"] = 0 if int(row.get("valor_centavos") or 0) > 0 else 1
+            elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
+                row["carencia_confirmada"] = int(bool(op["valor"]))
+                row["status_validacao"] = "REVISADO"
             after = deepcopy(row)
         elif action == "REMOVER_INDICADOR_CNIS":
             target_map = link_map if op["alvo_tipo"] == "VINCULO" else salary_map
