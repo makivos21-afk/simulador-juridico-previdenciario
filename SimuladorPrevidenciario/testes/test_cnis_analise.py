@@ -247,3 +247,28 @@ def test_categoria_ci_20_confirmada_permite_estimar_contribuicao_diferencial():
     assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
     assert row["aliquota_complementacao_percentual"] == "20"
     assert row["complementacao_estimada_centavos"] == 4000
+
+
+def test_painel_distingue_salario_ausente_de_valor_invalido():
+    invalid = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", 100000.5)],
+        {"2020-03": 104500},
+    )["salarios"][0]
+    missing = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", None)],
+        {"2020-03": 104500},
+    )["salarios"][0]
+
+    assert invalid["salario_valor_invalido"] is True
+    assert invalid["salario_ausente"] is False
+    assert missing["salario_ausente"] is True
+    assert missing["salario_valor_invalido"] is False
+
+
+def test_painel_identifica_valor_de_contribuicao_invalido():
+    row = _salary("2020-03", 100000, valor_contribuicao_centavos=30000.5)
+    result = analisar_cnis([_link()], [row], {"2020-03": 104500})
+
+    assert result["salarios"][0]["contribuicao_valor_invalido"] is True
