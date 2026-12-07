@@ -181,9 +181,10 @@ def test_classificador_nao_confunde_trabalhador_rural_com_segurado_especial() ->
     assert leitor_cnis._classify_filiado("SEGURADO ESPECIAL - REGIME DE ECONOMIA FAMILIAR") == "SEGURADO_ESPECIAL"
 
 
-def test_classificador_reconhece_mei_como_contribuinte_individual() -> None:
-    assert leitor_cnis._classify_filiado("MICROEMPREENDEDOR INDIVIDUAL - MEI") == "CONTRIBUINTE_INDIVIDUAL"
-    assert leitor_cnis._classify_filiado("MEI") == "CONTRIBUINTE_INDIVIDUAL"
+def test_classificador_reconhece_mei_separadamente_do_contribuinte_individual() -> None:
+    assert leitor_cnis._classify_filiado("MICROEMPREENDEDOR INDIVIDUAL - MEI") == "MEI"
+    assert leitor_cnis._classify_filiado("MEI") == "MEI"
+    assert leitor_cnis._classify_filiado("CONTRIBUINTE INDIVIDUAL") == "CONTRIBUINTE_INDIVIDUAL"
 
 
 def test_classificador_nao_escolhe_entre_marcadores_de_categorias_conflitantes() -> None:

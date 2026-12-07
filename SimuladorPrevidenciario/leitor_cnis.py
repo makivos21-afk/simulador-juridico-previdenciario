@@ -967,9 +967,10 @@ def _filiado_category_signals(text: str) -> list[str]:
     if domestic:
         signals.append("EMPREGADO_DOMESTICO")
 
-    if re.search(
-        r"\bCONTRIBUINTE\s+INDIVIDUAL\b|\bAUTONOMO\b|\bEMPRESARIO\b|"
-        r"\bMICROEMPREENDEDOR\s+INDIVIDUAL\b|\bMEI\b",
+    if re.search(r"\bMICROEMPREENDEDOR\s+INDIVIDUAL\b|\bMEI\b", value):
+        signals.append("MEI")
+    elif re.search(
+        r"\bCONTRIBUINTE\s+INDIVIDUAL\b|\bAUTONOMO\b|\bEMPRESARIO\b",
         value,
     ):
         signals.append("CONTRIBUINTE_INDIVIDUAL")

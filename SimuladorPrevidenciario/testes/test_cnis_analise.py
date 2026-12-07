@@ -1,0 +1,274 @@
+from cnis_analise import analisar_cnis
+
+
+def _link(link_id=1, category="EMPREGADO", employer="Empresa A"):
+    return {
+        "id": link_id,
+        "sequencia_cnis": link_id,
+        "empregador": employer,
+        "tipo_filiado": category,
+        "data_inicio": "2020-01-01",
+        "data_fim": None,
+        "indicador_cnis": None,
+        "observacoes": "{}",
+    }
+
+
+def _salary(competence, cents, link_id=1, **extra):
+    return {
+        "id": 1,
+        "vinculo_id": link_id,
+        "sequencia_cnis": link_id,
+        "competencia": competence,
+        "valor_centavos": cents,
+        "valor_contribuicao_centavos": None,
+        "salario_contribuicao_ausente": cents is None,
+        "indicador_cnis": None,
+        "tipo_lancamento": "REMUNERACAO",
+        "observacoes": "{}",
+        **extra,
+    }
+
+
+def test_empregado_acima_minimo_nao_tem_complemento_estimado():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", 120000)],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["total_salario_centavos"] == 120000
+    assert row["diferenca_base_centavos"] == 0
+    assert row["status"] == "ACIMA_DO_MINIMO"
+
+
+def test_empregado_abaixo_minimo_calcula_diferenca_e_complemento():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", 90000)],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["diferenca_base_centavos"] == 14500
+    assert row["aliquota_complementacao_percentual"] == "7.5"
+    assert row["complementacao_estimada_centavos"] == 1088
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+    assert "não inclui juros/multa" in row["explicacao"].casefold()
+
+
+def test_empregado_2019_11_ate_2020_02_usa_oito_porcento():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2019-11", 90000)],
+        {"2019-11": 99800},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["aliquota_complementacao_percentual"] == "8"
+    assert row["complementacao_estimada_centavos"] == 784
+
+
+def test_contribuinte_individual_sem_plano_nao_recebe_estimativa_inventada():
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary("2021-01", 90000)],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "CONFIRMAR_PLANO_CI"
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_facultativo_e_mei_exigem_regularizacao_especifica():
+    for category in ("FACULTATIVO", "MEI"):
+        result = analisar_cnis(
+            [_link(category=category)],
+            [_salary("2021-01", 90000)],
+            {"2021-01": 110000},
+        )
+        row = result["abaixo_minimo"][0]
+        assert row["status"] == "REGULARIZACAO_ESPECIFICA"
+        assert row["complementacao_estimada_centavos"] is None
+
+
+def test_competencia_anterior_reforma_nao_usa_formula_ec103():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2018-10", 90000)],
+        {"2018-10": 95400},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "REVISAR_REGRA_ANTERIOR"
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_concomitancia_consolida_remuneracoes_do_mes():
+    result = analisar_cnis(
+        [
+            _link(1, "EMPREGADO", "Empresa A"),
+            _link(2, "EMPREGADO", "Empresa B"),
+        ],
+        [
+            _salary("2020-03", 60000, 1),
+            _salary("2020-03", 45000, 2),
+        ],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["total_salario_centavos"] == 105000
+    assert row["status"] == "ACIMA_DO_MINIMO"
+
+
+def test_valor_invalido_na_auditoria_bloqueia_estimativa():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", 90000)],
+        {"2020-03": 104500},
+        achados_auditoria=[{
+            "codigo": "SALARIOS_CONFLITANTES_NA_COMPETENCIA",
+            "competencia": "2020-03",
+            "titulo": "Salários conflitantes",
+        }],
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "CONFERENCIA_OBRIGATORIA"
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_indicadores_sao_exibidos_por_vinculo_e_competencia():
+    link = _link()
+    link["indicador_cnis"] = "PEXT"
+    salary = _salary("2020-03", 120000)
+    salary["indicador_cnis"] = "IREM-INDPEND"
+
+    result = analisar_cnis(
+        [link],
+        [salary],
+        {"2020-03": 104500},
+    )
+
+    assert {row["indicador"] for row in result["indicadores"]} == {"PEXT", "IREM-INDPEND"}
+    assert result["resumo"]["quantidade_indicadores"] == 2
+
+
+def test_base_historica_ausente_nao_presume_salario_minimo():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", 90000)],
+        {},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "BASE_OFICIAL_AUSENTE"
+    assert row["diferenca_base_centavos"] is None
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_mei_e_identificado_separadamente_de_contribuinte_individual():
+    from leitor_cnis import _filiado_category_signals
+
+    assert _filiado_category_signals("Microempreendedor Individual — MEI") == ["MEI"]
+    assert _filiado_category_signals("Contribuinte Individual") == ["CONTRIBUINTE_INDIVIDUAL"]
+
+
+def test_mei_extraido_nao_recebe_formula_padrao_de_contribuinte_individual():
+    result = analisar_cnis(
+        [_link(category="MEI")],
+        [_salary("2021-01", 90000)],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "REGULARIZACAO_ESPECIFICA"
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_salario_descartado_da_media_continua_na_consolidacao_do_minimo():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", 90000, descartar=1)],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["total_salario_centavos"] == 90000
+    assert row["diferenca_base_centavos"] == 14500
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+
+
+def test_salario_ausente_nao_presume_falta_da_competencia_inteira():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", None)],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "SALARIO_NAO_IDENTIFICADO"
+    assert row["diferenca_base_centavos"] is None
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_registro_sem_salario_concomitante_bloqueia_estimativa_do_mes():
+    result = analisar_cnis(
+        [_link(1, "EMPREGADO", "Empresa A"), _link(2, "EMPREGADO", "Empresa B")],
+        [
+            _salary("2020-03", 60000, 1),
+            _salary("2020-03", None, 2),
+        ],
+        {"2020-03": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "CONFERENCIA_OBRIGATORIA"
+    assert row["diferenca_base_centavos"] is None
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_categoria_ci_20_confirmada_permite_estimar_contribuicao_diferencial():
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary(
+            "2021-01",
+            90000,
+            categoria_contribuicao="CONTRIBUINTE_INDIVIDUAL_20",
+            plano_contribuicao="CONTRIBUINTE_INDIVIDUAL_20",
+        )],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+    assert row["aliquota_complementacao_percentual"] == "20"
+    assert row["complementacao_estimada_centavos"] == 4000
+
+
+def test_painel_distingue_salario_ausente_de_valor_invalido():
+    invalid = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", 100000.5)],
+        {"2020-03": 104500},
+    )["salarios"][0]
+    missing = analisar_cnis(
+        [_link()],
+        [_salary("2020-03", None)],
+        {"2020-03": 104500},
+    )["salarios"][0]
+
+    assert invalid["salario_valor_invalido"] is True
+    assert invalid["salario_ausente"] is False
+    assert missing["salario_ausente"] is True
+    assert missing["salario_valor_invalido"] is False
+
+
+def test_painel_identifica_valor_de_contribuicao_invalido():
+    row = _salary("2020-03", 100000, valor_contribuicao_centavos=30000.5)
+    result = analisar_cnis([_link()], [row], {"2020-03": 104500})
+
+    assert result["salarios"][0]["contribuicao_valor_invalido"] is True
