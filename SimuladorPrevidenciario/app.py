@@ -208,6 +208,15 @@ def _centavos_para_editor(value: Any) -> str:
     return f"{reais:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def _texto_bps_seguro(value: Any) -> str:
+    if value is None:
+        return "—"
+    basis_points = _ui_centavos_inteiros_nao_negativos(value)
+    if basis_points is None:
+        return "VALOR INVÁLIDO"
+    return f"{Decimal(basis_points) / Decimal(100):.2f}%".replace(".", ",")
+
+
 def _inteiro_ui_para_editor(value: Any) -> str:
     if value is None:
         return ""
@@ -2549,10 +2558,13 @@ class PrevidenciarioApp:
             row_tag = "included" if keep and is_fully_reviewed else "pending"
             tree.insert("", "end", iid=str(row["id"]), values=(
                 row["id"], row["competencia"], linked_label, formatar_data_br(row["data_pagamento"]),
-                money(row["valor_contribuicao_centavos"]),
-                (f"{int(row['aliquota_bps']) / 100:.2f}%".replace(".", ",") if row["aliquota_bps"] is not None else "—"),
+                (
+                    "—" if row.get("valor_contribuicao_centavos") is None
+                    else _texto_centavos_seguro(row.get("valor_contribuicao_centavos"))
+                ),
+                _texto_bps_seguro(row.get("aliquota_bps")),
                 row["categoria_contribuicao"] or "—",
-                "—" if salary_missing else money(row["valor_centavos"]),
+                "—" if salary_missing else _texto_centavos_seguro(row.get("valor_centavos")),
                 row["indicador_cnis"] or "—", row["tipo_lancamento"], "C" if keep else "E", status_label,
             ), tags=(row_tag,))
 
