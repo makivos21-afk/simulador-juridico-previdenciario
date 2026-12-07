@@ -269,6 +269,7 @@ def analisar_cnis(
         salary_missing = (
             bool(row.get("salario_contribuicao_ausente"))
             or row.get("valor_centavos") is None
+            or base == 0
         )
         salary_invalid = (
             not salary_missing
