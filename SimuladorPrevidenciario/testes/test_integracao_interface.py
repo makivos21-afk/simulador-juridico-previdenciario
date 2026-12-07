@@ -1961,3 +1961,16 @@ def test_editor_nao_permite_salvar_valor_invalido_sem_substituicao():
     assert invalid_placeholder.startswith("VALOR INVÁLIDO")
     with pytest.raises(ValueError, match="Valor monetário inválido"):
         Database.money_to_cents(invalid_placeholder)
+
+
+@pytest.mark.parametrize(
+    "invalid_value",
+    [200000.5, "200000.5", True, False, -1, "NaN", "Infinity", "invalido"],
+)
+def test_money_nao_trunca_centavos_invalidos(invalid_value):
+    assert money(invalid_value) == "VALOR INVÁLIDO"
+
+
+def test_money_mantem_none_e_centavos_inteiros():
+    assert money(None) == "—"
+    assert money(200000) == "R$ 2.000,00"
