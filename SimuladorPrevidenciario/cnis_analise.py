@@ -74,17 +74,16 @@ def _category(value: Any) -> str:
 
 def _indicator_tokens(value: Any) -> list[str]:
     text = str(value or "").strip().upper()
-    pattern = r"PREC\\s*-\\s*FBR\\s*\\(\\s*FBR\\s*-\\s*AUT\\s*-\\s*[A-Z0-9]+\\s*\\)"
+    pattern = r"PREC\s*-\s*FBR\s*\(\s*FBR\s*-\s*AUT\s*-\s*[A-Z0-9]+\s*\)"
     composites = re.findall(pattern, text)
     text = re.sub(pattern, " ", text)
     tokens = re.findall(r"[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*", text)
     result: list[str] = []
     for token in composites + tokens:
-        normalized = re.sub(r"\\s+", "", str(token).upper())
+        normalized = re.sub(r"\s+", "", str(token).upper())
         if normalized and normalized not in result:
             result.append(normalized)
     return result
-
 
 def _indicators(row: dict[str, Any]) -> list[str]:
     values: list[str] = []
