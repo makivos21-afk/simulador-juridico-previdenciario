@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Iterable
 
 from motor_calculo import DIAS_POR_ANO_RGPS
@@ -17,6 +17,12 @@ DATA_ENTRADA_EC103 = date(2019, 11, 13)
 DATA_CORTE_DIREITO_ADQUIRIDO = date(2019, 11, 12)
 DIAS_POR_ANO = DIAS_POR_ANO_RGPS
 CARÊNCIA_ESPECIAL = 180
+ADI_6309_ANDAMENTO_VERIFICADO_EM = "2026-12-07"
+ADI_6309_EMBARGOS_SESSAO_INICIO = "2026-12-18"
+ADI_6309_EMBARGOS_SESSAO_FIM = "2027-02-05"
+ADI_6309_FONTE_OFICIAL = (
+    "https://portal.stf.jus.br/processos/listarProcessos.asp?classe=ADI&numeroProcesso=6309"
+)
 DATA_LIMITE_ART142 = date(1991, 7, 24)
 TABELA_CARENCIA_ART142 = {
     1991: 60, 1992: 60, 1993: 66, 1994: 72, 1995: 78,
@@ -56,10 +62,46 @@ def _parse_data(value: str, campo: str) -> date:
     return parsed
 
 
+def _inteiro_nao_negativo(value: Any, campo: str) -> int:
+    """Valida contagens inteiras sem truncar frações nem aceitar booleanos."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{campo} deve ser um inteiro não negativo.")
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"{campo} deve ser um inteiro não negativo.") from exc
+    if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value():
+        raise ValueError(f"{campo} deve ser um inteiro não negativo.")
+    return int(parsed)
+
+
+def _validar_grau_especial(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.")
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.") from exc
+    if not parsed.is_finite() or parsed not in {
+        Decimal("15"), Decimal("20"), Decimal("25")
+    }:
+        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.")
+    return int(parsed)
+
+
 def _coagir_periodo(item: PeriodoEspecial | dict[str, Any]) -> PeriodoEspecial:
     if isinstance(item, PeriodoEspecial):
-        period = item
+        period = PeriodoEspecial(
+            inicio=item.inicio,
+            fim=item.fim,
+            grau=_validar_grau_especial(item.grau),
+            reconhecido=item.reconhecido,
+            origem=item.origem,
+        )
     elif isinstance(item, dict):
+        raw_grade = item.get("grau")
+        if raw_grade is None:
+            raw_grade = item.get("especial_grau")
         period = PeriodoEspecial(
             inicio=str(item.get("inicio") or item.get("data_inicio") or ""),
             fim=(
@@ -67,7 +109,7 @@ def _coagir_periodo(item: PeriodoEspecial | dict[str, Any]) -> PeriodoEspecial:
                 if item.get("fim") or item.get("data_fim")
                 else None
             ),
-            grau=int(item.get("grau") or item.get("especial_grau") or 0),
+            grau=_validar_grau_especial(raw_grade),
             reconhecido=item.get("reconhecido") is True,
             origem=str(item.get("origem") or ""),
         )
@@ -76,8 +118,7 @@ def _coagir_periodo(item: PeriodoEspecial | dict[str, Any]) -> PeriodoEspecial:
     _parse_data(period.inicio, "Início do período especial")
     if period.fim:
         _parse_data(period.fim, "Fim do período especial")
-    if period.grau not in {15, 20, 25}:
-        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.")
+    _validar_grau_especial(period.grau)
     if period.fim and period.fim < period.inicio:
         raise ValueError("O fim do período especial não pode anteceder o início.")
     if not isinstance(period.reconhecido, bool):
@@ -543,17 +584,17 @@ def analisar_aposentadoria_especial(
         else None
     )
     if tempo_contribuicao_dias is not None:
-        if isinstance(tempo_contribuicao_dias, bool) or int(tempo_contribuicao_dias) < 0:
-            raise ValueError("Tempo total de contribuição em dias inválido.")
-        tempo_contribuicao_dias = int(tempo_contribuicao_dias)
+        tempo_contribuicao_dias = _inteiro_nao_negativo(
+            tempo_contribuicao_dias, "Tempo total de contribuição em dias"
+        )
     if carencia_meses is not None:
-        if isinstance(carencia_meses, bool) or int(carencia_meses) < 0:
-            raise ValueError("Carência em meses inválida.")
-        carencia_meses = int(carencia_meses)
+        carencia_meses = _inteiro_nao_negativo(carencia_meses, "Carência em meses")
     if carencia_ate_reforma_meses is not None:
-        if isinstance(carencia_ate_reforma_meses, bool) or int(carencia_ate_reforma_meses) < 0:
-            raise ValueError("Carência na data da Reforma inválida.")
-        carencia_ate_reforma_meses = int(carencia_ate_reforma_meses)
+        carencia_ate_reforma_meses = _inteiro_nao_negativo(
+            carencia_ate_reforma_meses, "Carência na data da Reforma"
+        )
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
     if carencia_meses_por_ano is not None:
         if not isinstance(carencia_meses_por_ano, dict):
             raise ValueError("A carência por ano deve ser informada como dicionário.")
@@ -561,10 +602,10 @@ def analisar_aposentadoria_especial(
         for raw_year, raw_months in carencia_meses_por_ano.items():
             try:
                 year = int(str(raw_year))
-                months = int(raw_months)
             except (TypeError, ValueError) as exc:
                 raise ValueError("Histórico anual de carência inválido.") from exc
-            if year < 1991 or year > 9999 or isinstance(raw_months, bool) or months < 0:
+            months = _inteiro_nao_negativo(raw_months, "Carência do ano")
+            if year < 1991 or year > 9999:
                 raise ValueError("Histórico anual de carência contém ano ou quantidade inválida.")
             normalized_history[str(year)] = months
         carencia_meses_por_ano = normalized_history
@@ -798,8 +839,14 @@ def analisar_aposentadoria_especial(
         "O cálculo não substitui a análise do PPP, LTCAT, agentes nocivos, metodologia, habitualidade/permanência, EPI/EPC, "
         "responsabilidade técnica e legislação aplicável a cada período.",
         "Para direito adquirido, segurados inscritos até 24/07/1991 podem estar sujeitos à tabela progressiva de carência do art. 142; o sistema exige histórico anual para identificar o ano em que todos os requisitos foram completados.",
-        "A ADI 6.309 afastou a idade mínima do art. 19 da EC 103/2019; os embargos de declaração devem ser monitorados. "
-        "A elegibilidade pós-reforma é apresentada como preliminar, não como conclusão administrativa ou judicial definitiva.",
+        (
+            "A ADI 6.309 afastou a idade mínima do art. 19 da EC 103/2019. "
+            "Conforme consulta ao andamento oficial em 07/12/2026, os embargos e segundos embargos "
+            "de declaração constam da pauta virtual de 18/12/2026 a 05/02/2027. "
+            "A pauta pode ser alterada; confira o andamento atualizado no STF. "
+            "A elegibilidade pós-reforma é apresentada como preliminar, não como conclusão "
+            "administrativa ou judicial definitiva."
+        ),
         "A vedação à conversão de tempo especial em comum após 13/11/2019 e a fórmula de cálculo da EC 103 foram mantidas no julgamento da ADI 6.309.",
         "Na pontuação do art. 21, o tempo comum e especial é somado em dias, sem aplicação de fator de conversão especial-em-comum; a exposição especial permanece requisito separado.",
         "Esta etapa não calcula RMI e não utiliza a conversão especial-em-comum da simulação geral para completar tempo de exposição ou elevar pontos do art. 21.",
@@ -816,6 +863,10 @@ def analisar_aposentadoria_especial(
         "adi_6309": {
             "idade_minima_art19_afastada": True,
             "embargos_pendentes_monitoramento": True,
+            "andamento_verificado_em": ADI_6309_ANDAMENTO_VERIFICADO_EM,
+            "embargos_sessao_virtual_inicio": ADI_6309_EMBARGOS_SESSAO_INICIO,
+            "embargos_sessao_virtual_fim": ADI_6309_EMBARGOS_SESSAO_FIM,
+            "fonte_oficial": ADI_6309_FONTE_OFICIAL,
             "rmi_homologada": False,
         },
         "rmi_homologada": False,
@@ -824,7 +875,7 @@ def analisar_aposentadoria_especial(
             "Lei 8.213/1991, arts. 24, 25, II, 57, 58 e 142.",
             "EC 103/2019, arts. 19, 21, 25, § 2º, e 26.",
             "Decreto 3.048/1999, arts. 64 a 70, especialmente arts. 66 e 68.",
-            "STF, ADI 6.309 — julgamento concluído em 03/06/2026; acórdão publicado em 02/10/2026.",
+            "STF, ADI 6.309 — julgamento concluído em 03/06/2026; acórdão publicado em 02/10/2026; embargos e segundos embargos incluídos em pauta virtual de 18/12/2026 a 05/02/2027 (andamento consultado em 07/12/2026).",
             "TRF3, 10ª Turma, Apelação Cível 5003139-59.2023.4.03.6106 — pontuação do art. 21 considera períodos comuns e especiais sem fatores de conversão.",
         ],
     }
