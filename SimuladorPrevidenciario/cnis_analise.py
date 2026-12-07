@@ -44,6 +44,57 @@ CODIGOS_QUE_IMPEDEM_ESTIMATIVA = {
     "COMPETENCIA_INVALIDA",
 }
 
+STATUS_APRESENTACAO = {
+    "BASE_OFICIAL_AUSENTE": (
+        "Base oficial não localizada",
+        "Atualize ou confira a tabela histórica do salário mínimo antes de calcular a diferença.",
+    ),
+    "CONFERENCIA_OBRIGATORIA": (
+        "Conferência obrigatória",
+        "Revise todos os vínculos e salários da competência, inclusive concomitâncias, valores ilegíveis e associações.",
+    ),
+    "SALARIO_NAO_IDENTIFICADO": (
+        "Salário não identificado",
+        "Confira a página original do CNIS e localize o salário desta competência; não presuma dívida do mês inteiro.",
+    ),
+    "ACIMA_DO_MINIMO": (
+        "Acima do mínimo",
+        "A soma mensal identificada supera o mínimo. Não foi apontada diferença de base.",
+    ),
+    "NO_MINIMO": (
+        "No mínimo",
+        "A soma mensal identificada alcança o mínimo. Não foi apontada diferença de base.",
+    ),
+    "REVISAR_REGRA_ANTERIOR": (
+        "Regra anterior a novembro de 2019",
+        "Confira a regra aplicável à competência; o ajuste pós-Reforma não foi aplicado automaticamente.",
+    ),
+    "ESTIMATIVA_POR_CATEGORIA": (
+        "Estimativa principal disponível",
+        "Confira categoria, código de recolhimento, vínculos concomitantes e histórico oficial antes de qualquer recolhimento.",
+    ),
+    "CONFIRMAR_PLANO_CI": (
+        "Confirmar plano do contribuinte individual",
+        "Confira GPS, código de pagamento e forma de prestação para distinguir plano normal de 20% do simplificado de 11%.",
+    ),
+    "REGULARIZACAO_ESPECIFICA": (
+        "Regularização por procedimento específico",
+        "Confira o código de pagamento e o serviço adequado no Meu INSS/GPS; não use a estimativa padrão desta tela.",
+    ),
+    "CONFIRMAR_CONCOMITANCIA": (
+        "Conferir atividades concomitantes",
+        "Revise todas as categorias e remunerações do mês antes de definir a forma de ajuste.",
+    ),
+    "CONFIRMAR_CATEGORIA": (
+        "Confirmar categoria previdenciária",
+        "Confira o tipo de filiação e a origem do recolhimento na página do CNIS.",
+    ),
+    "CATEGORIA_NAO_IDENTIFICADA": (
+        "Categoria não identificada",
+        "Identifique a categoria e o vínculo associados à remuneração antes de estimar qualquer valor.",
+    ),
+}
+
 
 def _centavos(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
@@ -424,6 +475,10 @@ def analisar_cnis(
                 else:
                     estimated = None
 
+        status_label, next_step = STATUS_APRESENTACAO.get(
+            status,
+            ("Revisar enquadramento", "Confira os dados e a regra aplicável antes de concluir."),
+        )
         below_minimum_rows.append({
             "competencia": competence,
             "total_salario_centavos": total,
@@ -433,6 +488,8 @@ def analisar_cnis(
             "aliquota_complementacao_percentual": str(rate) if rate is not None else None,
             "complementacao_estimada_centavos": estimated,
             "status": status,
+            "situacao_legivel": status_label,
+            "providencia_sugerida": next_step,
             "explicacao": explanation,
             "categorias": sorted(categories),
             "empregadores": sorted(employers),

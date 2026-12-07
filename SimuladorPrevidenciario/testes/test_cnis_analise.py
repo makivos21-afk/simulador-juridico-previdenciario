@@ -272,3 +272,29 @@ def test_painel_identifica_valor_de_contribuicao_invalido():
     result = analisar_cnis([_link()], [row], {"2020-03": 104500})
 
     assert result["salarios"][0]["contribuicao_valor_invalido"] is True
+
+def test_resultado_traz_situacao_legivel_e_providencia_para_advogado():
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary("2021-01", 90000)],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "CONFIRMAR_PLANO_CI"
+    assert row["situacao_legivel"] == "Confirmar plano do contribuinte individual"
+    assert "GPS" in row["providencia_sugerida"]
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_estimativa_de_empregado_mostra_alerta_de_conferencia_humana():
+    result = analisar_cnis(
+        [_link(category="EMPREGADO")],
+        [_salary("2021-01", 90000)],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+    assert row["situacao_legivel"] == "Estimativa principal disponível"
+    assert "Confira categoria" in row["providencia_sugerida"]
