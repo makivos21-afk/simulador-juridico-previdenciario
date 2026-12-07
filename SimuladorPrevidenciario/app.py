@@ -4659,8 +4659,369 @@ class PrevidenciarioApp:
         if versions and tree.get_children():
             first=tree.get_children()[0]; tree.selection_set(first); show_version()
 
+    def _simulate_pre_registration_cnis_correction(self) -> None:
+        """Acumula correções hipotéticas e recalcula o estudo CNIS sem cadastro."""
+        pending = getattr(self, "pending_cnis_registration", None)
+        if not pending:
+            messagebox.showinfo("Prévia indisponível", "Analise um CNIS antes de simular correções.", parent=self.root)
+            return
+
+        base_snapshot = pending["snapshot_cnis"]
+        existing_operations = list(pending.get("correction_operations") or [])
+        target_options = ["NOVO — adicionar registro hipotético"]
+        target_map = {target_options[0]: {"alvo_tipo": "NOVO", "alvo_id": None}}
+
+        for row in base_snapshot["vinculos"]:
+            label = (
+                f"VÍNCULO #{row['id']} — {row.get('empregador') or row.get('categoria') or 'Vínculo'} "
+                f"({formatar_data_br(row.get('data_inicio'), 'sem início')} a "
+                f"{formatar_data_br(row.get('data_fim'), 'em aberto')})"
+            )
+            target_options.append(label)
+            target_map[label] = {"alvo_tipo": "VINCULO", "alvo_id": int(row["id"])}
+        for row in base_snapshot["remuneracoes"]:
+            amount = (
+                "salário não identificado"
+                if row.get("salario_contribuicao_ausente")
+                else money(int(row.get("valor_centavos") or 0))
+            )
+            label = f"REMUNERAÇÃO #{row['id']} — {row.get('competencia') or 'sem competência'} ({amount})"
+            target_options.append(label)
+            target_map[label] = {"alvo_tipo": "REMUNERACAO", "alvo_id": int(row["id"])}
+
+        action_labels = {
+            "Adicionar vínculo hipotético informado pelo segurado": "INCLUIR_VINCULO_HIPOTETICO",
+            "Adicionar competência/salário hipotético": "INCLUIR_REMUNERACAO_HIPOTETICA",
+            "Excluir vínculo apenas da hipótese": "EXCLUIR_VINCULO_DO_CENARIO",
+            "Corrigir data inicial do vínculo": "CORRIGIR_DATA_INICIO_VINCULO",
+            "Corrigir data final do vínculo": "CORRIGIR_DATA_FIM_VINCULO",
+            "Corrigir categoria do vínculo": "CORRIGIR_CATEGORIA_VINCULO",
+            "Corrigir grau de atividade especial (15/20/25)": "CORRIGIR_GRAU_ESPECIAL",
+            "Considerar vínculo revisado nesta hipótese": "REVISAR_VINCULO",
+            "Excluir remuneração apenas da hipótese": "EXCLUIR_REMUNERACAO_DO_CENARIO",
+            "Corrigir salário de contribuição": "CORRIGIR_VALOR_REMUNERACAO",
+            "Corrigir competência da remuneração": "CORRIGIR_COMPETENCIA_REMUNERACAO",
+            "Reassociar remuneração a outro vínculo": "REASSOCIAR_REMUNERACAO",
+            "Considerar remuneração revisada nesta hipótese": "REVISAR_REMUNERACAO",
+            "Retirar indicador exato somente da hipótese": "REMOVER_INDICADOR_CNIS",
+        }
+        fields = [
+            {"key": "acao", "label": "O que deseja simular?", "type": "combo", "values": list(action_labels),
+             "hint": "A operação altera apenas o cenário, nunca o CNIS original."},
+            {"key": "alvo", "label": "Registro do CNIS", "type": "combo", "values": target_options,
+             "hint": "Para adicionar um registro novo, escolha a primeira opção."},
+            {"key": "valor", "label": "Novo valor / data / categoria / indicador",
+             "hint": "Data DD/MM/AAAA; salário em R$; competência AAAA-MM; grau 15/20/25."},
+            {"key": "nome", "label": "Nome do cenário", "default": "CNIS corrigido — hipótese do advogado"},
+            {"key": "responsavel", "label": "Responsável", "default": "Advogado responsável"},
+            {"key": "justificativa", "label": "Justificativa", "type": "text",
+             "hint": "Explique o que foi informado ou qual problema deseja simular."},
+            {"key": "fundamento", "label": "Fundamento normativo (opcional)", "type": "text"},
+            {"key": "prova", "label": "Prova / referência (opcional)", "type": "text",
+             "hint": "Não precisa anexar outro documento para esta prévia. Sem referência, ficará pendente de comprovação."},
+        ]
+        dialog = FormDialog(self.root, "Acerto hipotético — recalcular sem alterar o CNIS", fields)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+
+        values = dialog.result
+        action = action_labels.get(str(values.get("acao") or ""))
+        target = target_map.get(str(values.get("alvo") or ""))
+        if not action or not target:
+            messagebox.showerror("Dados incompletos", "Escolha a operação e o registro.", parent=self.root)
+            return
+
+        target_type = str(target["alvo_tipo"])
+        target_id = target.get("alvo_id")
+        add_target = action in {"INCLUIR_VINCULO_HIPOTETICO", "INCLUIR_REMUNERACAO_HIPOTETICA"}
+        if add_target and target_type != "NOVO":
+            messagebox.showerror("Registro incompatível", "Para adicionar, escolha a opção NOVO.", parent=self.root)
+            return
+        if not add_target:
+            required = {
+                "EXCLUIR_VINCULO_DO_CENARIO": "VINCULO",
+                "CORRIGIR_DATA_INICIO_VINCULO": "VINCULO",
+                "CORRIGIR_DATA_FIM_VINCULO": "VINCULO",
+                "CORRIGIR_CATEGORIA_VINCULO": "VINCULO",
+                "CORRIGIR_GRAU_ESPECIAL": "VINCULO",
+                "REVISAR_VINCULO": "VINCULO",
+                "EXCLUIR_REMUNERACAO_DO_CENARIO": "REMUNERACAO",
+                "CORRIGIR_VALOR_REMUNERACAO": "REMUNERACAO",
+                "CORRIGIR_COMPETENCIA_REMUNERACAO": "REMUNERACAO",
+                "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
+                "REVISAR_REMUNERACAO": "REMUNERACAO",
+            }.get(action)
+            if required and target_type != required:
+                messagebox.showerror("Registro incompatível", "A operação não corresponde ao tipo do registro.", parent=self.root)
+                return
+
+        raw = str(values.get("valor") or "").strip()
+        try:
+            parsed_value: Any = raw or None
+            if action in {"CORRIGIR_DATA_INICIO_VINCULO", "CORRIGIR_DATA_FIM_VINCULO"}:
+                parsed_value = iso_date_or_none(raw, "Data do vínculo") if raw else None
+                if action == "CORRIGIR_DATA_INICIO_VINCULO" and not parsed_value:
+                    raise ValueError("Informe a data inicial.")
+            elif action == "CORRIGIR_VALOR_REMUNERACAO":
+                parsed_value = self.db.money_to_cents(raw)
+            elif action == "CORRIGIR_GRAU_ESPECIAL":
+                parsed_value = int(raw)
+            elif action == "REASSOCIAR_REMUNERACAO":
+                parsed_value = int(raw.replace("#", "").strip())
+            elif action == "CORRIGIR_COMPETENCIA_REMUNERACAO":
+                parsed_value = raw
+            elif action == "CORRIGIR_CATEGORIA_VINCULO":
+                parsed_value = raw.upper()
+            elif action == "REMOVER_INDICADOR_CNIS":
+                parsed_value = raw.upper()
+            elif action in {
+                "EXCLUIR_VINCULO_DO_CENARIO", "REVISAR_VINCULO",
+                "EXCLUIR_REMUNERACAO_DO_CENARIO", "REVISAR_REMUNERACAO",
+            }:
+                parsed_value = None
+            elif action == "INCLUIR_VINCULO_HIPOTETICO":
+                add_fields = [
+                    {"key": "descricao", "label": "Empregador / descrição do período"},
+                    {"key": "categoria", "label": "Categoria", "type": "combo",
+                     "values": ["COMUM", "RECOLHIMENTO", "ESPECIAL", "RURAL", "PCD", "MAGISTERIO"]},
+                    {"key": "data_inicio", "label": "Data inicial", "hint": "DD/MM/AAAA"},
+                    {"key": "data_fim", "label": "Data final (opcional)", "hint": "DD/MM/AAAA"},
+                    {"key": "tipo_filiado", "label": "Tipo de filiado (opcional)"},
+                    {"key": "especial_grau", "label": "Grau especial 15/20/25 (se especial)"},
+                ]
+                add_dialog = FormDialog(self.root, "Adicionar período hipotético", add_fields)
+                self.root.wait_window(add_dialog)
+                if not add_dialog.result:
+                    return
+                data_add = add_dialog.result
+                start_date = iso_date_or_none(str(data_add.get("data_inicio") or ""), "Data inicial", required=True)
+                end_date = iso_date_or_none(str(data_add.get("data_fim") or ""), "Data final")
+                grade_raw = str(data_add.get("especial_grau") or "").strip()
+                parsed_value = {
+                    "descricao": str(data_add.get("descricao") or "").strip() or "Período informado pelo segurado",
+                    "categoria": str(data_add.get("categoria") or "COMUM").upper(),
+                    "data_inicio": str(start_date),
+                    "data_fim": end_date,
+                    "tipo_filiado": str(data_add.get("tipo_filiado") or "").strip() or None,
+                    "especial_grau": int(grade_raw) if grade_raw else None,
+                }
+            elif action == "INCLUIR_REMUNERACAO_HIPOTETICA":
+                add_fields = [
+                    {"key": "competencia", "label": "Competência", "hint": "AAAA-MM"},
+                    {"key": "valor", "label": "Salário de contribuição", "hint": "R$ 1.500,00"},
+                    {"key": "vinculo_id", "label": "ID do vínculo (opcional)",
+                     "hint": "Use #1, #2 ou o ID negativo de vínculo hipotético já adicionado."},
+                ]
+                add_dialog = FormDialog(self.root, "Adicionar competência hipotética", add_fields)
+                self.root.wait_window(add_dialog)
+                if not add_dialog.result:
+                    return
+                data_add = add_dialog.result
+                month = str(data_add.get("competencia") or "").strip()
+                amount = self.db.money_to_cents(str(data_add.get("valor") or ""))
+                link_raw = str(data_add.get("vinculo_id") or "").strip().replace("#", "")
+                parsed_value = {
+                    "competencia": month,
+                    "valor_centavos": amount,
+                    "vinculo_id": int(link_raw) if link_raw else None,
+                }
+
+            operation = {
+                "acao": action,
+                "alvo_tipo": "NOVO" if add_target else target_type,
+                "alvo_id": None if add_target else target_id,
+                "valor": parsed_value,
+                "justificativa": values.get("justificativa") or "Hipótese preliminar informada pelo segurado para medir o impacto no cálculo.",
+                "fundamento_normativo": values.get("fundamento") or "",
+                "documento_prova": values.get("prova") or "",
+            }
+            operations = existing_operations + [operation]
+            scenario = criar_cenario_acerto(
+                base_snapshot,
+                nome=str(values.get("nome") or "CNIS corrigido — hipótese do advogado"),
+                responsavel=str(values.get("responsavel") or "Advogado responsável"),
+                operacoes=operations,
+                descricao="Cenário hipotético cumulativo; cada operação exige conferência profissional.",
+            )
+            hypothetical = aplicar_cenario_acerto(base_snapshot, scenario)
+            hypothetical["origem_extracao"] = "CNIS_PREVIA_SEM_CADASTRO"
+
+            hypothetical_snapshot = deepcopy(pending["study_snapshot_original"])
+            hypothetical_snapshot["vinculos"] = deepcopy(hypothetical["vinculos"])
+            hypothetical_snapshot["remuneracoes"] = deepcopy(hypothetical["remuneracoes"])
+            hypothetical_snapshot["documentos_atividade_especial"] = []
+            hypothetical_snapshot["origem_extracao"] = "CNIS_PREVIA_SEM_CADASTRO"
+            hypothetical_snapshot["cenario"] = deepcopy(hypothetical["cenario"])
+            hypothetical_snapshot["alteracoes"] = deepcopy(hypothetical["alteracoes"])
+
+            hypothetical_result = analisar_cliente(
+                self.db, None, pending["data_referencia"],
+                modo_automatico=True,
+                snapshot_cnis=hypothetical_snapshot,
+                snapshot_segurado=pending["snapshot_segurado"],
+            )
+
+            study_id = int(pending["study_id"])
+            current_study = self.db.get_calculation_study(study_id)
+            new_hash = self.db.update_calculation_study_inputs(
+                study_id, hypothetical_snapshot,
+                expected_sha256=str(current_study["snapshot_sha256"]),
+                motivo=f"Hipóteses de acerto CNIS — {len(operations)} operação(ões)",
+            )
+            result_snapshot = montar_snapshot_calculo(hypothetical_result)
+            result_snapshot["id_estudo"] = study_id
+            result_snapshot["hash_fotografia_entrada"] = new_hash
+            result_snapshot["natureza_resultado"] = "PREVIA_HIPOTETICA_CNIS"
+            self.db.save_calculation_study_result(study_id, result_snapshot, status="EM_ANALISE")
+        except (ValueError, LookupError, sqlite3.Error, TypeError, RuntimeError) as exc:
+            messagebox.showerror(
+                "Não foi possível recalcular a hipótese",
+                f"Nenhum dado do CNIS original foi alterado.\n\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        pending["correction_operations"] = deepcopy(operations)
+        pending["scenario"] = deepcopy(scenario)
+        pending["hypothetical_snapshot"] = deepcopy(hypothetical_snapshot)
+        pending["hypothetical_calculation"] = hypothetical_result
+        pending["study_snapshot"] = deepcopy(hypothetical_snapshot)
+        pending["study_snapshot_sha256"] = new_hash
+        extra = list(pending.get("warnings") or [])
+        extra.extend(hypothetical_result.get("avisos") or [])
+        extra.append(
+            "CENÁRIO HIPOTÉTICO DO ADVOGADO: o resultado usa as alterações informadas. "
+            "O CNIS original permanece preservado e as hipóteses não são fatos comprovados."
+        )
+        self._render_calculation_result(hypothetical_result, client_id=None, extra_warnings=extra)
+        self._show_pre_registration_cnis_comparison(pending["calculation"], hypothetical_result, scenario)
+
+    def _show_pre_registration_cnis_comparison(
+        self,
+        original_result: dict[str, Any],
+        hypothetical_result: dict[str, Any],
+        scenario: dict[str, Any],
+    ) -> None:
+        """Mostra o impacto das hipóteses no cálculo preliminar."""
+        window = tk.Toplevel(self.root)
+        window.title("CNIS original x CNIS hipoteticamente corrigido")
+        window.geometry("1020x700")
+        window.minsize(840, 540)
+        window.configure(bg=BG)
+        tk.Label(
+            window, text="Comparação — CNIS original x cenário ajustado",
+            bg=BG, fg=TEXT, font=("Segoe UI", 15, "bold"),
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+        tk.Label(
+            window,
+            text="O cenário ajustado representa hipóteses do advogado. Não altera o PDF original, não cria cliente e não comprova o acerto.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=960, justify="left",
+        ).pack(anchor="w", padx=18, pady=(0, 12))
+
+        frame = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=12)
+        frame.pack(fill="x", padx=18, pady=(0, 10))
+        headings = ["Indicador", "CNIS original", "Hipótese ajustada", "Diferença"]
+        for col, heading in enumerate(headings):
+            tk.Label(frame, text=heading, bg=PANEL, fg=MUTED, font=("Segoe UI", 8, "bold")).grid(
+                row=0, column=col, sticky="w", padx=6, pady=(0, 8)
+            )
+        frame.grid_columnconfigure((1, 2, 3), weight=1)
+        metrics = [
+            ("Tempo contado", original_result.get("tempo_anos_decimal", 0), hypothetical_result.get("tempo_anos_decimal", 0), "anos"),
+            ("Carência", original_result.get("carencia_meses", 0), hypothetical_result.get("carencia_meses", 0), "meses"),
+            ("Vínculos selecionados", original_result.get("vinculos_selecionados", 0), hypothetical_result.get("vinculos_selecionados", 0), ""),
+            ("Remunerações consideradas", original_result.get("remuneracoes_revisadas", 0), hypothetical_result.get("remuneracoes_revisadas", 0), ""),
+        ]
+        for row_index, (label, before, after, suffix) in enumerate(metrics, start=1):
+            a, b = Decimal(str(before or 0)), Decimal(str(after or 0))
+            before_text = f"{a:.2f}".replace(".", ",") if suffix == "anos" else str(int(a))
+            after_text = f"{b:.2f}".replace(".", ",") if suffix == "anos" else str(int(b))
+            delta = b - a
+            delta_text = (f"{delta:+.2f}".replace(".", ",") + " " + suffix) if suffix == "anos" else f"{int(delta):+d} {suffix}".strip()
+            for col, value in enumerate((label, before_text, after_text, delta_text)):
+                tk.Label(
+                    frame, text=value, bg=PANEL, fg=ACCENT if col == 3 else TEXT,
+                    font=("Segoe UI", 9, "bold" if col == 0 else "normal"),
+                ).grid(row=row_index, column=col, sticky="w", padx=6, pady=5)
+
+        original_rules = {r.regra for r in original_result.get("regras", []) if r.elegivel}
+        adjusted_rules = {r.regra for r in hypothetical_result.get("regras", []) if r.elegivel}
+        lines = [
+            f"Cenário: {scenario.get('nome')}",
+            f"Responsável: {scenario.get('responsavel')}",
+            "",
+            "ALTERAÇÕES SIMULADAS",
+        ]
+        for idx, op in enumerate(scenario.get("operacoes") or [], start=1):
+            lines.extend([
+                f"{idx}. {op.get('acao')}",
+                f"   Alvo: {op.get('alvo_tipo')} #{op.get('alvo_id') or 'novo'}",
+                f"   Justificativa: {op.get('justificativa')}",
+                f"   Fundamento: {op.get('fundamento_normativo')}",
+                f"   Prova: {op.get('documento_prova')}",
+                f"   Situação da prova: {op.get('situacao_prova') or 'REFERENCIA_INFORMADA'}",
+            ])
+        lines.extend([
+            "",
+            "REGRAS COM REQUISITOS ATENDIDOS",
+            "Passaram a atender: " + (", ".join(sorted(adjusted_rules - original_rules)) or "nenhuma"),
+            "Deixaram de atender: " + (", ".join(sorted(original_rules - adjusted_rules)) or "nenhuma"),
+            "",
+            "RMI: continua indisponível/não homologada para uso profissional definitivo nesta versão.",
+            f"Hash do cenário: {scenario.get('hash_cenario')}",
+            "As hipóteses podem ser acumuladas, recalculadas ou descartadas voltando à fotografia original.",
+        ])
+        detail = tk.Text(window, height=20, wrap="word", bg=PANEL, fg=TEXT, relief="solid", bd=1, font=("Segoe UI", 9), padx=10, pady=8)
+        detail.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        detail.insert("1.0", "\n".join(lines))
+        detail.configure(state="disabled")
+        ttk.Button(window, text="Fechar", command=window.destroy).pack(anchor="e", padx=18, pady=(0, 16))
+
+    def _reset_pre_registration_cnis_corrections(self) -> None:
+        """Restaura a fotografia original do CNIS em nova versão do estudo."""
+        pending = getattr(self, "pending_cnis_registration", None)
+        if not pending or not pending.get("study_id"):
+            return
+        if not pending.get("correction_operations"):
+            messagebox.showinfo("CNIS original", "Não há hipóteses de acerto para desfazer.", parent=self.root)
+            return
+        try:
+            study_id = int(pending["study_id"])
+            current = self.db.get_calculation_study(study_id)
+            original_snapshot = deepcopy(pending["study_snapshot_original"])
+            new_hash = self.db.update_calculation_study_inputs(
+                study_id, original_snapshot,
+                expected_sha256=str(current["snapshot_sha256"]),
+                motivo="Retorno à fotografia original do CNIS",
+            )
+            result_snapshot = montar_snapshot_calculo(pending["calculation"])
+            result_snapshot["id_estudo"] = study_id
+            result_snapshot["hash_fotografia_entrada"] = new_hash
+            result_snapshot["natureza_resultado"] = "PREVIA_AUTOMATICA_CNIS_SEM_CADASTRO"
+            self.db.save_calculation_study_result(study_id, result_snapshot, status="EM_ANALISE")
+        except (ValueError, LookupError, sqlite3.Error, TypeError, RuntimeError) as exc:
+            messagebox.showerror(
+                "Não foi possível restaurar o CNIS original",
+                f"O estudo foi preservado e o CNIS original não foi alterado.\n\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+            return
+
+        pending["study_snapshot"] = original_snapshot
+        pending["study_snapshot_sha256"] = new_hash
+        pending["correction_operations"] = []
+        pending["hypothetical_snapshot"] = None
+        pending["hypothetical_calculation"] = None
+        pending["scenario"] = None
+        self.show_calculos()
+
     def _simulate_cnis_correction(self) -> None:
         """Compara uma hipótese documentada sem alterar o CNIS nem o banco original."""
+        pending = getattr(self, "pending_cnis_registration", None)
+        if pending and not self.selected_client_id:
+            self._simulate_pre_registration_cnis_correction()
+            return
         if not self.selected_client_id or not self.selected_client:
             messagebox.showwarning(
                 "Selecione um cliente",
