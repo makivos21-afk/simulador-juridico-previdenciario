@@ -35,6 +35,8 @@ $BuildInfo | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $BuildInfoPath -
 
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+python -m pip check
+if ($LASTEXITCODE -ne 0) { throw "As dependências Python estão inconsistentes; o instalador não será gerado." }
 
 Write-Host "Compilando e executando testes..."
 python -m compileall -q .
