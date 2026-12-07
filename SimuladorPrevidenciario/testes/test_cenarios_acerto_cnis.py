@@ -475,3 +475,154 @@ def test_cn_is_snapshot_do_pdf_pode_ser_calculado_sem_cliente_ou_documento_adici
     with db.connection() as conn:
         clients_after = int(conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0])
     assert clients_after == clients_before
+
+
+def test_estudo_avulso_cnis_guarda_versoes_original_hipotetica_e_restaurada(tmp_path: Path):
+    from copy import deepcopy
+    from app import montar_snapshot_calculo
+    from leitor_cnis import CNISResult, Remuneracao, Segurado, Vinculo, montar_snapshot_calculo_cnis
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+    from motor_calculo import VERSAO_MOTOR
+
+    db = Database(tmp_path / "estudo-cnis-avulso.sqlite3")
+    db.initialize(seed=True)
+    with db.connection() as conn:
+        before_clients = conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0]
+
+    parsed = CNISResult(
+        arquivo="cnis-sem-cadastro.pdf",
+        sha256="b" * 64,
+        paginas=2,
+        tipo_extrato=["EXTRATO_PREVIDENCIARIO"],
+        segurado=Segurado(nome="Segurado Avulso", data_nascimento="1965-04-23", sexo="M"),
+        vinculos=[
+            Vinculo(
+                sequencia=1,
+                empregador="EMPRESA DE TESTE",
+                tipo_filiado="EMPREGADO",
+                data_inicio="2010-01-01",
+                data_fim="2014-12-31",
+                natureza_registro="VINCULO",
+                confianca="ALTA",
+            )
+        ],
+        remuneracoes=[
+            Remuneracao(
+                sequencia_vinculo=1,
+                competencia="2010-01",
+                salario_contribuicao_centavos=150000,
+                valor_contribuicao_centavos=30000,
+                confianca="ALTA",
+            )
+        ],
+    )
+    original_cnis = desvincular_snapshot_cnis(montar_snapshot_calculo_cnis(parsed))
+    original_cnis["origem_extracao"] = "CNIS_PREVIA_SEM_CADASTRO"
+    profile = {
+        "data_nascimento": "1965-04-23",
+        "sexo": "M",
+        "der": None,
+        "dib": None,
+        "pbc_marco": "DER",
+        "pbc_data": None,
+        "tipo_beneficio": "NAO_INFORMADO",
+        "data_fato_gerador": None,
+    }
+    original_result = analisar_cliente(
+        db, None, "2026-12-01", modo_automatico=True,
+        snapshot_cnis=original_cnis, snapshot_segurado=profile,
+    )
+    original_study_snapshot = {
+        "formato_snapshot": 1,
+        "origem": "CNIS_PREVIA_SEM_CADASTRO",
+        "origem_extracao": "CNIS_PREVIA_SEM_CADASTRO",
+        "cliente_id": None,
+        "capturado_em": Database._now(),
+        "segurado": deepcopy(profile),
+        "vinculos": deepcopy(original_cnis["vinculos"]),
+        "remuneracoes": deepcopy(original_cnis["remuneracoes"]),
+        "documentos_atividade_especial": [],
+        "cnis_origem": {
+            "nome_arquivo": "cnis-sem-cadastro.pdf",
+            "sha256": parsed.sha256,
+            "paginas": parsed.paginas,
+        },
+    }
+    study_id = db.create_calculation_study(
+        titulo="Prévia CNIS sem cadastro",
+        cliente_id=None,
+        tipo_calculo="ESTUDO_AVULSO",
+        data_referencia="2026-12-01",
+        der=None,
+        versao_motor=VERSAO_MOTOR,
+        parametros={"origem": "CNIS_PDF", "sem_cadastro_de_cliente": True},
+        snapshot=original_study_snapshot,
+    )
+    current_study = db.get_calculation_study(study_id)
+    first_result = montar_snapshot_calculo(original_result)
+    first_result["id_estudo"] = study_id
+    first_result["hash_fotografia_entrada"] = current_study["snapshot_sha256"]
+    db.save_calculation_study_result(study_id, first_result, status="EM_ANALISE")
+
+    link_id = int(original_cnis["vinculos"][0]["id"])
+    scenario = criar_cenario_acerto(
+        original_cnis,
+        nome="Corrigir data inicial",
+        responsavel="Advogado responsável",
+        operacoes=[{
+            "acao": "CORRIGIR_DATA_INICIO_VINCULO",
+            "alvo_tipo": "VINCULO",
+            "alvo_id": link_id,
+            "valor": "2008-01-01",
+            "justificativa": "Simular período anterior informado pelo segurado.",
+        }],
+    )
+    hypothetical_cnis = aplicar_cenario_acerto(original_cnis, scenario)
+    hypothetical_snapshot = deepcopy(original_study_snapshot)
+    hypothetical_snapshot["vinculos"] = deepcopy(hypothetical_cnis["vinculos"])
+    hypothetical_snapshot["remuneracoes"] = deepcopy(hypothetical_cnis["remuneracoes"])
+    hypothetical_snapshot["cenario"] = deepcopy(hypothetical_cnis["cenario"])
+    hypothetical_snapshot["alteracoes"] = deepcopy(hypothetical_cnis["alteracoes"])
+    hypothetical_result = analisar_cliente(
+        db, None, "2026-12-01", modo_automatico=True,
+        snapshot_cnis=hypothetical_snapshot, snapshot_segurado=profile,
+    )
+    assert hypothetical_result["tempo_dias"] > original_result["tempo_dias"]
+
+    current_study = db.get_calculation_study(study_id)
+    hypothetical_hash = db.update_calculation_study_inputs(
+        study_id,
+        hypothetical_snapshot,
+        expected_sha256=current_study["snapshot_sha256"],
+        motivo="Hipótese de acerto do CNIS",
+    )
+    second_result = montar_snapshot_calculo(hypothetical_result)
+    second_result["id_estudo"] = study_id
+    second_result["hash_fotografia_entrada"] = hypothetical_hash
+    db.save_calculation_study_result(study_id, second_result, status="EM_ANALISE")
+
+    current_study = db.get_calculation_study(study_id)
+    restored_hash = db.update_calculation_study_inputs(
+        study_id,
+        deepcopy(original_study_snapshot),
+        expected_sha256=current_study["snapshot_sha256"],
+        motivo="Retorno à fotografia original do CNIS",
+    )
+    restored_result = montar_snapshot_calculo(original_result)
+    restored_result["id_estudo"] = study_id
+    restored_result["hash_fotografia_entrada"] = restored_hash
+    db.save_calculation_study_result(study_id, restored_result, status="EM_ANALISE")
+
+    versions = db.list_calculation_study_versions(study_id)
+    assert [item["numero_versao"] for item in versions] == [3, 2, 1]
+    assert all(item["integridade_ok"] for item in versions)
+    assert versions[0]["snapshot"]["vinculos"][0]["data_inicio"] == "2010-01-01"
+    assert versions[1]["snapshot"]["vinculos"][0]["data_inicio"] == "2008-01-01"
+    assert versions[2]["snapshot"]["vinculos"][0]["data_inicio"] == "2010-01-01"
+    final_study = db.get_calculation_study(study_id)
+    assert final_study["cliente_id"] is None
+    assert final_study["status"] == "EM_ANALISE"
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0] == before_clients
+        assert conn.execute("SELECT COUNT(*) FROM vinculos").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM remuneracoes").fetchone()[0] == 0
