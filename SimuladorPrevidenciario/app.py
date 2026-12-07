@@ -6108,9 +6108,7 @@ class PrevidenciarioApp:
                     pass
             messagebox.showerror(
                 "Erro inesperado na prévia do CNIS",
-                f"A prévia não foi concluída. Nenhum cliente foi cadastrado.
-
-{type(exc).__name__}: {exc}",
+                f"A prévia não foi concluída. Nenhum cliente foi cadastrado.\n\n{type(exc).__name__}: {exc}",
                 parent=self.root,
             )
 
