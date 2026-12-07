@@ -666,3 +666,80 @@ def test_tipo_filiado_desconhecido_e_bloqueado_na_hipotese(tmp_path: Path):
             responsavel="Advogado responsável",
             operacoes=[_op("CORRIGIR_TIPO_FILIADO", "VINCULO", link_id, "CATEGORIA INVENTADA")],
         )
+
+
+def test_cenario_cumulativo_pode_associar_salario_e_corrigir_vinculo_hipotetico(tmp_path: Path):
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+
+    db, client_id, _link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = desvincular_snapshot_cnis(capturar_snapshot_cnis(db, client_id))
+    operations = [
+        _op(
+            "INCLUIR_VINCULO_HIPOTETICO",
+            "NOVO",
+            None,
+            {
+                "descricao": "Período alegado pelo segurado",
+                "categoria": "COMUM",
+                "tipo_filiado": "EMPREGADO",
+                "data_inicio": "2008-01-01",
+                "data_fim": "2009-12-31",
+                "especial_grau": None,
+            },
+        ),
+        _op(
+            "INCLUIR_REMUNERACAO_HIPOTETICA",
+            "NOVO",
+            None,
+            {
+                "competencia": "2008-01",
+                "valor_centavos": 180000,
+                "vinculo_id": -1,
+            },
+        ),
+        _op("CORRIGIR_DATA_INICIO_VINCULO", "VINCULO", -1, "2007-12-01"),
+        _op("CORRIGIR_VALOR_REMUNERACAO", "REMUNERACAO", -2, 190000),
+    ]
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Período e salário hipotéticos",
+        responsavel="Advogado responsável",
+        operacoes=operations,
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+
+    added_link = next(row for row in hypothetical["vinculos"] if row["id"] == -1)
+    added_salary = next(row for row in hypothetical["remuneracoes"] if row["id"] == -2)
+    assert added_link["data_inicio"] == "2007-12-01"
+    assert added_link["tipo_filiado"] == "EMPREGADO"
+    assert added_salary["vinculo_id"] == -1
+    assert added_salary["competencia"] == "2008-01"
+    assert added_salary["valor_centavos"] == 190000
+    assert added_salary["origem_cenario"] is True
+    # A fotografia de origem continua sem os registros adicionados.
+    assert all(row["id"] > 0 for row in snapshot["vinculos"])
+    assert all(row["id"] > 0 for row in snapshot["remuneracoes"])
+
+
+def test_vinculo_hipotetico_bloqueia_tipo_de_filiado_inventado(tmp_path: Path):
+    db, client_id, _link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    with pytest.raises(ValueError, match="Tipo de filiado do vínculo hipotético"):
+        criar_cenario_acerto(
+            snapshot,
+            nome="Tipo de filiado inválido",
+            responsavel="Advogado responsável",
+            operacoes=[_op(
+                "INCLUIR_VINCULO_HIPOTETICO",
+                "NOVO",
+                None,
+                {
+                    "descricao": "Período sem categoria confirmada",
+                    "categoria": "COMUM",
+                    "tipo_filiado": "CATEGORIA INVENTADA",
+                    "data_inicio": "2008-01-01",
+                    "data_fim": "2009-12-31",
+                    "especial_grau": None,
+                },
+            )],
+        )
