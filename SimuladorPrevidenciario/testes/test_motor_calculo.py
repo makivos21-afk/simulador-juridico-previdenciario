@@ -1626,3 +1626,29 @@ def test_otimizador_bloqueia_teto_e_salario_minimo_oficiais_fracionarios():
     assert any("teto histórico ausente" in item for item in result_ceiling["pendencias"])
     assert result_minimum["status"] == "BLOQUEADA"
     assert any("salário mínimo ausente" in item for item in result_minimum["pendencias"])
+
+
+@pytest.mark.parametrize("invalid_value", [103900.5, "103900.5", True, "NaN", 0, -1])
+def test_avaliar_regras_rejeita_piso_beneficio_invalido(invalid_value):
+    with pytest.raises(ValueError, match="piso do benefício.*inteiro positivo em centavos"):
+        avaliar_regras(
+            Segurado("1960-01-01", "M"),
+            [],
+            [],
+            "2020-12-01",
+            piso_beneficio_centavos=invalid_value,
+            teto_beneficio_centavos=610600,
+        )
+
+
+@pytest.mark.parametrize("invalid_value", [610600.5, "610600.5", True, "NaN", 0, -1])
+def test_avaliar_regras_rejeita_teto_beneficio_invalido(invalid_value):
+    with pytest.raises(ValueError, match="teto do benefício.*inteiro positivo em centavos"):
+        avaliar_regras(
+            Segurado("1960-01-01", "M"),
+            [],
+            [],
+            "2020-12-01",
+            piso_beneficio_centavos=103900,
+            teto_beneficio_centavos=invalid_value,
+        )
