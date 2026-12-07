@@ -5079,6 +5079,7 @@ class PrevidenciarioApp:
             "Corrigir data inicial do vínculo": "CORRIGIR_DATA_INICIO_VINCULO",
             "Corrigir data final do vínculo": "CORRIGIR_DATA_FIM_VINCULO",
             "Corrigir categoria do vínculo": "CORRIGIR_CATEGORIA_VINCULO",
+            "Corrigir tipo de filiado": "CORRIGIR_TIPO_FILIADO",
             "Corrigir grau de atividade especial (15/20/25)": "CORRIGIR_GRAU_ESPECIAL",
             "Marcar vínculo como revisado nesta hipótese": "REVISAR_VINCULO",
             "Excluir remuneração somente neste cenário": "EXCLUIR_REMUNERACAO_DO_CENARIO",
@@ -5086,6 +5087,7 @@ class PrevidenciarioApp:
             "Corrigir competência da remuneração": "CORRIGIR_COMPETENCIA_REMUNERACAO",
             "Reassociar remuneração a outro vínculo": "REASSOCIAR_REMUNERACAO",
             "Marcar remuneração como revisada nesta hipótese": "REVISAR_REMUNERACAO",
+            "Confirmar carência da competência (hipótese)": "CONFIRMAR_CARENCIA_REMUNERACAO",
             "Retirar indicador exato somente neste cenário": "REMOVER_INDICADOR_CNIS",
         }
         fields = [
@@ -5143,6 +5145,7 @@ class PrevidenciarioApp:
             "CORRIGIR_DATA_INICIO_VINCULO": "VINCULO",
             "CORRIGIR_DATA_FIM_VINCULO": "VINCULO",
             "CORRIGIR_CATEGORIA_VINCULO": "VINCULO",
+            "CORRIGIR_TIPO_FILIADO": "VINCULO",
             "CORRIGIR_GRAU_ESPECIAL": "VINCULO",
             "REVISAR_VINCULO": "VINCULO",
             "EXCLUIR_REMUNERACAO_DO_CENARIO": "REMUNERACAO",
@@ -5150,6 +5153,7 @@ class PrevidenciarioApp:
             "CORRIGIR_COMPETENCIA_REMUNERACAO": "REMUNERACAO",
             "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
             "REVISAR_REMUNERACAO": "REMUNERACAO",
+            "CONFIRMAR_CARENCIA_REMUNERACAO": "REMUNERACAO",
         }
         required_target = action_target.get(action)
         if required_target and target_type != required_target:
@@ -5167,6 +5171,10 @@ class PrevidenciarioApp:
                 parsed_value = self.db.money_to_cents(raw_value)
             elif action == "CORRIGIR_GRAU_ESPECIAL":
                 parsed_value = int(raw_value)
+            elif action in {"CORRIGIR_CATEGORIA_VINCULO", "CORRIGIR_TIPO_FILIADO"}:
+                parsed_value = raw_value.upper()
+            elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
+                parsed_value = True
             elif action == "REASSOCIAR_REMUNERACAO":
                 parsed_value = int(raw_value.replace("#", "").strip())
             if action in {
