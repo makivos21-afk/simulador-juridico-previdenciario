@@ -229,3 +229,21 @@ def test_registro_sem_salario_concomitante_bloqueia_estimativa_do_mes():
     assert row["status"] == "CONFERENCIA_OBRIGATORIA"
     assert row["diferenca_base_centavos"] is None
     assert row["complementacao_estimada_centavos"] is None
+
+
+def test_categoria_ci_20_confirmada_permite_estimar_contribuicao_diferencial():
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary(
+            "2021-01",
+            90000,
+            categoria_contribuicao="CONTRIBUINTE_INDIVIDUAL_20",
+            plano_contribuicao="CONTRIBUINTE_INDIVIDUAL_20",
+        )],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+    assert row["aliquota_complementacao_percentual"] == "20"
+    assert row["complementacao_estimada_centavos"] == 4000
