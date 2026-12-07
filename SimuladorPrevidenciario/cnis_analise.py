@@ -504,7 +504,7 @@ def analisar_cnis(
             if not associated:
                 continue
             competence = str(salary.get("competencia") or "")
-            if re.fullmatch(r"\\d{4}-(?:0[1-9]|1[0-2])", competence):
+            if re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", competence):
                 registered_competences.add(competence)
 
         cursor = date(start_date.year, start_date.month, 1)
