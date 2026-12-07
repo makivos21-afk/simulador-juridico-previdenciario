@@ -3,12 +3,15 @@ from integracao_calculos import (
     _auto_cnis_record_allowed,
 )
 
+import pytest
 
-def test_auditoria_divisor_60_nao_confirma_centavos_fracionarios():
+
+@pytest.mark.parametrize("invalid_value", [120000.5, "120000.5", True, -1, "NaN"])
+def test_auditoria_divisor_60_nao_confirma_centavos_invalidos(invalid_value):
     result = _auditar_competencias_documentadas_divisor_60(
         remuneracoes=[{
             "competencia": "2020-01",
-            "valor_centavos": 120000.5,
+            "valor_centavos": invalid_value,
             "status_validacao": "REVISADO",
             "salario_contribuicao_ausente": 0,
         }],
@@ -20,7 +23,6 @@ def test_auditoria_divisor_60_nao_confirma_centavos_fracionarios():
     assert result["competencias_com_remuneracao_revisada_positiva"] == 0
     assert result["competencias_pendentes"] == ["2020-01"]
     assert result["registros_valor_centavos_invalidos"] == 1
-    assert "valor de salário em centavos inválido" in result["avisos"][0] if result.get("avisos") else True
 
 
 def test_auditoria_divisor_60_preserva_competencia_valida():
@@ -41,7 +43,8 @@ def test_auditoria_divisor_60_preserva_competencia_valida():
     assert result["registros_valor_centavos_invalidos"] == 0
 
 
-def test_previa_automatica_bloqueia_centavos_fracionarios(monkeypatch):
+@pytest.mark.parametrize("invalid_value", [120000.5, "120000.5", True, -1, "NaN"])
+def test_previa_automatica_bloqueia_centavos_invalidos(monkeypatch, invalid_value):
     import integracao_calculos
 
     monkeypatch.setattr(
@@ -58,7 +61,7 @@ def test_previa_automatica_bloqueia_centavos_fracionarios(monkeypatch):
     assert not _auto_cnis_record_allowed(
         {
             "competencia": "2020-01",
-            "valor_centavos": 120000.5,
+            "valor_centavos": invalid_value,
             "salario_contribuicao_ausente": 0,
         },
         link=False,
