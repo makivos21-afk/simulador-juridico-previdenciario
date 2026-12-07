@@ -28,6 +28,7 @@ from typing import Any, Optional
 from database import Database, SCHEMA_VERSION
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database, montar_dados_pre_cadastro, montar_snapshot_calculo_cnis
 from auditoria_cnis import auditar_cnis_cliente, exportar_auditoria_cnis_csv, exportar_auditoria_cnis_xlsx, interpretar_indicador_cnis
+from cnis_analise import analisar_cnis
 from cenarios_acerto_cnis import (
     capturar_snapshot_cnis, criar_cenario_acerto, aplicar_cenario_acerto,
     desvincular_snapshot_cnis,
@@ -6267,12 +6268,7 @@ class PrevidenciarioApp:
                     client_id=None,
                     extra_warnings=warnings,
                 )
-            messagebox.showinfo(
-                "Prévia CNIS concluída",
-                "O CNIS foi calculado sem cadastrar a pessoa e sem exigir outros documentos. "
-                f"Os problemas encontrados podem ser consultados na auditoria. O estudo avulso #{self.pending_cnis_registration['study_id']} foi salvo para o advogado simular correções e recalcular.",
-                parent=self.root,
-            )
+            self._show_cnis_analysis_workspace(parsed, calculation, snapshot_cnis)
         except (CNISReaderError, OSError, ValueError, sqlite3.Error, LookupError, TypeError) as exc:
             if created_study_id is not None:
                 try:
@@ -6291,6 +6287,422 @@ class PrevidenciarioApp:
                 f"A prévia não foi concluída. Nenhum cliente foi cadastrado.\n\n{type(exc).__name__}: {exc}",
                 parent=self.root,
             )
+
+    def _show_cnis_analysis_workspace(
+        self,
+        parsed: Any,
+        calculation: dict[str, Any],
+        snapshot_cnis: dict[str, Any],
+    ) -> None:
+        """Abre o painel operacional do CNIS com dados, indicadores e salários."""
+        minimums: dict[str, int] = {}
+        for item in snapshot_cnis.get("remuneracoes", []):
+            competence = str(item.get("competencia") or "")
+            if not competence or competence in minimums:
+                continue
+            try:
+                amount = self.db.get_salario_minimo(competence)
+            except Exception:
+                amount = None
+            if amount is not None:
+                minimums[competence] = amount
+
+        analysis = analisar_cnis(
+            snapshot_cnis.get("vinculos", []),
+            snapshot_cnis.get("remuneracoes", []),
+            minimums,
+            calculation.get("auditoria_cnis") or [],
+        )
+        summary = analysis["resumo"]
+        below_rows = [
+            item for item in analysis["abaixo_minimo"]
+            if item.get("status") not in {"NO_MINIMO", "ACIMA_DO_MINIMO"}
+        ]
+
+        window = tk.Toplevel(self.root)
+        window.title("Análise Previdenciária do CNIS")
+        window.geometry("1450x900")
+        window.minsize(1120, 720)
+        window.configure(bg=BG)
+
+        title_bar = tk.Frame(window, bg=BG)
+        title_bar.pack(fill="x", padx=18, pady=(14, 4))
+        person = parsed.segurado.nome or "Segurado sem nome identificado"
+        tk.Label(
+            title_bar,
+            text=f"Análise do CNIS — {person}",
+            bg=BG, fg=TEXT, font=("Segoe UI", 17, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            title_bar,
+            text=(
+                f"Arquivo: {Path(parsed.arquivo).name}  •  "
+                f"{parsed.paginas} página(s)  •  "
+                f"Data-base: {formatar_data_br(calculation.get('data_referencia'))}  •  "
+                f"Estudo avulso #{getattr(self, 'pending_cnis_registration', {}).get('study_id', '—')}"
+            ),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9),
+        ).pack(anchor="w", pady=(3, 0))
+
+        cards = tk.Frame(window, bg=BG)
+        cards.pack(fill="x", padx=18, pady=(8, 12))
+        card_data = [
+            ("Vínculos", str(summary["quantidade_vinculos"]), "períodos e fontes"),
+            ("Competências", str(summary["quantidade_competencias"]), "registros encontrados"),
+            ("Indicadores", str(summary["quantidade_indicadores"]), "siglas para conferir"),
+            ("Abaixo do mínimo", str(len(below_rows)), "competências com pendência"),
+            ("Base a complementar", money(summary["soma_diferencas_base_centavos"]), "diferença de salário, não guia"),
+            ("Complemento estimado", money(summary["soma_complementacao_estimadas_centavos"]), "somente categorias com fórmula identificada"),
+        ]
+        for index, (label, value, note) in enumerate(card_data):
+            card = tk.Frame(
+                cards, bg=PANEL, highlightbackground=BORDER,
+                highlightthickness=1, padx=12, pady=10,
+            )
+            card.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 7, 0))
+            cards.grid_columnconfigure(index, weight=1)
+            tk.Label(card, text=label, bg=PANEL, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+            tk.Label(card, text=value, bg=PANEL, fg=TEXT, font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=(3, 0))
+            tk.Label(card, text=note, bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=180).pack(anchor="w", pady=(2, 0))
+
+        overview = tk.Frame(window, bg=PANEL, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=8)
+        overview.pack(fill="x", padx=18, pady=(0, 10))
+        time_text = (
+            f"Tempo preliminar: {calculation.get('tempo_anos_decimal', 'não calculado')} "
+            f"({calculation.get('tempo_dias', 0)} dias)"
+        )
+        overview_text = (
+            f"{time_text}   •   Carência preliminar: {calculation.get('carencia_meses', 0)} competência(s)   •   "
+            f"Vínculos pendentes: {calculation.get('vinculos_pendentes', 0)}   •   "
+            f"Salários pendentes: {calculation.get('competencias_pendentes_revisao', 0)}   •   "
+            f"Salários sem valor legível: {calculation.get('competencias_sem_salario_identificado', 0)}"
+        )
+        tk.Label(
+            overview, text=overview_text, bg=PANEL, fg=TEXT,
+            font=("Segoe UI", 9, "bold"), wraplength=1370, justify="left",
+        ).pack(anchor="w")
+        tk.Label(
+            overview,
+            text=(
+                "A contagem é preliminar e usa somente dados com confiança suficiente e sem bloqueios conhecidos. "
+                "A complementação é estimativa documental: não inclui juros/multa, não emite guia e não significa "
+                "reconhecimento do INSS. O CNIS original permanece preservado."
+            ),
+            bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=1370, justify="left",
+        ).pack(anchor="w", pady=(4, 0))
+
+        notebook = ttk.Notebook(window)
+        notebook.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+
+        def build_table_tab(
+            tab_title: str,
+            columns: list[tuple[str, str, int]],
+            rows: list[dict[str, Any]],
+            values_builder: Any,
+            detail_builder: Any,
+            tags_builder: Any = None,
+            empty_text: str = "Nenhum registro encontrado.",
+        ) -> tuple[ttk.Treeview, tk.Text, dict[str, dict[str, Any]]]:
+            tab = tk.Frame(notebook, bg=BG)
+            notebook.add(tab, text=tab_title)
+            table_frame = tk.Frame(tab, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+            table_frame.pack(fill="both", expand=True, padx=7, pady=7)
+            column_ids = [item[0] for item in columns]
+            tree = ttk.Treeview(table_frame, columns=column_ids, show="headings", height=14)
+            for key, label, width in columns:
+                tree.heading(key, text=label)
+                tree.column(key, width=width, minwidth=60, anchor="w", stretch=True)
+            vertical = ttk.Scrollbar(table_frame, orient="vertical", command=tree.yview)
+            horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=tree.xview)
+            tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+            tree.grid(row=0, column=0, sticky="nsew", padx=(7, 0), pady=(7, 0))
+            vertical.grid(row=0, column=1, sticky="ns", padx=(0, 7), pady=(7, 0))
+            horizontal.grid(row=1, column=0, sticky="ew", padx=(7, 0), pady=(0, 7))
+            table_frame.grid_rowconfigure(0, weight=1)
+            table_frame.grid_columnconfigure(0, weight=1)
+            tree.tag_configure("problem", background="#FFF0E8")
+            tree.tag_configure("block", background="#FDECEC")
+            tree.tag_configure("ok", background="#EAF7F0")
+            detail = tk.Text(tab, height=6, wrap="word", bg=PANEL, fg=TEXT, relief="solid", bd=1, font=("Segoe UI", 9))
+            detail.pack(fill="x", padx=7, pady=(0, 7))
+            by_iid: dict[str, dict[str, Any]] = {}
+            if not rows:
+                tree.insert("", "end", values=tuple("—" for _ in columns))
+                detail.insert("1.0", empty_text)
+            else:
+                for index, item in enumerate(rows):
+                    iid = str(index)
+                    by_iid[iid] = item
+                    tag = tags_builder(item) if tags_builder else ""
+                    tree.insert(
+                        "", "end", iid=iid,
+                        values=values_builder(item),
+                        tags=(tag,) if tag else (),
+                    )
+
+            def show_detail(_event: Any = None) -> None:
+                selected = tree.selection()
+                if not selected or selected[0] not in by_iid:
+                    return
+                body = detail_builder(by_iid[selected[0]])
+                detail.configure(state="normal")
+                detail.delete("1.0", "end")
+                detail.insert("1.0", body)
+                detail.configure(state="disabled")
+
+            tree.bind("<<TreeviewSelect>>", show_detail)
+            if rows:
+                first = tree.get_children()
+                if first:
+                    tree.selection_set(first[0])
+                    show_detail()
+            detail.configure(state="disabled")
+            return tree, detail, by_iid
+
+        def text_money(value: Any) -> str:
+            return money(value) if value is not None else "—"
+
+        def link_detail(item: dict[str, Any]) -> str:
+            return "\n".join([
+                f"Empregador/origem: {item.get('empregador') or 'não identificado'}",
+                f"Sequência CNIS: {item.get('sequencia_cnis') or '—'}  •  Vínculo: {item.get('id') or '—'}",
+                f"Categoria: {item.get('tipo_filiado') or 'não identificada'}  •  Natureza: {item.get('categoria') or '—'}",
+                f"Período: {formatar_data_br(item.get('data_inicio'))} a {formatar_data_br(item.get('data_fim'), 'em aberto/não informada')}",
+                f"Identificador do empregador: {item.get('cnpj') or 'não identificado'}",
+                f"Cargo/função: {item.get('cargo_funcao') or '—'}  •  CBO: {item.get('cbo') or '—'}",
+                f"Confiança da extração: {item.get('confianca_extracao') or 'não classificada'}",
+                f"Indicadores: {', '.join(item.get('indicadores_lista') or []) or 'nenhum extraído'}",
+                "Conferir os dados com a página do CNIS antes de confirmar o período.",
+            ])
+
+        links_rows = analysis["vinculos"]
+        build_table_tab(
+            "Vínculos e períodos",
+            [
+                ("sequence", "Seq.", 55), ("employer", "Empregador / origem", 250),
+                ("category", "Categoria", 140), ("start", "Início", 95),
+                ("end", "Fim", 95), ("nature", "Natureza", 115),
+                ("confidence", "Confiança", 100), ("indicators", "Indicadores", 180),
+            ],
+            links_rows,
+            lambda item: (
+                item.get("sequencia_cnis") or "—",
+                item.get("empregador") or "Não identificado",
+                item.get("tipo_filiado") or "Não identificada",
+                formatar_data_br(item.get("data_inicio")),
+                formatar_data_br(item.get("data_fim"), "Em aberto"),
+                item.get("categoria") or "—",
+                item.get("confianca_extracao") or "—",
+                ", ".join(item.get("indicadores_lista") or []) or "—",
+            ),
+            link_detail,
+            lambda item: "problem" if item.get("quantidade_indicadores") else "",
+            "O leitor não identificou vínculos neste PDF.",
+        )
+
+        link_by_id = {str(item.get("id")): item for item in links_rows}
+        indicator_rows = analysis["indicadores"]
+
+        def indicator_detail(item: dict[str, Any]) -> str:
+            code = str(item.get("indicador") or "")
+            link = link_by_id.get(str(item.get("vinculo_id"))) or {}
+            metadata = interpretar_indicador_cnis(
+                code,
+                competencia=item.get("competencia"),
+                categoria=link.get("tipo_filiado"),
+            )
+            body = [
+                f"Indicador: {code}",
+                f"Origem: {item.get('origem_registro') or '—'}  •  Vínculo: {item.get('vinculo') or '—'}",
+                f"Sequência: {item.get('sequencia_cnis') or '—'}  •  Competência: {item.get('competencia') or '—'}",
+            ]
+            if metadata:
+                body.extend([
+                    f"Descrição: {metadata.get('titulo') or metadata.get('descricao_oficial') or '—'}",
+                    f"Explicação: {metadata.get('explicacao') or metadata.get('esclarecimentos') or '—'}",
+                    f"Efeito preliminar: {metadata.get('efeito_preliminar') or '—'}",
+                    f"Severidade: {metadata.get('severidade') or metadata.get('severidade_padrao') or '—'}",
+                    f"Fundamento: {metadata.get('fundamento') or 'Anexo V da Portaria DIRBEN/INSS nº 990/2022'}",
+                    f"Bloqueia a prévia: {'SIM' if metadata.get('bloqueia_previa') else 'não identificado como bloqueio'}",
+                    f"Providência sugerida: {metadata.get('providencia') or metadata.get('esclarecimentos') or 'Conferir o Anexo V e a página original do CNIS.'}",
+                ])
+            else:
+                body.extend([
+                    "Descrição: código ainda sem explicação única no catálogo local desta versão.",
+                    "Providência: conferir a legenda do CNIS e o Anexo V vigente; o código foi preservado sem interpretação presumida.",
+                ])
+            return "\n".join(str(part) for part in body if part is not None)
+
+        build_table_tab(
+            "Indicadores",
+            [
+                ("code", "Código", 180), ("origin", "Origem", 155),
+                ("sequence", "Seq. CNIS", 85), ("employer", "Vínculo / empregador", 260),
+                ("competence", "Competência", 100), ("link", "ID vínculo", 75),
+            ],
+            indicator_rows,
+            lambda item: (
+                item.get("indicador") or "—", item.get("origem_registro") or "—",
+                item.get("sequencia_cnis") or "—", item.get("vinculo") or "—",
+                item.get("competencia") or "—", item.get("vinculo_id") or "—",
+            ),
+            indicator_detail,
+            lambda _item: "problem",
+            "Nenhum indicador foi extraído. Isso não significa que o CNIS esteja livre de pendências.",
+        )
+
+        salary_rows = analysis["salarios"]
+
+        def salary_detail(item: dict[str, Any]) -> str:
+            return "\n".join([
+                f"Competência: {item.get('competencia') or '—'}  •  Sequência: {item.get('sequencia_cnis') or '—'}",
+                f"Empregador/vínculo: {item.get('empregador') or '—'}  •  Categoria: {item.get('categoria') or '—'}",
+                f"Salário de contribuição: {text_money(item.get('salario_cents_validado'))}",
+                f"Valor de contribuição informado: {text_money(item.get('contribuicao_cents_validada'))}",
+                f"Indicadores: {', '.join(item.get('indicadores_lista') or []) or 'nenhum'}",
+                f"Confiança: {item.get('confianca_extracao') or 'não classificada'}  •  Status: {item.get('status_validacao') or 'pendente de conferência'}",
+                f"Observações: {', '.join(_json_object(item.get('observacoes')).get('avisos_validacao') or []) or '—'}",
+                "Salário de contribuição não é salário líquido nem valor de contribuição paga.",
+            ])
+
+        build_table_tab(
+            "Salários e contribuições",
+            [
+                ("competence", "Competência", 100), ("sequence", "Seq.", 55),
+                ("employer", "Vínculo / empregador", 240), ("category", "Categoria", 140),
+                ("salary", "Salário de contribuição", 150), ("paid", "Contribuição paga", 140),
+                ("type", "Tipo de lançamento", 125), ("confidence", "Confiança", 100),
+                ("indicators", "Indicadores", 180),
+            ],
+            salary_rows,
+            lambda item: (
+                item.get("competencia") or "—", item.get("sequencia_cnis") or "—",
+                item.get("empregador") or "—", item.get("categoria") or "—",
+                text_money(item.get("salario_cents_validado")),
+                text_money(item.get("contribuicao_cents_validada")),
+                item.get("tipo_lancamento") or "—",
+                item.get("confianca_extracao") or "—",
+                ", ".join(item.get("indicadores_lista") or []) or "—",
+            ),
+            salary_detail,
+            lambda item: "problem" if item.get("salario_cents_validado") is None else "",
+            "Nenhuma competência de salário/contribuição foi extraída.",
+        )
+
+        def below_detail(item: dict[str, Any]) -> str:
+            body = [
+                f"Competência: {item.get('competencia')}",
+                f"Salário consolidado: {text_money(item.get('total_salario_centavos'))}",
+                f"Salário mínimo oficial: {text_money(item.get('salario_minimo_centavos'))}",
+                f"Diferença de base até o mínimo: {text_money(item.get('diferenca_base_centavos'))}",
+                f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
+                f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
+                f"Situação: {item.get('status')}",
+                "",
+                str(item.get("explicacao") or ""),
+                "",
+                "A diferença de base não é o valor da guia. A estimativa de complemento é apenas para as categorias com enquadramento identificado, não inclui juros/multa e não substitui o cálculo oficial no Meu INSS/GPS.",
+            ]
+            if item.get("achados_impeditivos"):
+                body.extend(["", "Pendências que impedem a estimativa: " + "; ".join(item["achados_impeditivos"])])
+            return "\n".join(body)
+
+        below_tab = tk.Frame(notebook, bg=BG)
+        notebook.add(below_tab, text="Abaixo do mínimo")
+        below_note = tk.Label(
+            below_tab,
+            text=(
+                "O sistema consolida os salários por competência. Para o ajuste EC 103/2019, "
+                "a regra começa em 11/2019. A fórmula só é estimada automaticamente quando a "
+                "categoria está identificada e a competência não tem conflito impeditivo."
+            ),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1380, justify="left",
+        )
+        below_note.pack(anchor="w", padx=8, pady=(8, 4))
+        _, below_detail_box, _ = build_table_tab(
+            "Pendências abaixo do mínimo",
+            [
+                ("competence", "Competência", 100), ("total", "Salário consolidado", 145),
+                ("minimum", "Mínimo oficial", 135), ("gap", "Diferença de base", 140),
+                ("rate", "Alíquota", 80), ("estimated", "Complemento estimado", 160),
+                ("status", "Situação / enquadramento", 235),
+            ],
+            below_rows,
+            lambda item: (
+                item.get("competencia") or "—",
+                text_money(item.get("total_salario_centavos")),
+                text_money(item.get("salario_minimo_centavos")),
+                text_money(item.get("diferenca_base_centavos")),
+                (str(item.get("aliquota_complementacao_percentual")) + "%") if item.get("aliquota_complementacao_percentual") else "—",
+                text_money(item.get("complementacao_estimada_centavos")),
+                item.get("status") or "—",
+            ),
+            below_detail,
+            lambda item: (
+                "ok" if item.get("status") in {"ESTIMATIVA_POR_CATEGORIA"}
+                else "block" if item.get("status") == "CONFERENCIA_OBRIGATORIA"
+                else "problem"
+            ),
+            "Nenhuma competência abaixo do mínimo foi identificada com as bases oficiais disponíveis.",
+        )
+        below_actions = tk.Frame(below_tab, bg=BG)
+        below_actions.pack(fill="x", padx=8, pady=(0, 8))
+        ttk.Button(
+            below_actions,
+            text="Abrir correções hipotéticas do CNIS",
+            command=self._simulate_pre_registration_cnis_correction,
+        ).pack(side="left")
+        tk.Label(
+            below_actions,
+            text="As correções são cenários: não alteram o PDF original nem registram pagamento.",
+            bg=BG, fg=MUTED, font=("Segoe UI", 8),
+        ).pack(side="left", padx=10)
+
+        finding_rows = analysis["achados"]
+        warning_rows = [
+            {"codigo": "AVISO_PREVIA", "titulo": "Aviso da prévia", "descricao": item, "severidade": "CONFERIR"}
+            for item in (calculation.get("avisos") or [])
+        ]
+        all_issues = finding_rows + warning_rows
+
+        def issue_detail(item: dict[str, Any]) -> str:
+            return "\n".join([
+                f"Gravidade: {item.get('severidade') or '—'}",
+                f"Código: {item.get('codigo') or '—'}",
+                f"Vínculo: {item.get('vinculo_id') or '—'}  •  Competência: {item.get('competencia') or '—'}",
+                f"Indicador: {item.get('indicador') or '—'}",
+                "",
+                str(item.get("descricao") or item.get("titulo") or ""),
+                "",
+                f"Página de origem: {', '.join(map(str, item.get('paginas_origem') or [])) or 'conferir PDF original'}",
+            ])
+
+        build_table_tab(
+            "Pendências e oportunidades",
+            [
+                ("severity", "Gravidade", 130), ("code", "Código", 230),
+                ("competence", "Competência", 100), ("indicator", "Indicador", 130),
+                ("title", "Ocorrência / aviso", 430),
+            ],
+            all_issues,
+            lambda item: (
+                item.get("severidade") or "CONFERIR", item.get("codigo") or "—",
+                item.get("competencia") or "—", item.get("indicador") or "—",
+                item.get("titulo") or item.get("descricao") or "Aviso",
+            ),
+            issue_detail,
+            lambda item: "block" if item.get("severidade") == "BLOQUEIA_PREVIA" else "problem",
+            "Nenhuma pendência catalogada. Confira o documento original mesmo assim.",
+        )
+
+        footer = tk.Frame(window, bg=BG)
+        footer.pack(fill="x", padx=18, pady=(0, 12))
+        ttk.Button(
+            footer,
+            text="Recalcular após correções",
+            command=lambda: (window.destroy(), self._simulate_pre_registration_cnis_correction()),
+        ).pack(side="left")
+        ttk.Button(footer, text="Fechar painel", command=window.destroy).pack(side="right")
 
     def _complete_registration_from_cnis_preview(self) -> None:
         """Grava o cadastro e o CNIS somente após a prévia ser conferida pelo usuário."""
