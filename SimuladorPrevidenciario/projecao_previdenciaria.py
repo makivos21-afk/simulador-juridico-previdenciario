@@ -724,12 +724,36 @@ def projetar_aposentadoria_cliente(
     declaracao_enquadramento: bool = False,
 ) -> dict[str, Any]:
     """Obtém a base documental atual do cliente e executa uma projeção em memória."""
-    from integracao_calculos import analisar_cliente
+    if isinstance(client_id, bool) or not isinstance(client_id, int) or client_id <= 0:
+        raise ValueError("ID do cliente deve ser um inteiro positivo.")
+    if modalidade not in MODALIDADES_SUPORTADAS:
+        raise ValueError("Modalidade de projeção não suportada nesta versão.")
+    if isinstance(horizonte_anos, bool) or not isinstance(horizonte_anos, int):
+        raise ValueError("Horizonte deve ser um número inteiro de anos.")
+    if not 1 <= horizonte_anos <= HORIZONTE_MAXIMO_ANOS:
+        raise ValueError(f"Horizonte deve ficar entre 1 e {HORIZONTE_MAXIMO_ANOS} anos.")
+    salario_inicial = _inteiro_monetario_positivo(
+        salario_contribuicao_centavos, "Salário de contribuição inicial"
+    )
+    _booleano_estrito(declaracao_enquadramento, "A declaração de enquadramento")
+    growth = _decimal(crescimento_real_anual_percentual, "Crescimento real anual")
+    if growth < Decimal("-5") or growth > Decimal("10"):
+        raise ValueError("Crescimento real anual deve ficar entre -5% e 10%.")
 
     reference = data_referencia or date.today().isoformat()
+    try:
+        parsed_reference = date.fromisoformat(str(reference))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Data de referência inválida. Use AAAA-MM-DD.") from exc
+    if parsed_reference.isoformat() != str(reference):
+        raise ValueError("Data de referência inválida. Use AAAA-MM-DD.")
+    reference = parsed_reference.isoformat()
+
+    from integracao_calculos import analisar_cliente
+
     analysis = analisar_cliente(
         database,
-        int(client_id),
+        client_id,
         data_referencia=reference,
         modo_automatico=True,
         incluir_base_projecao=True,
@@ -739,7 +763,7 @@ def projetar_aposentadoria_cliente(
         factor_rows = conn.execute(
             """SELECT competencia, fator_correcao
                FROM fatores_correcao_salarios WHERE data_referencia=?""",
-            (date.fromisoformat(reference).strftime("%Y-%m"),),
+            (parsed_reference.strftime("%Y-%m"),),
         ).fetchall()
         minimum_rows = conn.execute(
             "SELECT competencia, valor_centavos FROM salario_minimo"
@@ -748,20 +772,24 @@ def projetar_aposentadoria_cliente(
             "SELECT competencia, valor_centavos FROM teto_rgps"
         ).fetchall()
     factors = {
-        str(row["competencia"]): Decimal(str(row["fator_correcao"]))
+        str(row["competencia"]): _decimal(
+            row["fator_correcao"], f"Fator MPS da competência {row['competencia']}"
+        )
         for row in factor_rows
     }
+    # Preserve the database values for strict validation in simular_projecao;
+    # int() here would silently truncate a corrupt fractional amount.
     minimums = {
-        str(row["competencia"]): int(row["valor_centavos"])
+        str(row["competencia"]): row["valor_centavos"]
         for row in minimum_rows
     }
     ceilings = {
-        str(row["competencia"]): int(row["valor_centavos"])
+        str(row["competencia"]): row["valor_centavos"]
         for row in ceiling_rows
     }
-    max_year = date.fromisoformat(reference).year + int(horizonte_anos) + 2
+    max_year = parsed_reference.year + horizonte_anos + 2
     annual_rules: dict[int, dict[str, Any]] = {}
-    for year in range(date.fromisoformat(reference).year, max_year + 1):
+    for year in range(parsed_reference.year, max_year + 1):
         item = database.get_transition_rule(year, str(base.get("sexo") or ""))
         if item:
             annual_rules[year] = item
@@ -775,8 +803,8 @@ def projetar_aposentadoria_cliente(
         salario_minimo_historico=minimums,
         teto_historico=ceilings,
         data_referencia=reference,
-        salario_contribuicao_centavos=int(salario_contribuicao_centavos),
-        crescimento_real_anual_percentual=crescimento_real_anual_percentual,
+        salario_contribuicao_centavos=salario_inicial,
+        crescimento_real_anual_percentual=growth,
         horizonte_anos=horizonte_anos,
         modalidade=modalidade,
         regras_anuais=annual_rules,
@@ -793,7 +821,7 @@ def projetar_aposentadoria_cliente(
             or analysis.get("tempo_tem_pendencias_documentais")
         ),
     )
-    result["cliente_id"] = int(client_id)
+    result["cliente_id"] = client_id
     result["modo_historico"] = analysis.get("modo_analise")
     result["vinculos_cnis_bloqueados"] = analysis.get("vinculos_cnis_bloqueados", 0)
     result["remuneracoes_cnis_bloqueadas"] = analysis.get("remuneracoes_cnis_bloqueadas", 0)
