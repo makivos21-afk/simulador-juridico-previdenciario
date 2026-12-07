@@ -6480,11 +6480,14 @@ class PrevidenciarioApp:
             if cadastro_cliente_id is not None
             else f"Estudo avulso #{getattr(self, 'pending_cnis_registration', {}).get('study_id', '—')}"
         )
+        page_description = (
+            f"{parsed.paginas} página(s)" if parsed.paginas else "dados já importados"
+        )
         tk.Label(
             title_bar,
             text=(
                 f"Arquivo: {Path(parsed.arquivo).name}  •  "
-                f"{parsed.paginas} página(s)" if parsed.paginas else "dados já importados  •  "
+                f"{page_description}  •  "
                 f"Data-base: {formatar_data_br(calculation.get('data_referencia'))}  •  "
                 f"{source_description}"
             ),
