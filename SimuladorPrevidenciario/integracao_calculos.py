@@ -1013,6 +1013,12 @@ def _centavos_inteiros_nao_negativos(value: Any) -> int | None:
     return int(parsed)
 
 
+def _centavos_inteiros_positivos(value: Any) -> int | None:
+    """Valida base monetária oficial positiva em centavos sem truncamento."""
+    parsed = _centavos_inteiros_nao_negativos(value)
+    return parsed if parsed is not None and parsed > 0 else None
+
+
 def _cnis_sequence(row: dict[str, Any]) -> int | None:
     """Obtém a sequência CNIS estruturada; usa o JSON histórico como fallback."""
     value = row.get("sequencia_cnis")
@@ -1280,12 +1286,41 @@ def analisar_cliente(
     correction_factors = {
         r["competencia"]: Decimal(str(r["fator_correcao"])) for r in correction_rows
     }
-    minimums_for_audit = {
-        r["competencia"]: int(r["valor_centavos"]) for r in minimum_rows
-    }
-    ceilings_for_audit = {
-        r["competencia"]: int(r["valor_centavos"]) for r in ceiling_rows
-    }
+    minimums_for_audit: dict[str, int] = {}
+    invalid_minimum_competencies: list[str] = []
+    for row in minimum_rows:
+        competence = str(row["competencia"])
+        amount = _centavos_inteiros_positivos(row["valor_centavos"])
+        if amount is None:
+            invalid_minimum_competencies.append(competence)
+        else:
+            minimums_for_audit[competence] = amount
+
+    ceilings_for_audit: dict[str, int] = {}
+    invalid_ceiling_competencies: list[str] = []
+    for row in ceiling_rows:
+        competence = str(row["competencia"])
+        amount = _centavos_inteiros_positivos(row["valor_centavos"])
+        if amount is None:
+            invalid_ceiling_competencies.append(competence)
+        else:
+            ceilings_for_audit[competence] = amount
+
+    if invalid_minimum_competencies:
+        examples = ", ".join(sorted(invalid_minimum_competencies)[:8])
+        warnings.append(
+            f"A tabela local de salário mínimo contém {len(invalid_minimum_competencies)} "
+            f"valor(es) inválido(s) em centavos; essas competências foram removidas da base utilizável. "
+            f"Exemplos: {examples}."
+        )
+    if invalid_ceiling_competencies:
+        examples = ", ".join(sorted(invalid_ceiling_competencies)[:8])
+        warnings.append(
+            f"A tabela local de teto RGPS contém {len(invalid_ceiling_competencies)} "
+            f"valor(es) inválido(s) em centavos; essas competências foram removidas da base utilizável. "
+            f"Exemplos: {examples}."
+        )
+
     cnis_audit = auditar_registros_cnis(
         all_links, all_salaries,
         salario_minimo=minimums_for_audit,
@@ -1786,8 +1821,8 @@ def analisar_cliente(
             "isso ainda não libera RMI, que depende de tetos, ajustes pós-2019 e homologação do cálculo."
         )
 
-    minimums = {r["competencia"]: int(r["valor_centavos"]) for r in minimum_rows}
-    ceilings = {r["competencia"]: int(r["valor_centavos"]) for r in ceiling_rows}
+    minimums = dict(minimums_for_audit)
+    ceilings = dict(ceilings_for_audit)
     piso_beneficio = minimums.get(mes_referencia_fatores)
     teto_beneficio = ceilings.get(mes_referencia_fatores)
     if piso_beneficio is None:
@@ -2227,6 +2262,8 @@ def analisar_cliente(
         "remuneracoes_cnis_automaticas": automatic_salaries_included,
         "remuneracoes_cnis_bloqueadas": automatic_salaries_blocked,
         "remuneracoes_valor_invalido": invalid_salary_values,
+        "salarios_minimos_oficiais_invalidos": len(invalid_minimum_competencies),
+        "tetos_oficiais_invalidos": len(invalid_ceiling_competencies),
         "carencia_tem_pendencias": carencia_has_pending,
         "tempo_tem_pendencias_documentais": tempo_documentos_tem_pendencias,
         "carencia_competencias_pendentes_categoria": carencia_category_pending,
