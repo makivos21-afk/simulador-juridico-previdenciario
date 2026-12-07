@@ -331,3 +331,34 @@ def test_nao_gera_lacunas_mensais_para_registro_de_beneficio():
     result = analisar_cnis([link], [], {})
 
     assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
+
+
+def test_associa_lancamento_pela_sequencia_quando_ela_e_unica():
+    link = _link()
+    link["data_fim"] = "2020-02-29"
+    salary = _salary("2020-01", 150000)
+    salary["vinculo_id"] = None
+
+    result = analisar_cnis([link], [salary], {"2020-01": 104500})
+
+    gaps = [
+        row for row in result["abaixo_minimo"]
+        if row["status"] == "SEM_LANCAMENTO_NO_VINCULO"
+    ]
+    assert [row["competencia"] for row in gaps] == ["2020-02"]
+
+
+def test_nao_cria_lacunas_quando_sequencia_repetida_impede_associacao():
+    first = _link(1, employer="Empresa A")
+    second = _link(2, employer="Empresa B")
+    first["sequencia_cnis"] = 7
+    second["sequencia_cnis"] = 7
+    first["data_fim"] = "2020-02-29"
+    second["data_fim"] = "2020-02-29"
+    salary = _salary("2020-01", 150000, 1)
+    salary["vinculo_id"] = None
+    salary["sequencia_cnis"] = 7
+
+    result = analisar_cnis([first, second], [salary], {"2020-01": 104500})
+
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
