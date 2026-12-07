@@ -743,3 +743,55 @@ def test_vinculo_hipotetico_bloqueia_tipo_de_filiado_inventado(tmp_path: Path):
                 },
             )],
         )
+
+
+def test_cenario_classifica_plano_de_contribuicao_sem_alterar_cnis_original(tmp_path: Path):
+    db, client_id, _link_id, _second_link_id, salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Confirmar plano normal CI",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op(
+                "CORRIGIR_PLANO_CONTRIBUICAO",
+                "REMUNERACAO",
+                salary_id,
+                "CONTRIBUINTE_INDIVIDUAL_20",
+            )
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+
+    changed = next(row for row in hypothetical["remuneracoes"] if row["id"] == salary_id)
+    assert changed["categoria_contribuicao"] == "CONTRIBUINTE_INDIVIDUAL_20"
+    assert changed["plano_contribuicao"] == "CONTRIBUINTE_INDIVIDUAL_20"
+    assert snapshot["remuneracoes"][0].get("categoria_contribuicao") is None
+
+    with db.connection() as conn:
+        original = conn.execute(
+            "SELECT categoria_contribuicao, plano_contribuicao FROM remuneracoes WHERE id=?",
+            (salary_id,),
+        ).fetchone()
+    assert original["categoria_contribuicao"] is None
+    assert original["plano_contribuicao"] is None
+
+
+def test_cenario_bloqueia_plano_de_contribuicao_inventado(tmp_path: Path):
+    db, client_id, _link_id, _second_link_id, salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+
+    with pytest.raises(ValueError, match="Plano/categoria de contribuição"):
+        criar_cenario_acerto(
+            snapshot,
+            nome="Plano inválido",
+            responsavel="Advogado responsável",
+            operacoes=[
+                _op(
+                    "CORRIGIR_PLANO_CONTRIBUICAO",
+                    "REMUNERACAO",
+                    salary_id,
+                    "PLANO INVENTADO",
+                )
+            ],
+        )
