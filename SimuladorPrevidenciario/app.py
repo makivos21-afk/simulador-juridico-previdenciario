@@ -6402,9 +6402,11 @@ class PrevidenciarioApp:
             detail_builder: Any,
             tags_builder: Any = None,
             empty_text: str = "Nenhum registro encontrado.",
+            tab_frame: tk.Misc | None = None,
         ) -> tuple[ttk.Treeview, tk.Text, dict[str, dict[str, Any]]]:
-            tab = tk.Frame(notebook, bg=BG)
-            notebook.add(tab, text=tab_title)
+            tab = tab_frame or tk.Frame(notebook, bg=BG)
+            if tab_frame is None:
+                notebook.add(tab, text=tab_title)
             table_frame = tk.Frame(tab, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
             table_frame.pack(fill="both", expand=True, padx=7, pady=7)
             column_ids = [item[0] for item in columns]
@@ -6561,7 +6563,7 @@ class PrevidenciarioApp:
                 f"Valor de contribuição informado: {text_money(item.get('contribuicao_cents_validada'))}",
                 f"Indicadores: {', '.join(item.get('indicadores_lista') or []) or 'nenhum'}",
                 f"Confiança: {item.get('confianca_extracao') or 'não classificada'}  •  Status: {item.get('status_validacao') or 'pendente de conferência'}",
-                f"Observações: {', '.join(_json_object(item.get('observacoes')).get('avisos_validacao') or []) or '—'}",
+                f"Observações: {', '.join((json.loads(str(item.get('observacoes') or '{}')) if isinstance(item.get('observacoes'), str) else (item.get('observacoes') or {})).get('avisos_validacao') or []) or '—'}",
                 "Salário de contribuição não é salário líquido nem valor de contribuição paga.",
             ])
 
@@ -6644,6 +6646,7 @@ class PrevidenciarioApp:
                 else "problem"
             ),
             "Nenhuma competência abaixo do mínimo foi identificada com as bases oficiais disponíveis.",
+            tab_frame=below_tab,
         )
         below_actions = tk.Frame(below_tab, bg=BG)
         below_actions.pack(fill="x", padx=8, pady=(0, 8))
