@@ -21,9 +21,9 @@ CATEGORIAS_CI = {
     "CI",
     "AUTONOMO",
     "CONTRIBUINTE_INDIVIDUAL_20",
-    "CONTRIBUINTE_INDIVIDUAL_11",
 }
 CATEGORIAS_FORA_AJUSTE_EC103 = {
+    "CONTRIBUINTE_INDIVIDUAL_11",
     "FACULTATIVO",
     "FACULTATIVO_5",
     "FACULTATIVO_11",
@@ -72,24 +72,33 @@ def _category(value: Any) -> str:
     return re.sub(r"_+", "_", raw).strip("_")
 
 
+def _indicator_tokens(value: Any) -> list[str]:
+    text = str(value or "").strip().upper()
+    pattern = r"PREC\\s*-\\s*FBR\\s*\\(\\s*FBR\\s*-\\s*AUT\\s*-\\s*[A-Z0-9]+\\s*\\)"
+    composites = re.findall(pattern, text)
+    text = re.sub(pattern, " ", text)
+    tokens = re.findall(r"[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*", text)
+    result: list[str] = []
+    for token in composites + tokens:
+        normalized = re.sub(r"\\s+", "", str(token).upper())
+        if normalized and normalized not in result:
+            result.append(normalized)
+    return result
+
+
 def _indicators(row: dict[str, Any]) -> list[str]:
     values: list[str] = []
     raw = row.get("indicador_cnis")
     if raw:
-        values.extend(re.split(r"[,;|\s]+", str(raw).strip()))
+        values.extend(_indicator_tokens(raw))
     payload = _json_object(row.get("observacoes"))
     payload_values = payload.get("indicadores") or []
     if isinstance(payload_values, str):
-        values.extend(re.split(r"[,;|\s]+", payload_values.strip()))
+        values.extend(_indicator_tokens(payload_values))
     elif isinstance(payload_values, list):
-        values.extend(str(item).strip() for item in payload_values)
-    result = []
-    for item in values:
-        token = str(item or "").strip().upper()
-        if token and token not in result:
-            result.append(token)
-    return result
-
+        for item in payload_values:
+            values.extend(_indicator_tokens(item))
+    return list(dict.fromkeys(values))
 
 def _eligible_adjustment(
     competence: str,
@@ -130,13 +139,30 @@ def _eligible_adjustment(
             "Não inclui juros/multa nem comprova reconhecimento pelo INSS.",
         )
 
-    explicit_20 = any(
+    explicit_20 = (
+        "CONTRIBUINTE_INDIVIDUAL_20" in categories
+        or any(
+            _category(row.get("plano_contribuicao")) in {
+                "20", "PLANO_NORMAL_20", "CONTRIBUINTE_INDIVIDUAL_20"
+            }
+            or _category(row.get("categoria_contribuicao")) == "CONTRIBUINTE_INDIVIDUAL_20"
+            for row in rows
+        )
+    )
+    explicit_11 = any(
         _category(row.get("plano_contribuicao")) in {
-            "20", "20%", "PLANO_NORMAL_20", "CONTRIBUINTE_INDIVIDUAL_20"
+            "11", "PLANO_SIMPLIFICADO_11", "CONTRIBUINTE_INDIVIDUAL_11"
         }
-        or _category(row.get("categoria_contribuicao")) == "CONTRIBUINTE_INDIVIDUAL_20"
+        or _category(row.get("categoria_contribuicao")) == "CONTRIBUINTE_INDIVIDUAL_11"
         for row in rows
     )
+    if explicit_11:
+        return (
+            "REGULARIZACAO_ESPECIFICA",
+            None,
+            "Plano simplificado de 11%: não aplicar automaticamente o ajuste comum do art. 29 da EC 103/2019. "
+            "A regularização depende do código de pagamento e do serviço próprio de GPS.",
+        )
     if categories <= CATEGORIAS_CI and explicit_20:
         rate = Decimal("20")
         return (
