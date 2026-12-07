@@ -555,7 +555,7 @@ def cnis_validation_findings_text(findings: list[dict[str, Any]], limit: int = 8
             details.append(f"competência {item['competencia']}")
         values = item.get("valores_centavos")
         if isinstance(values, list) and values:
-            details.append("valores preservados: " + ", ".join(money(int(value)) for value in values))
+            details.append("valores preservados: " + ", ".join(money(value) for value in values))
         date_fields = item.get("campos")
         if isinstance(date_fields, list) and date_fields:
             details.append("campos: " + ", ".join(str(value) for value in date_fields))
