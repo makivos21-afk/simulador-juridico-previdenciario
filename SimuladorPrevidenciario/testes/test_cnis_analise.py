@@ -302,17 +302,31 @@ def test_ci_prestador_empresa_usa_status_de_regularizacao_especifica_sem_aliquot
 
 def test_ci_prestador_empresa_concomitante_com_outro_plano_exige_conferencia():
     result = analisar_cnis(
-        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
-        [_salary(
-            "2021-01",
-            90000,
-            categoria_contribuicao="CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
-            plano_contribuicao="CONTRIBUINTE_INDIVIDUAL_20",
-        )],
+        [
+            _link(1, category="CONTRIBUINTE_INDIVIDUAL", employer="Empresa A"),
+            _link(2, category="CONTRIBUINTE_INDIVIDUAL", employer="Empresa B"),
+        ],
+        [
+            _salary(
+                "2021-01",
+                40000,
+                link_id=1,
+                categoria_contribuicao="CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+                plano_contribuicao="CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+            ),
+            _salary(
+                "2021-01",
+                50000,
+                link_id=2,
+                categoria_contribuicao="CONTRIBUINTE_INDIVIDUAL_20",
+                plano_contribuicao="CONTRIBUINTE_INDIVIDUAL_20",
+            ),
+        ],
         {"2021-01": 110000},
     )
 
     row = result["abaixo_minimo"][0]
+    assert row["total_salario_centavos"] == 90000
     assert row["status"] == "CONFIRMAR_CONCOMITANCIA"
     assert row["aliquota_complementacao_percentual"] is None
     assert row["complementacao_estimada_centavos"] is None
