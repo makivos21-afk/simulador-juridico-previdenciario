@@ -182,6 +182,48 @@ def money(cents: Optional[int]) -> str:
     value = int(cents) / 100
     return "R$ " + f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
+def _ui_centavos_inteiros_nao_negativos(value: Any) -> Optional[int]:
+    """Valida centavos para exibição/edição sem truncar valores corrompidos."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value():
+        return None
+    return int(parsed)
+
+
+def _texto_centavos_seguro(value: Any) -> str:
+    cents = _ui_centavos_inteiros_nao_negativos(value)
+    return money(cents) if cents is not None else "VALOR INVÁLIDO"
+
+
+def _centavos_para_editor(value: Any) -> str:
+    cents = _ui_centavos_inteiros_nao_negativos(value)
+    if cents is None:
+        return "VALOR INVÁLIDO — informe novamente"
+    reais = Decimal(cents) / Decimal(100)
+    return f"{reais:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _inteiro_ui_para_editor(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "VALOR INVÁLIDO — informe novamente"
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return "VALOR INVÁLIDO — informe novamente"
+    if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value():
+        return "VALOR INVÁLIDO — informe novamente"
+    return f"{parsed / Decimal(100):.2f}".replace(".", ",")
+
+
+
+
 
 CNIS_INDICATOR_GUIDANCE: dict[str, tuple[str, str]] = {
     "IREC-INDPEND": (
@@ -2702,9 +2744,15 @@ class PrevidenciarioApp:
         if not row:
             return
         initial = dict(row)
-        initial["valor_contribuicao"] = (f"{int(row['valor_contribuicao_centavos']) / 100:.2f}".replace(".", ",") if row.get("valor_contribuicao_centavos") is not None else "")
-        initial["aliquota_percentual"] = (f"{int(row['aliquota_bps']) / 100:.2f}".replace(".", ",") if row.get("aliquota_bps") is not None else "")
-        initial["salario_contribuicao"] = ("" if row.get("salario_contribuicao_ausente") else f"{int(row['valor_centavos']) / 100:.2f}".replace(".", ","))
+        initial["valor_contribuicao"] = (
+            "" if row.get("valor_contribuicao_centavos") is None
+            else _centavos_para_editor(row.get("valor_contribuicao_centavos"))
+        )
+        initial["aliquota_percentual"] = _inteiro_ui_para_editor(row.get("aliquota_bps"))
+        initial["salario_contribuicao"] = (
+            "" if row.get("salario_contribuicao_ausente")
+            else _centavos_para_editor(row.get("valor_centavos"))
+        )
         initial["descartar"] = bool(row["descartar"])
         dialog = self._remuneracao_dialog(initial)
         if not dialog:
@@ -2824,11 +2872,23 @@ class PrevidenciarioApp:
                 parent=self.root,
             )
             return
-        if row.get("salario_contribuicao_ausente") or int(row.get("valor_centavos") or 0) <= 0:
+        salary_cents = _ui_centavos_inteiros_nao_negativos(row.get("valor_centavos"))
+        rate_bps = _ui_centavos_inteiros_nao_negativos(rate)
+        if salary_cents is None:
+            messagebox.showwarning(
+                "Base inválida",
+                "O valor armazenado não é um número inteiro válido em centavos. Corrija a remuneração antes de simular qualquer complementação.",
+                parent=self.root,
+            )
+            return
+        if row.get("salario_contribuicao_ausente") or salary_cents <= 0:
             messagebox.showwarning("Base ausente", "Informe o salário de contribuição da competência antes de simular.", parent=self.root)
             return
+        if rate_bps is None or rate_bps <= 0:
+            messagebox.showwarning("Alíquota inválida", "A alíquota cadastrada está inválida. Corrija-a antes de simular.", parent=self.root)
+            return
         try:
-            amount = estimate_completion_to_20(int(row["valor_centavos"]), int(rate))
+            amount = estimate_completion_to_20(salary_cents, rate_bps)
         except ValueError as exc:
             messagebox.showerror("Simulação indisponível", str(exc), parent=self.root)
             return
@@ -2836,7 +2896,7 @@ class PrevidenciarioApp:
         messagebox.showinfo(
             "Complemento nominal estimado para 20%",
             f"Competência: {row['competencia']}\n"
-            f"Salário de contribuição informado: {money(int(row['valor_centavos']))}\n"
+            f"Salário de contribuição informado: {money(salary_cents)}\n"
             f"Alíquota original cadastrada: {int(rate) / 100:.2f}%\n"
             f"Complemento aritmético estimado: {money(amount)}\n\n"
             "ATENÇÃO: este valor é apenas a diferença nominal entre a alíquota cadastrada e 20% sobre a base informada. "
@@ -4486,9 +4546,14 @@ class PrevidenciarioApp:
                 key=str(row["id"]); by_id[key]=row
                 link=next((x for x in snapshot.get("vinculos",[]) if row.get("vinculo_id") is not None and int(x.get("id") or 0)==int(row["vinculo_id"])),None)
                 label=(link or {}).get("empregador") or (f"#{link['id']}" if link else "—")
+                salary_label = (
+                    "salário não identificado"
+                    if row.get("salario_contribuicao_ausente")
+                    else _texto_centavos_seguro(row.get("valor_centavos"))
+                )
                 tree.insert("", "end", iid=key, values=(
                     key,row.get("competencia") or "—",
-                    self.db.cents_to_reais(int(row.get("valor_centavos") or 0)),
+                    salary_label,
                     label,row.get("indicador_cnis") or "—",
                     row.get("status_validacao") or "PENDENTE",
                     "Sim" if row.get("descartar") else "Não",
@@ -4517,7 +4582,10 @@ class PrevidenciarioApp:
             ]
             initial_values={
                 "competencia":initial.get("competencia") or "",
-                "valor":self.db.cents_to_reais(int(initial.get("valor_centavos") or 0)).replace("R$ ",""),
+                "valor":(
+                    "" if initial.get("salario_contribuicao_ausente")
+                    else _centavos_para_editor(initial.get("valor_centavos"))
+                ),
                 "vinculo":selected_link,
                 "indicador_cnis":initial.get("indicador_cnis") or "",
                 "categoria_contribuicao":initial.get("categoria_contribuicao") or "",
@@ -4534,7 +4602,11 @@ class PrevidenciarioApp:
             values=dialog.result
             try:
                 competence=month_or_raise(str(values.get("competencia") or ""))
-                cents=self.db.money_to_cents(str(values.get("valor") or ""))
+                salary_missing=bool(values.get("salario_contribuicao_ausente"))
+                cents=(
+                    0 if salary_missing
+                    else self.db.money_to_cents(str(values.get("valor") or ""))
+                )
                 link_id=mapping.get(str(values.get("vinculo") or options[0]))
                 if current:
                     record=dict(current)
@@ -4554,7 +4626,7 @@ class PrevidenciarioApp:
                     "origem":str(values.get("origem") or "MANUAL").upper(),
                     "status_validacao":str(values.get("status_validacao") or "PENDENTE").upper(),
                     "descartar":1 if values.get("descartar") else 0,
-                    "salario_contribuicao_ausente":1 if values.get("salario_contribuicao_ausente") else 0,
+                    "salario_contribuicao_ausente":1 if salary_missing else 0,
                     "observacoes":str(values.get("observacoes") or "").strip() or None,
                     "atualizado_em":self.db._now(),
                 })
@@ -4691,7 +4763,7 @@ class PrevidenciarioApp:
             amount = (
                 "salário não identificado"
                 if row.get("salario_contribuicao_ausente")
-                else money(int(row.get("valor_centavos") or 0))
+                else _texto_centavos_seguro(row.get("valor_centavos"))
             )
             hypothetical_label = " HIPOTÉTICA" if row.get("origem_cenario") else ""
             label = f"REMUNERAÇÃO{hypothetical_label} #{row['id']} — {row.get('competencia') or 'sem competência'} ({amount})"
@@ -5099,9 +5171,14 @@ class PrevidenciarioApp:
             target_options.append(label)
             target_map[label] = {"alvo_tipo": "VINCULO", "alvo_id": int(row["id"])}
         for row in snapshot["remuneracoes"]:
+            amount_label = (
+                "salário não identificado"
+                if row.get("salario_contribuicao_ausente")
+                else _texto_centavos_seguro(row.get("valor_centavos"))
+            )
             label = (
                 f"REMUNERAÇÃO #{row['id']} — {row.get('competencia') or 'sem competência'} "
-                f"({money(int(row.get('valor_centavos') or 0))})"
+                f"({amount_label})"
             )
             target_options.append(label)
             target_map[label] = {"alvo_tipo": "REMUNERACAO", "alvo_id": int(row["id"])}
