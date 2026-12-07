@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 from datetime import date, timedelta
 import calendar
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Optional, Iterable
 import json
 
@@ -636,6 +636,31 @@ def fim_mes_anterior(data_iso: str) -> str:
     return (data.replace(day=1) - timedelta(days=1)).isoformat()
 
 
+def _positive_integer_value(value: Any) -> Optional[int]:
+    """Converte um valor monetário positivo e inteiro; rejeita bool, frações e não finitos."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not parsed.is_finite() or parsed <= 0 or parsed != parsed.to_integral_value():
+        return None
+    return int(parsed)
+
+
+def _positive_correction_factor(value: Any) -> Optional[Decimal]:
+    """Normaliza fator monetário positivo e finito; nunca presume fator inválido."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    if not parsed.is_finite() or parsed <= 0:
+        return None
+    return parsed
+
 def media_beneficio(
     salarios: Iterable[Salario],
     der: str,
@@ -647,14 +672,17 @@ def media_beneficio(
 
     Considera o PBC a partir de 07/1994. Cada competência forma apenas uma
     observação, independentemente do número de vínculos/remunerações.
+    Em chamadas legadas sem fator, mantém o fator neutro 1; fator informado
+    inválido ou teto informado inválido bloqueia a média.
     """
     if percentil not in {"80", "100"}:
         raise ValueError("Percentil deve ser '80' ou '100'.")
 
     valores: dict[str, int] = {}
-    fatores: dict[str, Decimal] = {}
+    fatores_informados: dict[str, set[Decimal]] = {}
+    fatores_ausentes: set[str] = set()
     for salario in salarios:
-        competencia = salario.competencia
+        competencia = str(salario.competencia or "")
         if (
             not salario.valido
             or (descartar_manual and salario.descartar)
@@ -664,13 +692,23 @@ def media_beneficio(
         ):
             continue
         valores[competencia] = valores.get(competencia, 0) + int(salario.valor_centavos)
-        fator = salario.indice_correcao if salario.indice_correcao is not None else Decimal(1)
-        fator_anterior = fatores.get(competencia)
-        if fator_anterior is not None and fator_anterior != fator:
+        if salario.indice_correcao is None:
+            fatores_ausentes.add(competencia)
+            continue
+        fator = _positive_correction_factor(salario.indice_correcao)
+        if fator is None:
+            return None
+        fatores_informados.setdefault(competencia, set()).add(fator)
+
+    # Uma competência concomitante não pode misturar um lançamento sem fator
+    # com outro corrigido. Também não se escolhe arbitrariamente entre fatores.
+    for competencia, fatores_mes in fatores_informados.items():
+        if competencia in fatores_ausentes:
+            return None
+        if len(fatores_mes) > 1:
             raise ValueError(
                 f"Fatores de correção divergentes para a competência concomitante {competencia}."
             )
-        fatores[competencia] = fator
 
     if not valores:
         return None
@@ -678,8 +716,14 @@ def media_beneficio(
     tetos = teto_por_competencia or {}
     vals: list[int] = []
     for competencia, total_centavos in valores.items():
-        valor_limitado = min(total_centavos, int(tetos[competencia])) if competencia in tetos else total_centavos
-        fator = fatores[competencia]
+        fator = next(iter(fatores_informados.get(competencia, {Decimal(1)})))
+        if competencia in tetos:
+            teto = _positive_integer_value(tetos[competencia])
+            if teto is None:
+                return None
+            valor_limitado = min(total_centavos, teto)
+        else:
+            valor_limitado = total_centavos
         corrigido = (Decimal(valor_limitado) * fator).quantize(
             Decimal("1"), rounding=ROUND_HALF_UP
         )
@@ -693,20 +737,6 @@ def media_beneficio(
             Decimal("1"), rounding=ROUND_HALF_UP
         )
     )
-
-
-DIVISOR_108_DATA_INICIO = date(2022, 5, 5)
-DIVISOR_108_DATA_REFORMA = date(2019, 11, 13)
-DIVISOR_108_ULTIMA_FILIACAO = date(1994, 7, 31)
-TIPOS_APOSENTADORIA_DIVISOR_108 = {
-    "APOSENTADORIA_PROGRAMADA",
-    "APOSENTADORIA_POR_IDADE",
-    "APOSENTADORIA_POR_TEMPO_CONTRIBUICAO",
-    "APOSENTADORIA_ESPECIAL",
-    "APOSENTADORIA_RURAL",
-    "OUTRA_APOSENTADORIA",
-}
-TIPO_APOSENTADORIA_INCAPACIDADE_PERMANENTE = "APOSENTADORIA_INCAPACIDADE_PERMANENTE"
 
 
 def avaliar_divisor_minimo_108(
@@ -1010,17 +1040,19 @@ def memoria_media_beneficio(
 ) -> dict[str, Any]:
     """Expõe a memória da média por competência, sem preencher bases ausentes.
 
-    A memória é uma trilha de conferência: agrega remunerações concomitantes,
-    limita a soma ao teto do respectivo mês e aplica o fator MPS da referência.
-    Quando faltam fator, teto ou validação de salário mínimo pós-10/2019, a
-    média fica bloqueada e a pendência é indicada na competência correspondente.
+    A memória agrega remunerações concomitantes, limita a soma ao teto do mês
+    e aplica o fator MPS da referência. Fatores, tetos e mínimos inválidos
+    bloqueiam a média e são apontados como pendências por competência.
     """
     if percentil not in {"80", "100"}:
         raise ValueError("Percentil deve ser '80' ou '100'.")
     if divisor_minimo_meses is not None:
-        if isinstance(divisor_minimo_meses, bool) or int(divisor_minimo_meses) <= 0:
+        if (
+            isinstance(divisor_minimo_meses, bool)
+            or not isinstance(divisor_minimo_meses, int)
+            or divisor_minimo_meses <= 0
+        ):
             raise ValueError("Divisor mínimo deve ser um inteiro positivo.")
-        divisor_minimo_meses = int(divisor_minimo_meses)
         if percentil != "100":
             raise ValueError("O divisor mínimo legal de 108 meses não se aplica à memória histórica de 80%.")
     limite_pbc = _d(der)
@@ -1057,47 +1089,65 @@ def memoria_media_beneficio(
             "salarios_concomitantes_centavos": 0,
             "fatores_efetivos": [],
             "fator_ausente": False,
+            "fator_invalido": False,
         })
         grupo["quantidade_lancamentos"] += 1
         grupo["salarios_concomitantes_centavos"] += valor
-        fator_efetivo = (
-            salario.indice_correcao
-            if salario.indice_correcao is not None
-            else Decimal(1)
-        )
+        if salario.indice_correcao is None:
+            grupo["fator_ausente"] = True
+            continue
+        fator_efetivo = _positive_correction_factor(salario.indice_correcao)
+        if fator_efetivo is None:
+            grupo["fator_invalido"] = True
+            continue
         if grupo["fatores_efetivos"] and grupo["fatores_efetivos"][0] != fator_efetivo:
             raise ValueError(
                 f"Fatores de correção divergentes para a competência concomitante {competencia}."
             )
         grupo["fatores_efetivos"].append(fator_efetivo)
-        if salario.indice_correcao is None:
-            grupo["fator_ausente"] = True
 
     linhas: list[dict[str, Any]] = []
     pendencias: list[str] = []
     for competencia in sorted(grupos):
         grupo = grupos[competencia]
         total = int(grupo["salarios_concomitantes_centavos"])
-        teto = int(tetos[competencia]) if competencia in tetos else None
-        fator = grupo["fatores_efetivos"][0] if grupo["fatores_efetivos"] else None
-        fator_ausente = bool(grupo["fator_ausente"])
         motivos: list[str] = []
 
-        if teto is None:
+        teto = None
+        if competencia not in tetos:
             motivos.append("Teto histórico do RGPS não cadastrado.")
+        else:
+            teto = _positive_integer_value(tetos[competencia])
+            if teto is None:
+                motivos.append("Teto histórico do RGPS inválido; valor não utilizado.")
+
+        fator = grupo["fatores_efetivos"][0] if grupo["fatores_efetivos"] else None
+        fator_ausente = bool(grupo["fator_ausente"])
+        fator_invalido = bool(grupo["fator_invalido"])
         if fator_ausente:
             motivos.append("Fator oficial MPS ausente para a competência.")
+        if fator_invalido:
+            motivos.append("Fator oficial MPS inválido (deve ser positivo e finito); média bloqueada.")
+
         minimo = None
         if competencia >= "2019-11":
-            minimo = int(minimos[competencia]) if competencia in minimos else None
-            if minimo is None:
+            if competencia not in minimos:
                 motivos.append("Salário mínimo oficial da competência não cadastrado.")
-            elif total < minimo:
-                motivos.append("Soma das remunerações concomitantes abaixo do salário mínimo; exige análise de complementação/agrupamento.")
+            else:
+                minimo = _positive_integer_value(minimos[competencia])
+                if minimo is None:
+                    motivos.append("Salário mínimo oficial da competência inválido; valor não utilizado.")
+                elif total < minimo:
+                    motivos.append("Soma das remunerações concomitantes abaixo do salário mínimo; exige análise de complementação/agrupamento.")
 
         limitado = min(total, teto) if teto is not None else None
         corrigido = None
-        if limitado is not None and fator is not None and not fator_ausente:
+        if (
+            limitado is not None
+            and fator is not None
+            and not fator_ausente
+            and not fator_invalido
+        ):
             corrigido = int(
                 (Decimal(limitado) * fator).quantize(
                     Decimal("1"), rounding=ROUND_HALF_UP
@@ -1111,7 +1161,7 @@ def memoria_media_beneficio(
             "salario_minimo_centavos": minimo,
             "teto_historico_centavos": teto,
             "salario_limitado_centavos": limitado,
-            "fator_correcao": str(fator) if fator is not None and not fator_ausente else None,
+            "fator_correcao": str(fator) if fator is not None and not fator_ausente and not fator_invalido else None,
             "salario_corrigido_centavos": corrigido,
             "incluida_na_media": None,
             "pendencias": motivos,
