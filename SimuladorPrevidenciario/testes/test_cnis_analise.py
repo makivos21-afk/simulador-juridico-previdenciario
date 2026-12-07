@@ -30,7 +30,7 @@ def _salary(competence, cents, link_id=1, **extra):
     }
 
 
-def test_empregado_abaixo_minimo_calcula_estimativa_pela_aliquota_historica():
+def test_empregado_acima_minimo_nao_tem_complemento_estimado():
     result = analisar_cnis(
         [_link()],
         [_salary("2020-03", 120000)],
