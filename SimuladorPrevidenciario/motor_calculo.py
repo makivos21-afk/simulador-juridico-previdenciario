@@ -1653,17 +1653,17 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         raise ValueError("O término do PBC não pode ultrapassar o mês anterior à data-base informada.")
     minimo = salario_minimo_por_competencia or {}
     piso_beneficio = (
-        int(piso_beneficio_centavos)
+        _positive_integer_value(piso_beneficio_centavos)
         if piso_beneficio_centavos is not None else None
     )
     teto_beneficio = (
-        int(teto_beneficio_centavos)
+        _positive_integer_value(teto_beneficio_centavos)
         if teto_beneficio_centavos is not None else None
     )
-    if piso_beneficio is not None and piso_beneficio <= 0:
-        raise ValueError("O piso do benefício deve ser positivo.")
-    if teto_beneficio is not None and teto_beneficio <= 0:
-        raise ValueError("O teto do benefício deve ser positivo.")
+    if piso_beneficio_centavos is not None and piso_beneficio is None:
+        raise ValueError("O piso do benefício deve ser um inteiro positivo em centavos.")
+    if teto_beneficio_centavos is not None and teto_beneficio is None:
+        raise ValueError("O teto do benefício deve ser um inteiro positivo em centavos.")
     if (
         piso_beneficio is not None
         and teto_beneficio is not None
@@ -2158,9 +2158,9 @@ def otimizar_descarte(
         if missing_factors:
             reasons.append("fator MPS ausente: " + ", ".join(sorted(missing_factors)[:8]))
         if missing_ceilings:
-            reasons.append("teto histórico ausente: " + ", ".join(sorted(missing_ceilings)[:8]))
+            reasons.append("teto histórico ausente ou inválido: " + ", ".join(sorted(missing_ceilings)[:8]))
         if missing_minimums:
-            reasons.append("salário mínimo ausente: " + ", ".join(sorted(missing_minimums)[:8]))
+            reasons.append("salário mínimo ausente ou inválido: " + ", ".join(sorted(missing_minimums)[:8]))
         if below_minimum:
             reasons.append("competências abaixo do mínimo: " + ", ".join(sorted(below_minimum)[:8]))
         return {
