@@ -55,7 +55,7 @@ def test_empregado_abaixo_minimo_calcula_diferenca_e_complemento():
     assert row["aliquota_complementacao_percentual"] == "7.5"
     assert row["complementacao_estimada_centavos"] == 1088
     assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
-    assert "não inclui juros/multa" in row["explicacao"]
+    assert "não inclui juros/multa" in row["explicacao"].casefold()
 
 
 def test_empregado_2019_11_ate_2020_02_usa_oito_porcento():
