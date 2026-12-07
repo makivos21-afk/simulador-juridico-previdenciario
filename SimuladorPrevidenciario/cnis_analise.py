@@ -266,10 +266,26 @@ def analisar_cnis(
         base = _centavos(row.get("valor_centavos"))
         paid = _centavos(row.get("valor_contribuicao_centavos"))
         codes = _indicators(row)
+        salary_missing = (
+            bool(row.get("salario_contribuicao_ausente"))
+            or row.get("valor_centavos") is None
+        )
+        salary_invalid = (
+            not salary_missing
+            and row.get("valor_centavos") is not None
+            and base is None
+        )
+        contribution_invalid = (
+            row.get("valor_contribuicao_centavos") is not None
+            and paid is None
+        )
         salary_rows.append({
             **row,
             "salario_cents_validado": base,
             "contribuicao_cents_validada": paid,
+            "salario_ausente": salary_missing,
+            "salario_valor_invalido": salary_invalid,
+            "contribuicao_valor_invalido": contribution_invalid,
             "empregador": (link or {}).get("empregador") or "Vínculo não associado",
             "categoria": (
                 row.get("categoria_contribuicao")
