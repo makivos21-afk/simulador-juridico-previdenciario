@@ -6465,11 +6465,7 @@ class PrevidenciarioApp:
                 f"Arquivo: {Path(parsed.arquivo).name}  •  "
                 f"{parsed.paginas} página(s)  •  "
                 f"Data-base: {formatar_data_br(calculation.get('data_referencia'))}  •  "
-                (
-                    f"Cliente cadastrado #{cadastro_cliente_id}"
-                    if cadastro_cliente_id is not None
-                    else f"Estudo avulso #{getattr(self, 'pending_cnis_registration', {}).get('study_id', '—')}"
-                )
+                f"{f'Cliente cadastrado #{cadastro_cliente_id}' if cadastro_cliente_id is not None else f'Estudo avulso #{getattr(self, \"pending_cnis_registration\", {}).get(\"study_id\", \"—\")}'}"
             ),
             bg=BG, fg=MUTED, font=("Segoe UI", 9),
         ).pack(anchor="w", pady=(3, 0))
