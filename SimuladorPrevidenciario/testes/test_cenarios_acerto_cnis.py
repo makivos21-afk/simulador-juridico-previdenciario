@@ -382,3 +382,94 @@ def test_cenario_cnis_avulso_permide_correcao_sem_cliente_e_sem_documento_anexad
             "SELECT data_inicio FROM vinculos WHERE id=?", (link_id,)
         ).fetchone()
     assert unchanged["data_inicio"] == "2010-01-01"
+
+
+def test_cn_is_snapshot_do_pdf_pode_ser_calculado_sem_cliente_ou_documento_adicional(tmp_path: Path):
+    from leitor_cnis import (
+        CNISResult, Remuneracao, Segurado, Vinculo,
+        montar_snapshot_calculo_cnis,
+    )
+    from cenarios_acerto_cnis import desvincular_snapshot_cnis
+
+    db = Database(tmp_path / "cnis-sem-cliente.sqlite3")
+    db.initialize(seed=True)
+    with db.connection() as conn:
+        clients_before = int(conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0])
+
+    parsed = CNISResult(
+        arquivo="cnis-sintetico.pdf",
+        sha256="a" * 64,
+        paginas=2,
+        tipo_extrato=["EXTRATO_PREVIDENCIARIO"],
+        segurado=Segurado(
+            nome="Segurado Sintético",
+            data_nascimento="1965-04-23",
+            sexo="M",
+        ),
+        vinculos=[
+            Vinculo(
+                sequencia=7,
+                empregador="EMPRESA SINTÉTICA",
+                tipo_filiado="EMPREGADO",
+                data_inicio="2010-01-01",
+                data_fim="2014-12-31",
+                natureza_registro="VINCULO",
+                confianca="ALTA",
+            )
+        ],
+        remuneracoes=[
+            Remuneracao(
+                sequencia_vinculo=7,
+                competencia="2010-01",
+                salario_contribuicao_centavos=150000,
+                valor_contribuicao_centavos=30000,
+                confianca="ALTA",
+            )
+        ],
+    )
+    snapshot = desvincular_snapshot_cnis(montar_snapshot_calculo_cnis(parsed))
+    profile = {
+        "data_nascimento": parsed.segurado.data_nascimento,
+        "sexo": parsed.segurado.sexo,
+        "der": None,
+        "dib": None,
+        "pbc_marco": "DER",
+        "pbc_data": None,
+        "tipo_beneficio": "NAO_INFORMADO",
+        "data_fato_gerador": None,
+    }
+
+    original = analisar_cliente(
+        db, None, data_referencia="2026-12-01", modo_automatico=True,
+        snapshot_cnis=snapshot, snapshot_segurado=profile,
+    )
+    assert original["vinculos_cnis_automaticos"] == 1
+    assert original["remuneracoes_cnis_automaticas"] == 1
+    assert original["auditoria_cnis"] == []
+    assert original["modo_analise"] == "AUTOMATICO_PRELIMINAR"
+
+    link_id = snapshot["vinculos"][0]["id"]
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Corrigir vínculo usando hipótese do advogado",
+        responsavel="Advogado responsável",
+        operacoes=[{
+            "acao": "CORRIGIR_DATA_INICIO_VINCULO",
+            "alvo_tipo": "VINCULO",
+            "alvo_id": link_id,
+            "valor": "2008-01-01",
+            "justificativa": "Simular a inclusão de período anterior informado pelo segurado.",
+        }],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    corrected = analisar_cliente(
+        db, None, data_referencia="2026-12-01", modo_automatico=True,
+        snapshot_cnis=hypothetical, snapshot_segurado=profile,
+    )
+
+    assert corrected["tempo_dias"] > original["tempo_dias"]
+    assert corrected["cenario_acerto"]["cnis_original_alterado"] is False
+    assert hypothetical["alteracoes"][0]["situacao_prova"] == "SEM_DOCUMENTO_ANEXADO"
+    with db.connection() as conn:
+        clients_after = int(conn.execute("SELECT COUNT(*) FROM clientes").fetchone()[0])
+    assert clients_after == clients_before
