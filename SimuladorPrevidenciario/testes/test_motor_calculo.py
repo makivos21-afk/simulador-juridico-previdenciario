@@ -1568,3 +1568,61 @@ def test_salario_rejeita_valores_invalidos_em_centavos(invalid_value):
 def test_salario_normaliza_centavos_inteiros_e_preserva_zero_para_salario_ausente():
     assert Salario("2015-01", "100000").valor_centavos == 100000
     assert Salario("2015-02", 0).valor_centavos == 0
+
+
+@pytest.mark.parametrize("invalid_minimum", [103900.5, "103900.5", True, "NaN", 0, -1])
+def test_tempo_pos_reforma_nao_trunca_salario_minimo_oficial(invalid_minimum):
+    result = analisar_tempo_contribuicao(
+        [Periodo("2020-01-01", "2020-01-31")],
+        [Salario("2020-01", 200000, tipo_filiado="EMPREGADO")],
+        {"2020-01": invalid_minimum},
+        "2020-01-31",
+    )
+    assert result["dias_pos_reforma"] == 0
+    assert result["tem_pendencias"] is True
+    assert "salário mínimo oficial da competência inválido" in result["competencias_pendentes_pos_reforma"][0]["motivo"]
+
+
+@pytest.mark.parametrize("invalid_minimum", [103900.5, "103900.5", True, "NaN", 0, -1])
+def test_carencia_pos_reforma_nao_trunca_salario_minimo_oficial(invalid_minimum):
+    result = analisar_carencia_meses(
+        [Salario(
+            "2020-01", 200000,
+            tipo_filiado="EMPREGADO",
+            inicio_vinculo="2010-01-01",
+        )],
+        {"2020-01": invalid_minimum},
+        "2020-01-31",
+    )
+    assert result["meses"] == 0
+    assert result["competencias_pendentes"]
+    assert any("salário mínimo oficial da competência inválido" in motivo
+               for item in result["competencias_pendentes"] for motivo in item["motivos"])
+
+
+def test_somar_salarios_concomitantes_rejeita_centavos_fracionarios_e_teto_invalido():
+    with pytest.raises(ValueError, match="inteiro não negativo em centavos"):
+        somar_salarios_concomitantes([("2020-01", 100000.5)])
+    with pytest.raises(ValueError, match="inteiro positivo em centavos"):
+        somar_salarios_concomitantes(
+            [("2020-01", 100000)],
+            {"2020-01": 200000.5},
+        )
+
+
+def test_otimizador_bloqueia_teto_e_salario_minimo_oficiais_fracionarios():
+    salary = Salario("2020-01", 200000, indice_correcao=Decimal("1.10"))
+    result_ceiling = otimizar_descarte(
+        [salary], "2020-01-31", 8000, 5000,
+        teto_por_competencia={"2020-01": 600000.5},
+        salario_minimo_por_competencia={"2020-01": 103900},
+    )
+    result_minimum = otimizar_descarte(
+        [salary], "2020-01-31", 8000, 5000,
+        teto_por_competencia={"2020-01": 600000},
+        salario_minimo_por_competencia={"2020-01": 103900.5},
+    )
+    assert result_ceiling["status"] == "BLOQUEADA"
+    assert any("teto histórico ausente" in item for item in result_ceiling["pendencias"])
+    assert result_minimum["status"] == "BLOQUEADA"
+    assert any("salário mínimo ausente" in item for item in result_minimum["pendencias"])
