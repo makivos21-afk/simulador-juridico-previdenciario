@@ -17,6 +17,12 @@ DATA_ENTRADA_EC103 = date(2019, 11, 13)
 DATA_CORTE_DIREITO_ADQUIRIDO = date(2019, 11, 12)
 DIAS_POR_ANO = DIAS_POR_ANO_RGPS
 CARÊNCIA_ESPECIAL = 180
+ADI_6309_ANDAMENTO_VERIFICADO_EM = "2026-12-07"
+ADI_6309_EMBARGOS_SESSAO_INICIO = "2026-12-18"
+ADI_6309_EMBARGOS_SESSAO_FIM = "2027-02-05"
+ADI_6309_FONTE_OFICIAL = (
+    "https://portal.stf.jus.br/processos/listarProcessos.asp?classe=ADI&numeroProcesso=6309"
+)
 DATA_LIMITE_ART142 = date(1991, 7, 24)
 TABELA_CARENCIA_ART142 = {
     1991: 60, 1992: 60, 1993: 66, 1994: 72, 1995: 78,
@@ -833,8 +839,14 @@ def analisar_aposentadoria_especial(
         "O cálculo não substitui a análise do PPP, LTCAT, agentes nocivos, metodologia, habitualidade/permanência, EPI/EPC, "
         "responsabilidade técnica e legislação aplicável a cada período.",
         "Para direito adquirido, segurados inscritos até 24/07/1991 podem estar sujeitos à tabela progressiva de carência do art. 142; o sistema exige histórico anual para identificar o ano em que todos os requisitos foram completados.",
-        "A ADI 6.309 afastou a idade mínima do art. 19 da EC 103/2019; os embargos de declaração devem ser monitorados. "
-        "A elegibilidade pós-reforma é apresentada como preliminar, não como conclusão administrativa ou judicial definitiva.",
+        (
+            "A ADI 6.309 afastou a idade mínima do art. 19 da EC 103/2019. "
+            "Conforme consulta ao andamento oficial em 07/12/2026, os embargos e segundos embargos "
+            "de declaração constam da pauta virtual de 18/12/2026 a 05/02/2027. "
+            "A pauta pode ser alterada; confira o andamento atualizado no STF. "
+            "A elegibilidade pós-reforma é apresentada como preliminar, não como conclusão "
+            "administrativa ou judicial definitiva."
+        ),
         "A vedação à conversão de tempo especial em comum após 13/11/2019 e a fórmula de cálculo da EC 103 foram mantidas no julgamento da ADI 6.309.",
         "Na pontuação do art. 21, o tempo comum e especial é somado em dias, sem aplicação de fator de conversão especial-em-comum; a exposição especial permanece requisito separado.",
         "Esta etapa não calcula RMI e não utiliza a conversão especial-em-comum da simulação geral para completar tempo de exposição ou elevar pontos do art. 21.",
@@ -851,6 +863,10 @@ def analisar_aposentadoria_especial(
         "adi_6309": {
             "idade_minima_art19_afastada": True,
             "embargos_pendentes_monitoramento": True,
+            "andamento_verificado_em": ADI_6309_ANDAMENTO_VERIFICADO_EM,
+            "embargos_sessao_virtual_inicio": ADI_6309_EMBARGOS_SESSAO_INICIO,
+            "embargos_sessao_virtual_fim": ADI_6309_EMBARGOS_SESSAO_FIM,
+            "fonte_oficial": ADI_6309_FONTE_OFICIAL,
             "rmi_homologada": False,
         },
         "rmi_homologada": False,
@@ -859,7 +875,7 @@ def analisar_aposentadoria_especial(
             "Lei 8.213/1991, arts. 24, 25, II, 57, 58 e 142.",
             "EC 103/2019, arts. 19, 21, 25, § 2º, e 26.",
             "Decreto 3.048/1999, arts. 64 a 70, especialmente arts. 66 e 68.",
-            "STF, ADI 6.309 — julgamento concluído em 03/06/2026; acórdão publicado em 02/10/2026.",
+            "STF, ADI 6.309 — julgamento concluído em 03/06/2026; acórdão publicado em 02/10/2026; embargos e segundos embargos incluídos em pauta virtual de 18/12/2026 a 05/02/2027 (andamento consultado em 07/12/2026).",
             "TRF3, 10ª Turma, Apelação Cível 5003139-59.2023.4.03.6106 — pontuação do art. 21 considera períodos comuns e especiais sem fatores de conversão.",
         ],
     }
