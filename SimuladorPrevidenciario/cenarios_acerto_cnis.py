@@ -28,6 +28,19 @@ CATEGORIAS_PERMITIDAS = {
     "BENEFICIO", "PCD", "MAGISTERIO",
 }
 
+PLANOS_CONTRIBUICAO_PERMITIDOS = {
+    "EMPREGADO",
+    "EMPREGADO_DOMESTICO",
+    "TRABALHADOR_AVULSO",
+    "CONTRIBUINTE_INDIVIDUAL_20",
+    "CONTRIBUINTE_INDIVIDUAL_11",
+    "FACULTATIVO_20",
+    "FACULTATIVO_11",
+    "FACULTATIVO_BAIXA_RENDA_5",
+    "MEI_5",
+    "SEGURADO_ESPECIAL",
+}
+
 _ACOES = {
     "EXCLUIR_VINCULO_DO_CENARIO": "VINCULO",
     "CORRIGIR_DATA_INICIO_VINCULO": "VINCULO",
@@ -42,6 +55,7 @@ _ACOES = {
     "REASSOCIAR_REMUNERACAO": "REMUNERACAO",
     "REVISAR_REMUNERACAO": "REMUNERACAO",
     "CONFIRMAR_CARENCIA_REMUNERACAO": "REMUNERACAO",
+    "CORRIGIR_PLANO_CONTRIBUICAO": "REMUNERACAO",
     "REMOVER_INDICADOR_CNIS": "QUALQUER",
     "INCLUIR_VINCULO_HIPOTETICO": "NOVO",
     "INCLUIR_REMUNERACAO_HIPOTETICA": "NOVO",
@@ -302,6 +316,10 @@ def _validar_operacao(op: Mapping[str, Any]) -> None:
     elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
         if value not in (True, False, 0, 1):
             raise ValueError("A confirmação de carência deve ser booleana.")
+    elif action == "CORRIGIR_PLANO_CONTRIBUICAO":
+        plan = str(value or "").strip().upper()
+        if plan not in PLANOS_CONTRIBUICAO_PERMITIDOS:
+            raise ValueError("Plano/categoria de contribuição não reconhecido para a hipótese.")
     elif action == "REMOVER_INDICADOR_CNIS":
         _texto_obrigatorio(value, "código exato do indicador", 2)
     elif action == "INCLUIR_VINCULO_HIPOTETICO":
@@ -463,6 +481,7 @@ def aplicar_cenario_acerto(
             "EXCLUIR_REMUNERACAO_DO_CENARIO", "CORRIGIR_VALOR_REMUNERACAO",
             "CORRIGIR_COMPETENCIA_REMUNERACAO", "REASSOCIAR_REMUNERACAO",
             "REVISAR_REMUNERACAO", "CONFIRMAR_CARENCIA_REMUNERACAO",
+            "CORRIGIR_PLANO_CONTRIBUICAO",
         }:
             row = salary_map.get(int(target_id))
             if row is None:
@@ -488,6 +507,11 @@ def aplicar_cenario_acerto(
             elif action == "CONFIRMAR_CARENCIA_REMUNERACAO":
                 row["carencia_confirmada"] = int(bool(op["valor"]))
                 row["status_validacao"] = "REVISADO"
+            elif action == "CORRIGIR_PLANO_CONTRIBUICAO":
+                selected_plan = str(op["valor"]).strip().upper()
+                row["categoria_contribuicao"] = selected_plan
+                row["plano_contribuicao"] = selected_plan
+                row["enquadramento_cenario_confirmado"] = True
             after = deepcopy(row)
         elif action == "REMOVER_INDICADOR_CNIS":
             target_map = link_map if op["alvo_tipo"] == "VINCULO" else salary_map
