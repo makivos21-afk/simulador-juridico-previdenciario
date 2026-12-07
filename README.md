@@ -26,6 +26,22 @@ O instalador foi compilado e passou pelo teste automatizado de instalação, atu
 
 A extração automática não inventa salários nem transforma indicador desconhecido em conclusão jurídica. Dados com baixa confiança, divergência ou pendência bloqueante ficam fora da prévia automática e são apresentados para conferência.
 
+### Fluxo principal: CNIS → prévia → acerto hipotético
+
+O objetivo central do simulador é começar pelo **CNIS**, antes de exigir a reunião de outros documentos:
+
+1. O advogado seleciona o PDF do CNIS. O leitor estrutura os vínculos, remunerações, competências, indicadores e dados pessoais que conseguir identificar.
+2. O sistema executa uma prévia automática com os dados do CNIS que tenham confiança suficiente e não estejam bloqueados por inconsistências conhecidas. Não inventa datas, salários, categorias ou contribuições ausentes.
+3. A auditoria destaca problemas, informações ausentes, conflitos, indicadores e registros que ficaram fora da contagem. Data de nascimento, sexo ou data-base podem ser informados na tela quando não forem identificados no CNIS; CTPS, carnês, PPP e outros documentos não são exigidos para esta primeira prévia.
+4. O advogado pode adicionar períodos e competências hipotéticas, corrigir datas, categorias, salários, associações e indicadores, ou excluir registros apenas do cenário. A prova documental é opcional para simular, mas a hipótese sem referência é marcada como **pendente de comprovação**.
+5. A cada conjunto de hipóteses, o simulador recalcula e compara tempo, carência, requisitos e pendências com a fotografia original do CNIS.
+6. Cada versão do estudo tem hash e histórico. É possível voltar à fotografia original sem modificar o PDF, os dados do cadastro ou o CNIS importado.
+7. Somente depois da análise o advogado decide cadastrar a pessoa e importar o CNIS original. O cadastro não é requisito para executar ou salvar a prévia avulsa.
+
+A prévia e o cenário corrigido são **simulações**, não reconhecimento jurídico de períodos nem prova de que o acerto foi aceito pelo INSS. A RMI permanece bloqueada enquanto a modalidade e seus componentes não estiverem homologados.
+
+> **Estado desta entrega:** o fluxo de prévia CNIS sem cadastro, hipótese de correção cumulativa e recálculo está em validação nesta etapa de desenvolvimento; ele ainda não integra a Release pública indicada no início deste README.
+
 ### Cálculos e planejamento
 
 - Análise preliminar de idade, tempo, carência e regras urbanas gerais implementadas, com requisitos atendidos, faltantes e alertas.
