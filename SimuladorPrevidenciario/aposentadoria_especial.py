@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Iterable
 
 from motor_calculo import DIAS_POR_ANO_RGPS
@@ -56,10 +56,40 @@ def _parse_data(value: str, campo: str) -> date:
     return parsed
 
 
+def _inteiro_nao_negativo(value: Any, campo: str) -> int:
+    """Valida contagens inteiras sem truncar frações nem aceitar booleanos."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{campo} deve ser um inteiro não negativo.")
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"{campo} deve ser um inteiro não negativo.") from exc
+    if not parsed.is_finite() or parsed < 0 or parsed != parsed.to_integral_value():
+        raise ValueError(f"{campo} deve ser um inteiro não negativo.")
+    return int(parsed)
+
+
+def _validar_grau_especial(value: Any) -> int:
+    if isinstance(value, bool) or value is None:
+        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.")
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.") from exc
+    if not parsed.is_finite() or parsed not in {
+        Decimal("15"), Decimal("20"), Decimal("25")
+    }:
+        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.")
+    return int(parsed)
+
+
 def _coagir_periodo(item: PeriodoEspecial | dict[str, Any]) -> PeriodoEspecial:
     if isinstance(item, PeriodoEspecial):
         period = item
     elif isinstance(item, dict):
+        raw_grade = item.get("grau")
+        if raw_grade is None:
+            raw_grade = item.get("especial_grau")
         period = PeriodoEspecial(
             inicio=str(item.get("inicio") or item.get("data_inicio") or ""),
             fim=(
@@ -67,7 +97,7 @@ def _coagir_periodo(item: PeriodoEspecial | dict[str, Any]) -> PeriodoEspecial:
                 if item.get("fim") or item.get("data_fim")
                 else None
             ),
-            grau=int(item.get("grau") or item.get("especial_grau") or 0),
+            grau=_validar_grau_especial(raw_grade),
             reconhecido=item.get("reconhecido") is True,
             origem=str(item.get("origem") or ""),
         )
@@ -76,8 +106,7 @@ def _coagir_periodo(item: PeriodoEspecial | dict[str, Any]) -> PeriodoEspecial:
     _parse_data(period.inicio, "Início do período especial")
     if period.fim:
         _parse_data(period.fim, "Fim do período especial")
-    if period.grau not in {15, 20, 25}:
-        raise ValueError("Grau de atividade especial deve ser 15, 20 ou 25 anos.")
+    _validar_grau_especial(period.grau)
     if period.fim and period.fim < period.inicio:
         raise ValueError("O fim do período especial não pode anteceder o início.")
     if not isinstance(period.reconhecido, bool):
@@ -543,17 +572,17 @@ def analisar_aposentadoria_especial(
         else None
     )
     if tempo_contribuicao_dias is not None:
-        if isinstance(tempo_contribuicao_dias, bool) or int(tempo_contribuicao_dias) < 0:
-            raise ValueError("Tempo total de contribuição em dias inválido.")
-        tempo_contribuicao_dias = int(tempo_contribuicao_dias)
+        tempo_contribuicao_dias = _inteiro_nao_negativo(
+            tempo_contribuicao_dias, "Tempo total de contribuição em dias"
+        )
     if carencia_meses is not None:
-        if isinstance(carencia_meses, bool) or int(carencia_meses) < 0:
-            raise ValueError("Carência em meses inválida.")
-        carencia_meses = int(carencia_meses)
+        carencia_meses = _inteiro_nao_negativo(carencia_meses, "Carência em meses")
     if carencia_ate_reforma_meses is not None:
-        if isinstance(carencia_ate_reforma_meses, bool) or int(carencia_ate_reforma_meses) < 0:
-            raise ValueError("Carência na data da Reforma inválida.")
-        carencia_ate_reforma_meses = int(carencia_ate_reforma_meses)
+        carencia_ate_reforma_meses = _inteiro_nao_negativo(
+            carencia_ate_reforma_meses, "Carência na data da Reforma"
+        )
+    if not isinstance(carencia_tem_pendencias, bool):
+        raise ValueError("O indicador de pendências de carência deve ser booleano.")
     if carencia_meses_por_ano is not None:
         if not isinstance(carencia_meses_por_ano, dict):
             raise ValueError("A carência por ano deve ser informada como dicionário.")
@@ -561,10 +590,10 @@ def analisar_aposentadoria_especial(
         for raw_year, raw_months in carencia_meses_por_ano.items():
             try:
                 year = int(str(raw_year))
-                months = int(raw_months)
             except (TypeError, ValueError) as exc:
                 raise ValueError("Histórico anual de carência inválido.") from exc
-            if year < 1991 or year > 9999 or isinstance(raw_months, bool) or months < 0:
+            months = _inteiro_nao_negativo(raw_months, "Carência do ano")
+            if year < 1991 or year > 9999 or months > 12:
                 raise ValueError("Histórico anual de carência contém ano ou quantidade inválida.")
             normalized_history[str(year)] = months
         carencia_meses_por_ano = normalized_history
