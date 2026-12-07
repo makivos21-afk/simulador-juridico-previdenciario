@@ -6327,12 +6327,25 @@ class PrevidenciarioApp:
 
         title_bar = tk.Frame(window, bg=BG)
         title_bar.pack(fill="x", padx=18, pady=(14, 4))
-        person = parsed.segurado.nome or "Segurado sem nome identificado"
+        insured = parsed.segurado
+        person = insured.nome or "Segurado sem nome identificado"
         tk.Label(
             title_bar,
             text=f"Análise do CNIS — {person}",
             bg=BG, fg=TEXT, font=("Segoe UI", 17, "bold"),
         ).pack(anchor="w")
+        profile_text = (
+            f"CPF: {insured.cpf or 'não identificado'}  •  "
+            f"NIT/PIS/PASEP: {insured.nit or 'não identificado'}  •  "
+            f"Nascimento: {formatar_data_br(insured.data_nascimento, 'não identificado')}  •  "
+            f"Sexo: {insured.sexo or 'não identificado'}  •  "
+            f"Nome da mãe: {insured.nome_mae or 'não identificado'}"
+        )
+        tk.Label(
+            title_bar,
+            text=profile_text,
+            bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold"), wraplength=1380, justify="left",
+        ).pack(anchor="w", pady=(3, 0))
         tk.Label(
             title_bar,
             text=(
@@ -6484,6 +6497,8 @@ class PrevidenciarioApp:
                 f"Cargo/função: {item.get('cargo_funcao') or '—'}  •  CBO: {item.get('cbo') or '—'}",
                 f"Confiança da extração: {item.get('confianca_extracao') or 'não classificada'}",
                 f"Indicadores: {', '.join(item.get('indicadores_lista') or []) or 'nenhum extraído'}",
+                f"Texto original do CNIS: {str(row_observations(item).get('texto_original') or '')[:500] or 'não preservado nesta linha'}",
+                f"Alertas de extração: {'; '.join(row_observations(item).get('avisos_validacao') or []) or 'nenhum alerta associado'}",
                 "Conferir os dados com a página do CNIS antes de confirmar o período.",
             ])
 
@@ -6574,6 +6589,7 @@ class PrevidenciarioApp:
                 f"Indicadores: {', '.join(item.get('indicadores_lista') or []) or 'nenhum'}",
                 f"Confiança: {item.get('confianca_extracao') or 'não classificada'}  •  Status: {item.get('status_validacao') or 'pendente de conferência'}",
                 f"Observações: {', '.join(row_observations(item).get('avisos_validacao') or []) or '—'}",
+                f"Texto original do CNIS: {str(row_observations(item).get('texto_original') or '')[:500] or 'não preservado nesta linha'}",
                 "Salário de contribuição não é salário líquido nem valor de contribuição paga.",
             ])
 
