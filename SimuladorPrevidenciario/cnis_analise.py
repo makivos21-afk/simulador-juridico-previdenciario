@@ -111,15 +111,7 @@ def _eligible_adjustment(
     categories: set[str],
     rows: list[dict[str, Any]],
 ) -> tuple[str, Decimal | None, str]:
-    """Determina se há base documental suficiente para estimar o complemento EC103."""
-    if competence < "2019-11":
-        return (
-            "REVISAR_REGRA_ANTERIOR",
-            None,
-            "Competência anterior à aplicação dos ajustes do art. 29 da EC 103/2019. "
-            "Não foi aplicada automaticamente a fórmula pós-Reforma.",
-        )
-
+    """Determina se há base documental suficiente para estimar a regularização."""
     if not categories:
         return (
             "CATEGORIA_NAO_IDENTIFICADA",
@@ -127,22 +119,29 @@ def _eligible_adjustment(
             "O CNIS não permitiu identificar a categoria de filiação vinculada ao salário.",
         )
 
-    # O contribuinte individual que presta serviços a empresa/cooperativa não
-    # deve ser confundido com CI por conta própria nem receber automaticamente
-    # uma alíquota de empregado. O INSS prevê regularização específica por GPS;
-    # para competências a partir de 11/2019 também há a via de ajustes da EC 103.
-    # Sem confirmação da via, pagamentos e enquadramento, o painel não estima guia.
+    # O CI que presta serviços a empresa/cooperativa tem rota própria de
+    # regularização por GPS. Para competências a partir de 11/2019 também
+    # deve ser conferida a possibilidade de ajuste da EC 103/2019.
+    # Não presumir via, guia, acréscimos ou alíquota apenas pelo CNIS.
     if categories & CATEGORIAS_CI_PRESTADOR_EMPRESA:
         if categories <= CATEGORIAS_CI_PRESTADOR_EMPRESA:
+            explanation = (
+                "Contribuinte individual prestador de serviço a empresa ou cooperativa: "
+                "o INSS prevê regularização específica por GPS, pelo serviço de Cálculo "
+                "de GPS Diferença de Valor Devido. O painel mostra somente a diferença "
+                "entre remuneração e piso; não emite guia, não calcula encargos e não "
+                "presume o valor final a recolher."
+            )
+            if competence >= "2019-11":
+                explanation += (
+                    " Para competências a partir de 11/2019, confira também a "
+                    "possibilidade de ajuste pelo art. 29 da EC 103/2019 e a via "
+                    "adequada ao histórico concreto."
+                )
             return (
                 "REGULARIZACAO_ESPECIFICA_CI_EMPRESA",
                 None,
-                "Contribuinte individual prestador de serviço a empresa ou cooperativa: "
-                "o INSS prevê regularização específica por GPS (serviço de Cálculo de "
-                "GPS Diferença de Valor Devido). Para competências a partir de 11/2019 "
-                "também deve ser conferida a possibilidade de ajuste da EC 103/2019. "
-                "O painel mostra somente a diferença entre remuneração e piso; não "
-                "emite guia, não calcula encargos e não presume a via aplicável.",
+                explanation,
             )
         return (
             "CONFIRMAR_CONCOMITANCIA",
@@ -150,6 +149,14 @@ def _eligible_adjustment(
             "Há enquadramento de CI prestador a empresa/cooperativa junto com outra "
             "categoria ou plano. Confirme a composição mensal e a via de regularização "
             "antes de qualquer estimativa.",
+        )
+
+    if competence < "2019-11":
+        return (
+            "REVISAR_REGRA_ANTERIOR",
+            None,
+            "Competência anterior à aplicação dos ajustes do art. 29 da EC 103/2019. "
+            "Não foi aplicada automaticamente a fórmula pós-Reforma.",
         )
 
     if categories & CATEGORIAS_FORA_AJUSTE_EC103:
@@ -225,7 +232,6 @@ def _eligible_adjustment(
         "A categoria ou o enquadramento não foi identificado com segurança suficiente "
         "para calcular uma complementação.",
     )
-
 
 def analisar_cnis(
     vinculos: list[dict[str, Any]],
