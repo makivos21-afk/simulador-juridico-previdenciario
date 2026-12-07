@@ -7,6 +7,7 @@ produzida é estimativa em valores reais da data-base e não está homologada.
 from __future__ import annotations
 
 import calendar
+import re
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from typing import Any
@@ -73,6 +74,46 @@ def _decimal(value: Any, label: str) -> Decimal:
     if not number.is_finite():
         raise ValueError(f"{label} deve ser finito.")
     return number
+
+
+def _inteiro_monetario_positivo(value: Any, label: str) -> int:
+    """Valida valores em centavos sem truncar frações nem aceitar booleanos."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{label} deve ser um inteiro positivo em centavos.")
+    try:
+        parsed = Decimal(str(value).strip())
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"{label} deve ser um inteiro positivo em centavos.") from exc
+    if not parsed.is_finite() or parsed <= 0 or parsed != parsed.to_integral_value():
+        raise ValueError(f"{label} deve ser um inteiro positivo em centavos.")
+    return int(parsed)
+
+
+def _booleano_estrito(value: Any, label: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{label} deve ser booleano.")
+    return value
+
+
+def _validar_tabela_monetaria(value: Any, label: str) -> dict[str, int]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} deve ser um dicionário por competência.")
+    normalized: dict[str, int] = {}
+    for raw_competence, raw_amount in value.items():
+        competence = str(raw_competence)
+        if not re.fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", competence):
+            raise ValueError(f"{label} contém competência inválida: {competence}.")
+        normalized[competence] = _inteiro_monetario_positivo(
+            raw_amount, f"{label} da competência {competence}"
+        )
+    return normalized
+
+
+def _validar_competencia(value: Any) -> str:
+    competence = str(value or "")
+    if not re.fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", competence):
+        raise ValueError(f"Competência salarial inválida: {competence}.")
+    return competence
 
 
 def _mes_seguinte(value: date) -> date:
@@ -163,6 +204,24 @@ def simular_projecao(
         raise ValueError("Modalidade de projeção não suportada nesta versão.")
     if sexo not in {"M", "F"}:
         raise ValueError("Sexo deve ser M ou F para a projeção.")
+    _booleano_estrito(declaracao_enquadramento, "A declaração de enquadramento")
+    _booleano_estrito(carencia_tem_pendencias, "O indicador de pendências de carência")
+    _booleano_estrito(
+        tempo_tem_pendencias_documentais,
+        "O indicador de pendências documentais de tempo",
+    )
+    if not isinstance(periodos_historicos, list):
+        raise ValueError("Os períodos históricos devem ser informados em uma lista.")
+    if not isinstance(salarios_historicos, list):
+        raise ValueError("Os salários históricos devem ser informados em uma lista.")
+    if not isinstance(fatores_correcao_atuais, dict):
+        raise ValueError("Os fatores de correção devem ser informados em um dicionário.")
+    minimums = _validar_tabela_monetaria(
+        salario_minimo_historico, "Salário mínimo histórico"
+    )
+    ceilings = _validar_tabela_monetaria(
+        teto_historico, "Teto histórico do RGPS"
+    )
     try:
         reference = date.fromisoformat(str(data_referencia))
     except (TypeError, ValueError) as exc:
@@ -201,9 +260,13 @@ def simular_projecao(
             f"Faltam salário mínimo e/ou teto oficiais na competência {reference_competence}; "
             "a projeção financeira foi interrompida."
         )
-    minimum_current = int(minimum_current)
-    ceiling_current = int(ceiling_current)
-    if minimum_current <= 0 or ceiling_current < minimum_current:
+    minimum_current = _inteiro_monetario_positivo(
+        minimum_current, f"Salário mínimo da competência {reference_competence}"
+    )
+    ceiling_current = _inteiro_monetario_positivo(
+        ceiling_current, f"Teto RGPS da competência {reference_competence}"
+    )
+    if ceiling_current < minimum_current:
         raise ValueError("Salário mínimo ou teto atual estão inconsistentes.")
 
     if modality["base_minima_obrigatoria"]:
@@ -216,16 +279,40 @@ def simular_projecao(
     else:
         initial_salary = max(minimum_current, min(int(salario_contribuicao_centavos), ceiling_current))
     salary_capped = initial_salary != int(salario_contribuicao_centavos)
-    periods = [
-        Periodo(
-            str(item["inicio"]), item.get("fim"),
-            str(item.get("categoria") or "COMUM"),
-            item.get("especial_grau"), bool(item.get("contar", True)),
-            str(item.get("observacao") or ""),
-            bool(item.get("especial_conversao_confirmada", False)),
+    periods: list[Periodo] = []
+    for index, item in enumerate(periodos_historicos):
+        if not isinstance(item, dict):
+            raise ValueError(f"O período histórico {index + 1} deve ser um dicionário.")
+        counting = _booleano_estrito(
+            item.get("contar", True), f"contar do período histórico {index + 1}"
         )
-        for item in periodos_historicos
-    ]
+        special_conversion = _booleano_estrito(
+            item.get("especial_conversao_confirmada", False),
+            f"especial_conversao_confirmada do período histórico {index + 1}",
+        )
+        category = str(item.get("categoria") or "COMUM").upper()
+        special_grade = item.get("especial_grau")
+        if special_grade not in (None, ""):
+            if isinstance(special_grade, bool):
+                raise ValueError(f"Grau especial inválido no período histórico {index + 1}.")
+            try:
+                parsed_grade = Decimal(str(special_grade).strip())
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError(f"Grau especial inválido no período histórico {index + 1}.") from exc
+            if not parsed_grade.is_finite() or parsed_grade not in {
+                Decimal("15"), Decimal("20"), Decimal("25")
+            }:
+                raise ValueError(f"Grau especial inválido no período histórico {index + 1}.")
+            special_grade = int(parsed_grade)
+        periods.append(Periodo(
+            str(item["inicio"]),
+            item.get("fim"),
+            category,
+            special_grade,
+            counting,
+            str(item.get("observacao") or ""),
+            special_conversion,
+        ))
 
     # Diferença de tempo histórico para auditoria da conversão selecionada.
     tempo_historico_sem_conversao_dias = dias_contribuicao(periods, reference.isoformat())
@@ -241,29 +328,46 @@ def simular_projecao(
         and bool(item.get("especial_conversao_confirmada"))
         and item.get("especial_grau") in {15, 20, 25, "15", "20", "25"}
     )
-    salaries = [
-        Salario(
-            competencia=str(item["competencia"]),
-            valor_centavos=int(item["valor_centavos"]),
-            indice_correcao=fatores_correcao_atuais.get(str(item["competencia"])),
-            descartar=bool(item.get("descartar", False)),
-            valido=bool(item.get("valido", True)),
+    salaries: list[Salario] = []
+    for index, item in enumerate(salarios_historicos):
+        if not isinstance(item, dict):
+            raise ValueError(f"O salário histórico {index + 1} deve ser um dicionário.")
+        competence = _validar_competencia(item.get("competencia"))
+        amount = _inteiro_monetario_positivo(
+            item.get("valor_centavos"), f"Salário histórico da competência {competence}"
+        )
+        discard = _booleano_estrito(
+            item.get("descartar", False), f"descartar do salário histórico {index + 1}"
+        )
+        valid = _booleano_estrito(
+            item.get("valido", True), f"valido do salário histórico {index + 1}"
+        )
+        grace_confirmed = _booleano_estrito(
+            item.get("carencia_confirmada", False),
+            f"carencia_confirmada do salário histórico {index + 1}",
+        )
+        salaries.append(Salario(
+            competencia=competence,
+            valor_centavos=amount,
+            indice_correcao=fatores_correcao_atuais.get(competence),
+            descartar=discard,
+            valido=valid,
             observacao="Base documental atual",
-            # Snapshots legados não traziam a categoria. Não usar o fallback
-            # de compatibilidade do motor puro: fotografia antiga sem categoria
-            # deve permanecer pendente de revisão profissional.
+            # Snapshots legados sem categoria permanecem pendentes.
             tipo_filiado=item.get("tipo_filiado") or "NAO_IDENTIFICADA",
             inicio_vinculo=item.get("inicio_vinculo"),
-            carencia_confirmada=bool(item.get("carencia_confirmada", False)),
-        )
-        for item in salarios_historicos
-    ]
-    minimums = {str(k): int(v) for k, v in salario_minimo_historico.items()}
-    ceilings = {str(k): int(v) for k, v in teto_historico.items()}
-    first_affiliation = (
-        date.fromisoformat(primeira_filiacao_confirmada).isoformat()
-        if primeira_filiacao_confirmada else None
-    )
+            carencia_confirmada=grace_confirmed,
+        ))
+    if primeira_filiacao_confirmada:
+        try:
+            parsed_affiliation = date.fromisoformat(str(primeira_filiacao_confirmada))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Primeira filiação inválida. Use AAAA-MM-DD.") from exc
+        if parsed_affiliation.isoformat() != str(primeira_filiacao_confirmada):
+            raise ValueError("Primeira filiação inválida. Use AAAA-MM-DD.")
+        first_affiliation = parsed_affiliation.isoformat()
+    else:
+        first_affiliation = None
     insured = Segurado(str(nascimento), sexo, first_affiliation)
     annual = regras_anuais or {}
     base_salary_months = len(salaries)
