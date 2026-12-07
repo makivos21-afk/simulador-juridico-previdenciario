@@ -1377,3 +1377,34 @@ def test_analisador_de_tempo_informa_pendencia_de_graus_especiais_concomitantes(
 
     assert result["sobreposicoes_especial_graus_pendentes"]
     assert result["dias"] == dias_contribuicao(periodos, "2010-01-15", True, "M")
+
+
+def test_transicao_reforma_novembro_2019_conta_dias_anteriores_e_competencia_integral():
+    period = Periodo("2019-11-01", "2019-11-30", categoria="COMUM")
+    salary = Salario("2019-11", 110000, tipo_filiado="EMPREGADO")
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2019-11": 100000}, "2019-11-30"
+    )
+
+    # Até 12/11: data a data (12 dias). A partir de 13/11,
+    # a competência 11/2019 é integral, se atingido o mínimo.
+    assert result["dias_pre_reforma"] == 12
+    assert result["dias_pos_reforma"] == 30
+    assert result["dias"] == 42
+    assert result["competencias_validas_pos_reforma"] == ["2019-11"]
+
+
+def test_transicao_reforma_novembro_2019_salario_abaixo_minimo_nao_adiciona_mes():
+    period = Periodo("2019-11-01", "2019-11-30", categoria="COMUM")
+    salary = Salario("2019-11", 90000, tipo_filiado="EMPREGADO")
+    result = analisar_tempo_contribuicao(
+        [period], [salary], {"2019-11": 100000}, "2019-11-30"
+    )
+
+    # A parcela anterior à Reforma permanece data a data; o mês pós-Reforma
+    # fica pendente até ajuste válido do salário de contribuição.
+    assert result["dias_pre_reforma"] == 12
+    assert result["dias_pos_reforma"] == 0
+    assert result["dias"] == 12
+    assert result["tem_pendencias"] is True
+    assert result["competencias_pendentes_pos_reforma"][0]["competencia"] == "2019-11"
