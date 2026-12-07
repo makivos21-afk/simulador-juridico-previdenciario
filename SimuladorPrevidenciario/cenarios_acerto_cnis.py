@@ -270,6 +270,11 @@ def _validar_operacao(op: Mapping[str, Any]) -> None:
         category = str(value.get("categoria") or "").strip().upper()
         if category not in CATEGORIAS_PERMITIDAS - {"BENEFICIO"}:
             raise ValueError("Categoria do vínculo hipotético não reconhecida ou não contributiva.")
+        affiliate_type = str(value.get("tipo_filiado") or "").strip().upper()
+        if affiliate_type and affiliate_type not in TIPOS_FILIADO_PERMITIDOS:
+            raise ValueError(
+                "Tipo de filiado do vínculo hipotético não reconhecido."
+            )
         start = _validar_data(value.get("data_inicio"))
         end = _validar_data(value.get("data_fim"), permitir_none=True)
         if end and end < start:
