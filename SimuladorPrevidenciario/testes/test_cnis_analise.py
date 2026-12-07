@@ -168,3 +168,22 @@ def test_base_historica_ausente_nao_presume_salario_minimo():
     assert row["status"] == "BASE_OFICIAL_AUSENTE"
     assert row["diferenca_base_centavos"] is None
     assert row["complementacao_estimada_centavos"] is None
+
+
+def test_mei_e_identificado_separadamente_de_contribuinte_individual():
+    from leitor_cnis import _filiado_category_signals
+
+    assert _filiado_category_signals("Microempreendedor Individual — MEI") == ["MEI"]
+    assert _filiado_category_signals("Contribuinte Individual") == ["CONTRIBUINTE_INDIVIDUAL"]
+
+
+def test_mei_extraido_nao_recebe_formula_padrao_de_contribuinte_individual():
+    result = analisar_cnis(
+        [_link(category="MEI")],
+        [_salary("2021-01", 90000)],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "REGULARIZACAO_ESPECIFICA"
+    assert row["complementacao_estimada_centavos"] is None
