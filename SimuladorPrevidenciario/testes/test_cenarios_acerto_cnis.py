@@ -233,18 +233,20 @@ def test_snapshot_desatualizado_nao_aplica_cenario_antigo(tmp_path: Path):
         aplicar_cenario_acerto(changed, scenario)
 
 
-def test_nao_aceita_hipotese_sem_prova_ou_fundamento(tmp_path: Path):
+def test_hipotese_sem_prova_fica_pendente_de_comprovacao(tmp_path: Path):
     db, client_id, link_id, _second_link_id, _salary_id = _db_with_client(tmp_path)
     snapshot = capturar_snapshot_cnis(db, client_id)
-    bad = _op("EXCLUIR_VINCULO_DO_CENARIO", "VINCULO", link_id)
-    bad["documento_prova"] = ""
-    with pytest.raises(ValueError, match="prova documental"):
-        criar_cenario_acerto(
-            snapshot,
-            nome="Hipótese sem prova",
-            responsavel="Advogado responsável",
-            operacoes=[bad],
-        )
+    operation = _op("EXCLUIR_VINCULO_DO_CENARIO", "VINCULO", link_id)
+    operation["documento_prova"] = ""
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Hipótese sem documento",
+        responsavel="Advogado responsável",
+        operacoes=[operation],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+    assert hypothetical["alteracoes"][0]["situacao_prova"] == "SEM_DOCUMENTO_ANEXADO"
+    assert "Não anexado" in hypothetical["alteracoes"][0]["documento_prova"]
 
 
 def test_valores_e_datas_invalidos_sao_bloqueados(tmp_path: Path):
