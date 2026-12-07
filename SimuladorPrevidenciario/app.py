@@ -5607,11 +5607,32 @@ class PrevidenciarioApp:
                 parent=self.root,
             )
             return
+        reference_competence = date.today().strftime("%Y-%m")
         try:
-            current_minimum = self.db.get_salario_minimo(date.today().strftime("%Y-%m"))
-        except Exception:
-            current_minimum = None
-        minimum_text = money(current_minimum or 162100).replace("R$ ", "")
+            current_minimum = self.db.get_salario_minimo(reference_competence)
+        except Exception as exc:
+            messagebox.showerror(
+                "Base oficial indisponível",
+                (
+                    f"Não foi possível validar o salário mínimo oficial de {reference_competence}. "
+                    "Corrija ou atualize a base oficial antes de projetar a aposentadoria.\n\n"
+                    f"Detalhe: {exc}"
+                ),
+                parent=self.root,
+            )
+            return
+        if current_minimum is None:
+            messagebox.showwarning(
+                "Base oficial ausente",
+                (
+                    f"Não há salário mínimo oficial cadastrado para {reference_competence}. "
+                    "A projeção foi interrompida; nenhum valor presumido será usado. "
+                    "Atualize as bases oficiais e tente novamente."
+                ),
+                parent=self.root,
+            )
+            return
+        minimum_text = money(current_minimum).replace("R$ ", "")
         modality_labels = {
             "Contribuinte individual — plano normal (20%)": "CONTRIBUINTE_INDIVIDUAL_20",
             "Facultativo — plano normal (20%)": "FACULTATIVO_20",
