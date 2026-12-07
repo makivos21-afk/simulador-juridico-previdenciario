@@ -19,6 +19,7 @@ $AppExe = Join-Path $InstallRoot "SimuladorJuridicoPrevidenciario.exe"
 $Uninstaller = Join-Path $InstallRoot "unins000.exe"
 $Marker = Join-Path $DataRoot "ci-preserve-data-smoke-test.txt"
 $DataDb = Join-Path $DataRoot "simulador_previdenciario.sqlite3"
+$SelfTestDataRoot = Join-Path $env:RUNNER_TEMP "SJP-Startup-SelfTest-Data"
 $CurrentInstallerBackup = Join-Path $env:RUNNER_TEMP "SJP-current-setup.exe"
 $BaselineInstaller = Join-Path $env:RUNNER_TEMP "SJP-baseline-0.4.9-setup.exe"
 $Uninstalled = $false
@@ -28,6 +29,61 @@ function Assert-TestDatabase {
     $value = & python -c "import sqlite3; c=sqlite3.connect(r'$DataDb'); print(c.execute('SELECT valor FROM ci_preservacao WHERE id=1').fetchone()[0]); c.close()"
     if ($LASTEXITCODE -ne 0 -or ($value -join '').Trim() -ne "registro preservado") {
         throw "O banco SQLite de teste não manteve o registro esperado."
+    }
+}
+
+function Assert-PackagedStartup {
+    param([string]$Stage)
+
+    if (Test-Path -LiteralPath $SelfTestDataRoot) {
+        Remove-Item -LiteralPath $SelfTestDataRoot -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $SelfTestDataRoot -Force | Out-Null
+
+    $previousDbDir = $env:SIMULADOR_PREV_DB_DIR
+    try {
+        # O autoteste usa uma base temporária isolada e nunca toca nos dados
+        # fictícios usados para verificar a preservação durante atualização.
+        $env:SIMULADOR_PREV_DB_DIR = $SelfTestDataRoot
+        $process = Start-Process -FilePath $AppExe -ArgumentList @("--self-test") -Wait -PassThru
+        if ($process.ExitCode -ne 0) {
+            throw "Autoteste do executável falhou em '$Stage' com código $($process.ExitCode)."
+        }
+
+        $selfTestDb = Join-Path $SelfTestDataRoot "simulador_previdenciario.sqlite3"
+        if (-not (Test-Path -LiteralPath $selfTestDb -PathType Leaf)) {
+            throw "O autoteste '$Stage' terminou sem criar o banco isolado esperado."
+        }
+        $pythonCheck = @'
+import sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+try:
+    integrity = connection.execute("PRAGMA quick_check").fetchone()[0]
+    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    required = {"clientes", "vinculos", "remuneracoes", "normas_previdenciarias", "regras_previdenciarias", "jurisprudencia_previdenciaria"}
+    valid = integrity == "ok" and required.issubset(tables)
+    if valid:
+        valid = connection.execute("SELECT COUNT(*) FROM regras_previdenciarias").fetchone()[0] > 0
+    sys.exit(0 if valid else 1)
+finally:
+    connection.close()
+'@
+        & python -c $pythonCheck $selfTestDb
+        if ($LASTEXITCODE -ne 0) {
+            throw "O banco criado pelo autoteste '$Stage' não passou na verificação independente."
+        }
+        Write-Host "SUCESSO: executável empacotado inicializou banco, esquema e catálogo jurídico em '$Stage'."
+    }
+    finally {
+        if ($null -eq $previousDbDir) {
+            Remove-Item Env:SIMULADOR_PREV_DB_DIR -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:SIMULADOR_PREV_DB_DIR = $previousDbDir
+        }
+        if (Test-Path -LiteralPath $SelfTestDataRoot) {
+            Remove-Item -LiteralPath $SelfTestDataRoot -Recurse -Force
+        }
     }
 }
 
@@ -166,6 +222,7 @@ try {
         throw "A atualização removeu ou deixou de criar os arquivos principais do programa."
     }
     Assert-InstalledOcrModels
+    Assert-PackagedStartup -Stage "versão atualizada $CurrentAppVersion"
     if (-not (Test-Path $Marker)) {
         throw "A atualização apagou o arquivo-sentinela dos dados."
     }
