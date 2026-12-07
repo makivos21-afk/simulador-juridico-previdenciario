@@ -92,6 +92,7 @@ def _auditar_competencias_documentadas_divisor_60(
     registros_analisados = 0
     registros_fora_do_periodo = 0
     registros_invalidos = 0
+    registros_valor_centavos_invalidos = 0
     registros_excluidos_por_vinculo = 0
     registros_sem_vinculo = 0
 
@@ -137,11 +138,18 @@ def _auditar_competencias_documentadas_divisor_60(
         if estado_vinculo == "SEM_VINCULO":
             registros_sem_vinculo += 1
 
-        try:
-            valor_centavos = int(row.get("valor_centavos") or 0)
-        except (TypeError, ValueError):
-            valor_centavos = 0
-        salario_ausente = bool(row.get("salario_contribuicao_ausente")) or valor_centavos <= 0
+        raw_valor_centavos = row.get("valor_centavos")
+        valor_centavos = _centavos_inteiros_nao_negativos(raw_valor_centavos)
+        valor_centavos_invalido = (
+            raw_valor_centavos is not None and valor_centavos is None
+        )
+        if valor_centavos_invalido:
+            registros_valor_centavos_invalidos += 1
+        salario_ausente = (
+            bool(row.get("salario_contribuicao_ausente"))
+            or valor_centavos is None
+            or valor_centavos <= 0
+        )
         registro_revisado = row.get("status_validacao") == "REVISADO"
         vinculo_revisado = estado_vinculo in {"SELECIONADO", "SEM_VINCULO"}
 
@@ -154,6 +162,8 @@ def _auditar_competencias_documentadas_divisor_60(
                 motivos.append("lançamento ainda não revisado")
             if salario_ausente:
                 motivos.append("salário de contribuição ausente ou sem valor positivo")
+            if valor_centavos_invalido:
+                motivos.append("valor de salário em centavos inválido")
             if estado_vinculo == "PENDENTE_VINCULO":
                 motivos.append("vínculo pendente de revisão")
             elif estado_vinculo == "VINCULO_NAO_LOCALIZADO":
@@ -205,6 +215,7 @@ def _auditar_competencias_documentadas_divisor_60(
         "competencias_sem_confirmacao_lista": competencias_sem_confirmacao,
         "registros_fora_do_periodo": registros_fora_do_periodo,
         "registros_invalidos": registros_invalidos,
+        "registros_valor_centavos_invalidos": registros_valor_centavos_invalidos,
         "registros_excluidos_por_vinculo": registros_excluidos_por_vinculo,
         "registros_sem_vinculo_associado": registros_sem_vinculo,
         "faixa_60_a_80_porcento_identificada": False,
@@ -1076,7 +1087,12 @@ def _auto_cnis_record_allowed(
         competence = str(row.get("competencia") or "")
         if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", competence):
             return False
-        if bool(row.get("salario_contribuicao_ausente")) or int(row.get("valor_centavos") or 0) <= 0:
+        salary_cents = _centavos_inteiros_nao_negativos(row.get("valor_centavos"))
+        if (
+            bool(row.get("salario_contribuicao_ausente"))
+            or salary_cents is None
+            or salary_cents <= 0
+        ):
             return False
     return True
 
