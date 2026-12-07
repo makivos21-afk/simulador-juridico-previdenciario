@@ -1487,7 +1487,7 @@ def test_memoria_media_bloqueia_salario_minimo_oficial_invalido(invalid_value):
     assert any("Salário mínimo oficial da competência inválido" in item for item in linha["pendencias"])
 
 
-@pytest.mark.parametrize("invalid_factor", [0, -1, Decimal("NaN"), Decimal("Infinity"), "invalido"])
+@pytest.mark.parametrize("invalid_factor", [0, -1, Decimal("NaN"), Decimal("Infinity"), Decimal("1000000001"), "invalido"])
 def test_memoria_media_bloqueia_fator_mps_invalido(invalid_factor):
     salario = Salario("2020-01", 200000, indice_correcao=invalid_factor)
     memoria = memoria_media_beneficio(
