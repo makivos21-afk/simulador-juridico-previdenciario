@@ -1483,7 +1483,7 @@ def test_memoria_media_bloqueia_salario_minimo_oficial_invalido(invalid_value):
     linha = memoria["linhas"][0]
     assert memoria["status"] == "BLOQUEADA"
     assert memoria["media_previa_centavos"] is None
-    assert linha["salario_corrigido_centavos"] is None
+    assert linha["incluida_na_media"] is None
     assert any("Salário mínimo oficial da competência inválido" in item for item in linha["pendencias"])
 
 
