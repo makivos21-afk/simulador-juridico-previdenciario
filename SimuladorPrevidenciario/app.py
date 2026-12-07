@@ -1803,7 +1803,19 @@ class PrevidenciarioApp:
 
     def _audit_selected_client_cnis(self) -> None:
         if not self.selected_client_id:
-            messagebox.showwarning("Selecione um cliente", "Selecione um cliente antes de auditar o CNIS.", parent=self.root)
+            pending = getattr(self, "pending_cnis_registration", None)
+            if pending:
+                findings = list(
+                    pending.get("calculation", {}).get("auditoria_cnis")
+                    or []
+                )
+                self._show_cnis_audit_window(findings)
+                return
+            messagebox.showwarning(
+                "Selecione um cliente ou analise um CNIS",
+                "Selecione um cliente ou use “Analisar CNIS sem cadastro” para consultar os problemas encontrados no PDF.",
+                parent=self.root,
+            )
             return
         try:
             findings = auditar_cnis_cliente(self.db, int(self.selected_client_id))
@@ -3654,8 +3666,14 @@ class PrevidenciarioApp:
             state="normal" if getattr(self, "pending_cnis_registration", None) else "disabled",
         )
         self.cnis_register_pending_button.pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text="Auditar CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text="Simular acerto CNIS", command=self._simulate_cnis_correction).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Problemas do CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text="Simular acerto CNIS e recalcular", command=self._simulate_cnis_correction).pack(side="left", padx=(8, 0))
+        pending_preview = getattr(self, "pending_cnis_registration", None)
+        if pending_preview and pending_preview.get("correction_operations"):
+            ttk.Button(
+                toolbar, text="Voltar ao CNIS original",
+                command=self._reset_pre_registration_cnis_corrections,
+            ).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Salvar versão", command=self._save_calculation_snapshot).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Histórico", command=self._show_calculation_history).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
@@ -3663,7 +3681,11 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Comparar cenários", command=self._compare_calculation_scenarios).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Projetar aposentadoria", command=self._project_retirement_scenarios).pack(side="left", padx=(8, 0))
         if getattr(self, "pending_cnis_registration", None):
-            tk.Label(toolbar, text="Prévia temporária do CNIS — pessoa ainda não cadastrada", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
+            tk.Label(
+                toolbar,
+                text=f"Estudo CNIS #{pending_preview.get('study_id')} — sem cadastro de cliente",
+                bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold"),
+            ).pack(side="left", padx=12)
         elif self.selected_client:
             tk.Label(toolbar, text=f"Cliente: {self.selected_client['nome']}", bg=BG, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=12)
 
@@ -5334,8 +5356,9 @@ class PrevidenciarioApp:
         if not self.selected_client_id:
             pending = getattr(self, "pending_cnis_registration", None)
             if pending:
+                displayed = pending.get("hypothetical_calculation") or pending["calculation"]
                 self._render_calculation_result(
-                    pending["calculation"],
+                    displayed,
                     client_id=None,
                     extra_warnings=pending.get("warnings") or [],
                 )
