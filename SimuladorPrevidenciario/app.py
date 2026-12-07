@@ -4968,6 +4968,7 @@ class PrevidenciarioApp:
             lines.extend([
                 f"{idx}. {op.get('acao')}",
                 f"   Alvo: {op.get('alvo_tipo')} #{op.get('alvo_id') or 'novo'}",
+                f"   Valor aplicado: {json.dumps(op.get('valor'), ensure_ascii=False, default=str)}",
                 f"   Justificativa: {op.get('justificativa')}",
                 f"   Fundamento: {op.get('fundamento_normativo')}",
                 f"   Prova: {op.get('documento_prova')}",
