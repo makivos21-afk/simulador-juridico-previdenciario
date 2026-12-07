@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 import json
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from database import Database, PBC_DATAS_LEGAIS
