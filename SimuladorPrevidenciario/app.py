@@ -3738,8 +3738,9 @@ class PrevidenciarioApp:
         self.calc_rule_objects: dict[str, Any] = {}
         pending_preview = getattr(self, "pending_cnis_registration", None)
         if pending_preview:
+            active_result = pending_preview.get("hypothetical_calculation") or pending_preview["calculation"]
             self._render_calculation_result(
-                pending_preview["calculation"],
+                active_result,
                 client_id=None,
                 extra_warnings=pending_preview.get("warnings") or [],
             )
