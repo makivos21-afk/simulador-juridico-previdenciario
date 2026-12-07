@@ -1,6 +1,6 @@
 # Estado atual do projeto — 0.9.13-dev
 
-**Atualização: 07/12/2026.**
+**Atualização: 07/12/2026 — após integração do PR #41.**
 
 ## Versão publicada
 
@@ -21,21 +21,24 @@ A aprovação do CI vale para os cenários automatizados. Ainda não significa h
 - Leitura de blocos tabulares lado a lado, associação posicional/contextual de indicadores e remontagem de códigos quebrados entre linhas.
 - Preservação de indicadores desconhecidos, registros ambíguos, ausência de salário legível, origem e referência à página; não inventar valor ou categoria.
 - Auditoria de estrutura, datas, sequências, associações, remunerações ausentes/conflitantes, concomitância e indicadores conhecidos; exportação CSV/XLSX.
-- Fluxo **Analisar CNIS sem cadastro** (versão da branch em validação): converte a extração diretamente em fotografia avulsa de cálculo. Não cria cliente temporário, não copia o banco inteiro do escritório e não grava vínculos/remunerações nas tabelas de cadastro. O estudo é salvo com hash e histórico próprios.
+- Fluxo **Analisar CNIS sem cadastro** integrado pelo PR [#41](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/41): converte a extração diretamente em fotografia avulsa de cálculo. Não cria cliente temporário, não copia o banco inteiro do escritório e não grava vínculos/remunerações nas tabelas de cadastro. O estudo é salvo com hash e histórico próprios.
 - A prévia automática aceita registros com confiança ALTA ou MÉDIA quando não há bloqueio ou inconsistência impeditiva. Baixa confiança e pendências bloqueantes continuam fora dos cálculos.
 - Datas civis exibidas em **DD/MM/AAAA** nas telas e relatórios cobertos; competência mensal em **AAAA-MM**. A persistência usa ISO.
 
-### Fluxo CNIS → prévia → acerto hipotético — em validação
+### Fluxo CNIS → prévia → acerto hipotético — integrado à main; publicação Windows em andamento
 
+- PR [#41 — CNIS como origem: prévia automática, auditoria e recálculo de acertos](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/41) foi integrado à `main` em 07/12/2026.
+- Commit da integração: `1a07acc3047dcc71005fea0e1de55ae7dd0e2bd6`.
 - O CNIS é o ponto de partida; CTPS, carnês, PPP e outros documentos não são exigidos para a primeira prévia. Se nascimento/sexo não forem extraídos, o advogado informa esses dados mínimos na tela.
 - A extração alimenta uma fotografia avulsa e local. A prévia automática utiliza registros com confiança ALTA/MÉDIA e sem bloqueios conhecidos; o restante fica identificado como pendência e não é presumido.
-- O botão **Problemas do CNIS** consulta a auditoria da fotografia avulsa. O advogado pode adicionar vínculo/competência hipotética, corrigir data, categoria, grau especial, salário, competência, associação ou indicador, e marcar registros como revisados no cenário.
+- O botão **Problemas do CNIS** consulta a auditoria da fotografia avulsa. O advogado pode adicionar vínculo/competência hipotética, corrigir data, categoria, tipo de filiado, grau especial, salário, competência, associação ou indicador, revisar vínculo/remuneração e simular confirmação de carência.
 - Prova documental não é obrigatória para simular a hipótese; quando não informada, o registro recebe a situação `SEM_DOCUMENTO_ANEXADO` e texto de pendência de comprovação.
 - O recálculo utiliza todas as operações acumuladas sobre a cópia do CNIS e mostra comparação com o cálculo original: tempo, carência, vínculos, remunerações e regras com requisitos identificados.
 - Cada novo conjunto de entradas cria uma versão imutável do estudo avulso, com SHA-256 e histórico. **Voltar ao CNIS original** cria uma nova versão restaurando as entradas originais; não reescreve as versões anteriores.
 - A pessoa só é cadastrada por ação separada. A importação posterior grava o documento e os registros originais; o cenário hipotético não é promovido automaticamente a fato comprovado.
-- Testes automatizados da etapa: **554 aprovados** na execução [47830201846](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47830201846). A validação Windows deste fluxo ainda está pendente na revisão desta branch.
-- A funcionalidade está em desenvolvimento e não faz parte da Release pública `v0.9.13-dev-ca67d00` até ser integrada e empacotada.
+- Python 3.12: **556 testes aprovados**, compilação integral e dependências consistentes — [execução 47831583697](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47831583697).
+- Windows no PR: compilação, instalação, atualização sobre versão 0.4.9, execução do autoteste do EXE, preservação do banco/sentinela e desinstalação aprovadas — [execução 47831797482](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47831797482).
+- A nova Release ainda não foi publicada. O workflow da `main` está gerando e validando o instalador integrado — [execução 47833017782](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47833017782). Até sua conclusão e publicação, o instalador disponível permanece [`v0.9.13-dev-ca67d00`](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-ca67d00/SimuladorJuridicoPrevidenciarioSetup.exe).
 
 ### Planejamento e projeção
 - Análise preliminar de idade, tempo, carência e regras urbanas gerais implementadas, com requisitos e pendências.
