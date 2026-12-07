@@ -40,6 +40,31 @@ def _projection_base():
     return salary_rows, factors, minimums, ceilings
 
 
+def _projection_args():
+    salaries, factors, minimums, ceilings = _projection_base()
+    return {
+        "nascimento": "1965-01-01",
+        "sexo": "M",
+        "primeira_filiacao_confirmada": "2000-01-01",
+        "periodos_historicos": [{
+            "inicio": "2000-01-01",
+            "fim": None,
+            "categoria": "COMUM",
+            "especial_grau": None,
+            "contar": True,
+            "especial_conversao_confirmada": False,
+        }],
+        "salarios_historicos": salaries,
+        "fatores_correcao_atuais": factors,
+        "salario_minimo_historico": minimums,
+        "teto_historico": ceilings,
+        "data_referencia": "2026-12-03",
+        "salario_contribuicao_centavos": 400000,
+        "horizonte_anos": 1,
+        "modalidade": "FACULTATIVO_20",
+    }
+
+
 def test_projecao_compara_primeira_data_e_maior_rmi_sem_gravar_contribuicoes():
     salaries, factors, minimums, ceilings = _projection_base()
     result = simular_projecao(
@@ -381,13 +406,13 @@ def test_projecao_preserva_pendencia_documental_de_tempo_em_todos_os_cenarios():
 @pytest.mark.parametrize("invalid_value", ["false", "0", 0, 1, None])
 def test_projecao_rejeita_declaracao_de_enquadramento_nao_booleana(invalid_value):
     with pytest.raises(ValueError, match="declaração de enquadramento.*booleano"):
-        simular_projecao(**_projection_base(), declaracao_enquadramento=invalid_value)
+        simular_projecao(**_projection_args(), declaracao_enquadramento=invalid_value)
 
 
 @pytest.mark.parametrize("field", ["contar", "especial_conversao_confirmada"])
 @pytest.mark.parametrize("invalid_value", ["false", "0", 0, 1, None])
 def test_projecao_rejeita_flags_de_periodo_nao_booleanas(field, invalid_value):
-    args = _projection_base()
+    args = _projection_args()
     args["periodos_historicos"][0][field] = invalid_value
     with pytest.raises(ValueError, match=field):
         simular_projecao(**args)
