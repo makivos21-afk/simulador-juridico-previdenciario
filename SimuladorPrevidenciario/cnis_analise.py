@@ -471,11 +471,18 @@ def analisar_cnis(
 
         sequence = link.get("sequencia_cnis")
         link_id = link.get("id")
-        # Sem ID ou sequência única não é possível associar remunerações com
-        # segurança a este vínculo; nesses casos a rotina não inventa lacunas.
-        can_associate = link_id is not None or (
+        sequence_is_unique = (
             sequence is not None and sequence_counts.get(str(sequence)) == 1
         )
+        has_explicit_linked_salary = any(
+            link_id is not None
+            and salary.get("vinculo_id") is not None
+            and str(salary.get("vinculo_id")) == str(link_id)
+            for salary in salaries
+        )
+        # Uma sequência repetida sem IDs explícitos não permite distinguir
+        # qual vínculo recebeu cada remuneração. Não criar falsos meses faltantes.
+        can_associate = sequence_is_unique or has_explicit_linked_salary
         if not can_associate:
             continue
 
