@@ -48,12 +48,44 @@ def _sha256(value: Any) -> str:
     return hashlib.sha256(_json_canonico(value).encode("utf-8")).hexdigest()
 
 
+def _snapshot_client_id(snapshot: Mapping[str, Any]) -> int | None:
+    """Retorna o cliente associado ou None para estudos iniciados diretamente pelo CNIS."""
+    raw = snapshot.get("cliente_id")
+    if raw in (None, ""):
+        return None
+    value = int(raw)
+    if value <= 0:
+        raise ValueError("Identificador de cliente inválido no snapshot.")
+    return value
+
+
 def _hash_base(snapshot: Mapping[str, Any]) -> str:
     return _sha256({
-        "cliente_id": int(snapshot["cliente_id"]),
+        "cliente_id": _snapshot_client_id(snapshot),
         "vinculos": snapshot["vinculos"],
         "remuneracoes": snapshot["remuneracoes"],
     })
+
+
+def desvincular_snapshot_cnis(snapshot: Mapping[str, Any]) -> dict[str, Any]:
+    """Transforma uma cópia temporária em fotografia avulsa, sem cliente fictício.
+
+    Os IDs internos dos vínculos e remunerações são mantidos para que as hipóteses
+    possam apontar exatamente para os registros lidos. O vínculo com qualquer
+    cadastro é removido e a impressão digital é recalculada.
+    """
+    if not isinstance(snapshot, Mapping):
+        raise TypeError("O snapshot CNIS deve ser um objeto.")
+    result = deepcopy(dict(snapshot))
+    if not isinstance(result.get("vinculos"), list) or not isinstance(result.get("remuneracoes"), list):
+        raise ValueError("O snapshot CNIS precisa conter listas de vínculos e remunerações.")
+    result["cliente_id"] = None
+    for record in result["vinculos"] + result["remuneracoes"]:
+        if not isinstance(record, dict):
+            raise ValueError("O snapshot CNIS contém registro inválido.")
+        record["cliente_id"] = None
+    result["hash_base"] = _hash_base(result)
+    return result
 
 
 def _validar_data(value: Any, *, permitir_none: bool = False) -> str | None:
@@ -120,8 +152,9 @@ def criar_cenario_acerto(
     """Valida e congela um conjunto de hipóteses, com fundamento e prova."""
     if not isinstance(snapshot, Mapping):
         raise TypeError("O snapshot CNIS deve ser um objeto.")
-    _validar_texto_nome = _texto_obrigatorio(nome, "nome do cenário", 3)
-    responsavel = _texto_obrigatorio(responsavel, "responsável pelo cenário", 3)
+    _validar_texto_nome = _texto_obrigatorio(nome or "Cenário hipotético CNIS", "nome do cenário", 3)
+    responsavel = _texto_obrigatorio(responsavel or "Responsável não informado", "responsável pelo cenário", 3)
+    scenario_client_id = _snapshot_client_id(snapshot)
     if not isinstance(operacoes, list) or not operacoes:
         raise ValueError("Inclua ao menos uma hipótese de acerto.")
     base_hash = _hash_base(snapshot)
@@ -140,15 +173,26 @@ def criar_cenario_acerto(
         allowed_targets = {"VINCULO", "REMUNERACAO"} if expected_target == "QUALQUER" else {expected_target}
         if target not in allowed_targets:
             raise ValueError(f"A ação {action} exige alvo_tipo em {sorted(allowed_targets)}.")
+        evidence_reference = str(raw.get("documento_prova") or "").strip()
+        evidence_status = "REFERENCIA_INFORMADA" if evidence_reference else "SEM_DOCUMENTO_ANEXADO"
         op = {
             "id": f"H{index:03d}",
             "acao": action,
             "alvo_tipo": target,
             "alvo_id": raw.get("alvo_id"),
             "valor": deepcopy(raw.get("valor")),
-            "justificativa": _texto_obrigatorio(raw.get("justificativa"), "justificativa", 12),
-            "fundamento_normativo": _texto_obrigatorio(raw.get("fundamento_normativo"), "fundamento normativo", 8),
-            "documento_prova": _texto_obrigatorio(raw.get("documento_prova"), "referência da prova documental", 3),
+            "justificativa": _texto_obrigatorio(
+                raw.get("justificativa") or "Hipótese preliminar para avaliar o impacto no cálculo.",
+                "justificativa", 12,
+            ),
+            "fundamento_normativo": _texto_obrigatorio(
+                raw.get("fundamento_normativo") or "Fundamento jurídico pendente de conferência pelo advogado.",
+                "fundamento normativo", 8,
+            ),
+            "documento_prova": evidence_reference or (
+                "Não anexado nesta etapa — hipótese pendente de comprovação documental."
+            ),
+            "situacao_prova": evidence_status,
         }
         if target in {"VINCULO", "REMUNERACAO", "REGISTRO"}:
             try:
@@ -169,7 +213,7 @@ def criar_cenario_acerto(
         "descricao": str(descricao or "").strip(),
         "responsavel": responsavel,
         "criado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "cliente_id": int(snapshot["cliente_id"]),
+        "cliente_id": scenario_client_id,
         "hash_base": base_hash,
         "operacoes": normalized_ops,
     }
@@ -242,8 +286,9 @@ def aplicar_cenario_acerto(
             "O CNIS original mudou desde a criação do cenário. "
             "Atualize a base e revise as hipóteses antes de aplicar."
         )
-    if int(scenario.get("cliente_id") or 0) != int(snapshot["cliente_id"]):
-        raise ValueError("O cenário pertence a outro cadastro.")
+    if _snapshot_client_id(scenario) != _snapshot_client_id(snapshot):
+        raise ValueError("O cenário pertence a outra fotografia ou cadastro.")
+    scenario_client_id = _snapshot_client_id(snapshot)
     if scenario.get("hash_cenario") != _sha256({
         key: value for key, value in scenario.items() if key != "hash_cenario"
     }):
@@ -271,7 +316,7 @@ def aplicar_cenario_acerto(
             end = _validar_data(value.get("data_fim"), permitir_none=True)
             row = {
                 "id": next_synthetic_id,
-                "cliente_id": int(snapshot["cliente_id"]),
+                "cliente_id": scenario_client_id,
                 "categoria": str(value["categoria"]).upper(),
                 "empregador": value.get("descricao") or "Vínculo hipotético do advogado",
                 "data_inicio": start,
@@ -298,7 +343,7 @@ def aplicar_cenario_acerto(
                 raise ValueError("O vínculo informado para a remuneração hipotética não existe no cenário.")
             row = {
                 "id": next_synthetic_id,
-                "cliente_id": int(snapshot["cliente_id"]),
+                "cliente_id": scenario_client_id,
                 "vinculo_id": int(link_id) if link_id is not None else None,
                 "sequencia_cnis": None,
                 "competencia": _validar_competencia(value["competencia"]),
@@ -412,6 +457,7 @@ def aplicar_cenario_acerto(
             "justificativa": op["justificativa"],
             "fundamento_normativo": op["fundamento_normativo"],
             "documento_prova": op["documento_prova"],
+            "situacao_prova": op.get("situacao_prova") or "REFERENCIA_INFORMADA",
             "responsavel": scenario["responsavel"],
             "hipotetico": True,
         })
@@ -429,7 +475,7 @@ def aplicar_cenario_acerto(
         ]
 
     return {
-        "cliente_id": int(snapshot["cliente_id"]),
+        "cliente_id": scenario_client_id,
         "vinculos": links,
         "remuneracoes": salaries,
         "cenario": {
