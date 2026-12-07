@@ -7,7 +7,7 @@ import pytest
 
 from database import Database
 from leitor_cnis import CNISReaderError, CNISResult, Remuneracao, Segurado, Vinculo, save_to_database, _parse_remunerations
-from app import month_or_raise, money, _ui_centavos_inteiros_nao_negativos, _texto_centavos_seguro, _centavos_para_editor, _inteiro_ui_para_editor, cnis_import_preview_text, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text, iso_date_or_none, formatar_data_br
+from app import month_or_raise, money, _ui_centavos_inteiros_nao_negativos, _texto_centavos_seguro, _centavos_para_editor, _inteiro_ui_para_editor, _texto_bps_seguro, cnis_import_preview_text, codigo_marco_pbc, PBC_MARCO_OPCOES, montar_snapshot_calculo, remuneration_validation_label, cnis_ocr_status_label, build_vinculo_association_options, SEM_VINCULO_ASSOCIADO, remuneration_filter_clause, REMUNERATION_FILTERS, remuneration_review_update, cnis_validation_findings_text, iso_date_or_none, formatar_data_br
 
 
 def _cnis(sha: str = "hash-teste", arquivo: str = "extrato-teste.pdf") -> CNISResult:
@@ -1944,3 +1944,13 @@ def test_interface_formata_centavos_validos_sem_mudar_valor():
     assert _centavos_para_editor(200000) == "2.000,00"
     assert _inteiro_ui_para_editor(1100) == "11,00"
     assert _inteiro_ui_para_editor(None) == ""
+
+
+@pytest.mark.parametrize("invalid_value", [1100.5, "1100.5", True, -1, "NaN", "invalido"])
+def test_interface_nao_trunca_aliquota_em_pontos_base(invalid_value):
+    assert _texto_bps_seguro(invalid_value) == "VALOR INVÁLIDO"
+
+
+def test_interface_formata_aliquota_inteira_em_pontos_base():
+    assert _texto_bps_seguro(1100) == "11,00%"
+    assert _texto_bps_seguro(None) == "—"
