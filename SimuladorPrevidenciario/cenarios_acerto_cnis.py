@@ -173,6 +173,10 @@ def criar_cenario_acerto(
         raise ValueError("O snapshot original foi alterado; capture novamente antes de criar o cenário.")
 
     normalized_ops: list[dict[str, Any]] = []
+    original_link_ids = {int(row["id"]) for row in snapshot.get("vinculos", [])}
+    original_salary_ids = {int(row["id"]) for row in snapshot.get("remuneracoes", [])}
+    synthetic_targets: dict[int, str] = {}
+    next_synthetic_id = -1
     for index, raw in enumerate(operacoes, start=1):
         if not isinstance(raw, Mapping):
             raise TypeError(f"A hipótese {index} deve ser um objeto.")
@@ -210,11 +214,47 @@ def criar_cenario_acerto(
                 op["alvo_id"] = int(raw.get("alvo_id"))
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"A hipótese {index} precisa de um ID de registro válido.") from exc
-            if op["alvo_id"] <= 0:
-                raise ValueError("IDs de origem devem ser positivos; IDs negativos são reservados a dados hipotéticos.")
+            target_id = op["alvo_id"]
+            if target_id > 0:
+                original_ids = (
+                    original_link_ids if target == "VINCULO"
+                    else original_salary_ids if target == "REMUNERACAO"
+                    else original_link_ids | original_salary_ids
+                )
+                if target_id not in original_ids:
+                    raise ValueError(
+                        f"O ID original {target_id} não existe como {target.lower()} nesta fotografia."
+                    )
+            elif target_id < 0:
+                if synthetic_targets.get(target_id) != target:
+                    raise ValueError(
+                        "Um registro hipotético só pode ser corrigido depois de ser incluído "
+                        "no mesmo cenário e precisa ter o mesmo tipo de alvo."
+                    )
+            else:
+                raise ValueError("IDs de origem devem ser positivos; zero não identifica registro.")
         else:
             op["alvo_id"] = None
         _validar_operacao(op)
+
+        if action == "INCLUIR_REMUNERACAO_HIPOTETICA":
+            linked_id = op["valor"].get("vinculo_id")
+            if linked_id is not None:
+                if linked_id > 0 and linked_id not in original_link_ids:
+                    raise ValueError(
+                        "A remuneração hipotética aponta para um vínculo original inexistente."
+                    )
+                if linked_id < 0 and synthetic_targets.get(linked_id) != "VINCULO":
+                    raise ValueError(
+                        "A remuneração só pode ser associada a um vínculo hipotético "
+                        "incluído antes no mesmo cenário."
+                    )
+        if action == "INCLUIR_VINCULO_HIPOTETICO":
+            synthetic_targets[next_synthetic_id] = "VINCULO"
+            next_synthetic_id -= 1
+        elif action == "INCLUIR_REMUNERACAO_HIPOTETICA":
+            synthetic_targets[next_synthetic_id] = "REMUNERACAO"
+            next_synthetic_id -= 1
         normalized_ops.append(op)
 
     scenario = {
@@ -270,6 +310,11 @@ def _validar_operacao(op: Mapping[str, Any]) -> None:
         category = str(value.get("categoria") or "").strip().upper()
         if category not in CATEGORIAS_PERMITIDAS - {"BENEFICIO"}:
             raise ValueError("Categoria do vínculo hipotético não reconhecida ou não contributiva.")
+        affiliate_type = str(value.get("tipo_filiado") or "").strip().upper()
+        if affiliate_type and affiliate_type not in TIPOS_FILIADO_PERMITIDOS:
+            raise ValueError(
+                "Tipo de filiado do vínculo hipotético não reconhecido."
+            )
         start = _validar_data(value.get("data_inicio"))
         end = _validar_data(value.get("data_fim"), permitir_none=True)
         if end and end < start:
