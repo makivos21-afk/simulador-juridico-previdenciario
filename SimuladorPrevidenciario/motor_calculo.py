@@ -1192,10 +1192,16 @@ def coeficiente_ec103(tempo_dias: int, sexo: str) -> Decimal:
     Para mulheres filiadas ao RGPS, o § 5º aplica o excedente sobre 15 anos;
     para homens, o § 2º usa 20 anos.
     """
+    if isinstance(tempo_dias, bool) or not isinstance(tempo_dias, int) or tempo_dias < 0:
+        raise ValueError("Tempo de contribuição em dias deve ser um inteiro não negativo.")
+    sexo_limpo = str(sexo or "").strip().upper()
+    if sexo_limpo not in {"M", "F"}:
+        raise ValueError("Sexo deve ser M ou F para calcular o coeficiente da EC 103/2019.")
+
     anos = Decimal(tempo_dias) / DIAS_POR_ANO_RGPS
     excedente = max(
         Decimal(0),
-        anos - (Decimal(15) if sexo == "F" else Decimal(20)),
+        anos - (Decimal(15) if sexo_limpo == "F" else Decimal(20)),
     )
     return Decimal("0.60") + excedente * Decimal("0.02")
 
