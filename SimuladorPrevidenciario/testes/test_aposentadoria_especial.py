@@ -157,6 +157,10 @@ def test_filiacao_posterior_usa_leitura_adi_6309_sem_idade_minima_com_ressalva()
     assert permanent["elegivel"] is True
     assert permanent["status"] == "ELEGIVEL_PRELIMINAR_ADI_6309"
     assert result["adi_6309"]["embargos_pendentes_monitoramento"] is True
+    assert result["adi_6309"]["andamento_verificado_em"] == "2026-12-07"
+    assert result["adi_6309"]["embargos_sessao_virtual_inicio"] == "2026-12-18"
+    assert result["adi_6309"]["embargos_sessao_virtual_fim"] == "2027-02-05"
+    assert "portal.stf.jus.br" in result["adi_6309"]["fonte_oficial"]
     assert result["rmi_homologada"] is False
 
 
