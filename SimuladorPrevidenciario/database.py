@@ -28,7 +28,7 @@ import tempfile
 import zipfile
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterator, Optional, Sequence
 from dados_historicos_oficiais import seed_historico_oficial
