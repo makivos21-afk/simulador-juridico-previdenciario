@@ -1954,3 +1954,10 @@ def test_interface_nao_trunca_aliquota_em_pontos_base(invalid_value):
 def test_interface_formata_aliquota_inteira_em_pontos_base():
     assert _texto_bps_seguro(1100) == "11,00%"
     assert _texto_bps_seguro(None) == "—"
+
+
+def test_editor_nao_permite_salvar_valor_invalido_sem_substituicao():
+    invalid_placeholder = _centavos_para_editor(200000.5)
+    assert invalid_placeholder.startswith("VALOR INVÁLIDO")
+    with pytest.raises(ValueError, match="Valor monetário inválido"):
+        Database.money_to_cents(invalid_placeholder)
