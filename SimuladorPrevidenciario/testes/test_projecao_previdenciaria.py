@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from projecao_previdenciaria import simular_projecao
+from projecao_previdenciaria import projetar_aposentadoria_cliente, simular_projecao
 
 
 def _month_sequence(start_year: int, start_month: int, end_year: int, end_month: int):
@@ -452,3 +452,59 @@ def test_projecao_rejeita_flags_de_pendencia_nao_booleanas(field, invalid_value)
     args[field] = invalid_value
     with pytest.raises(ValueError, match="booleano"):
         simular_projecao(**args)
+
+
+@pytest.mark.parametrize("invalid_client_id", [True, 0, -1, 1.5, "1", None])
+def test_wrapper_projecao_rejeita_id_de_cliente_invalido_antes_de_acessar_banco(invalid_client_id):
+    with pytest.raises(ValueError, match="ID do cliente.*inteiro positivo"):
+        projetar_aposentadoria_cliente(
+            None,
+            invalid_client_id,
+            salario_contribuicao_centavos=400000,
+            horizonte_anos=1,
+        )
+
+
+@pytest.mark.parametrize("invalid_horizon", [True, 1.5, "5", 0, 51])
+def test_wrapper_projecao_rejeita_horizonte_invalido_antes_de_acessar_banco(invalid_horizon):
+    with pytest.raises(ValueError, match="Horizonte"):
+        projetar_aposentadoria_cliente(
+            None,
+            1,
+            salario_contribuicao_centavos=400000,
+            horizonte_anos=invalid_horizon,
+        )
+
+
+@pytest.mark.parametrize("invalid_salary", [True, 400000.5, "400000.5", 0, -1, "NaN"])
+def test_wrapper_projecao_rejeita_salario_inicial_invalido_sem_truncar(invalid_salary):
+    with pytest.raises(ValueError, match="inteiro positivo em centavos"):
+        projetar_aposentadoria_cliente(
+            None,
+            1,
+            salario_contribuicao_centavos=invalid_salary,
+            horizonte_anos=1,
+        )
+
+
+@pytest.mark.parametrize("invalid_declaration", ["false", "0", 0, 1, None])
+def test_wrapper_projecao_rejeita_declaracao_nao_booleana_antes_de_acessar_banco(invalid_declaration):
+    with pytest.raises(ValueError, match="declaração de enquadramento.*booleano"):
+        projetar_aposentadoria_cliente(
+            None,
+            1,
+            salario_contribuicao_centavos=400000,
+            horizonte_anos=1,
+            declaracao_enquadramento=invalid_declaration,
+        )
+
+
+def test_wrapper_projecao_rejeita_data_de_referencia_nao_canonica():
+    with pytest.raises(ValueError, match="Data de referência inválida"):
+        projetar_aposentadoria_cliente(
+            None,
+            1,
+            salario_contribuicao_centavos=400000,
+            horizonte_anos=1,
+            data_referencia="03/12/2026",
+        )
