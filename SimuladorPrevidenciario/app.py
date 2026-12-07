@@ -24,6 +24,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Optional
+from types import SimpleNamespace
 
 from database import Database, SCHEMA_VERSION
 from leitor_cnis import CNISReaderError, read_cnis, save_to_database, montar_dados_pre_cadastro, montar_snapshot_calculo_cnis
@@ -1861,8 +1862,10 @@ class PrevidenciarioApp:
             pending = getattr(self, "pending_cnis_registration", None)
             if pending:
                 active_result = pending.get("hypothetical_calculation") or pending.get("calculation") or {}
-                findings = list(active_result.get("auditoria_cnis") or [])
-                self._show_cnis_audit_window(findings)
+                active_snapshot = pending.get("hypothetical_snapshot") or pending.get("snapshot_cnis") or {}
+                self._show_cnis_analysis_workspace(
+                    pending["result"], active_result, active_snapshot
+                )
                 return
             messagebox.showwarning(
                 "Selecione um cliente ou analise um CNIS",
@@ -1871,11 +1874,80 @@ class PrevidenciarioApp:
             )
             return
         try:
-            findings = auditar_cnis_cliente(self.db, int(self.selected_client_id))
-        except (ValueError, LookupError, sqlite3.Error) as exc:
-            messagebox.showerror("Falha na auditoria do CNIS", str(exc), parent=self.root)
-            return
-        self._show_cnis_audit_window(findings)
+            self._show_selected_client_cnis_analysis(int(self.selected_client_id))
+        except (ValueError, LookupError, sqlite3.Error, TypeError) as exc:
+            messagebox.showerror(
+                "Falha ao montar análise do CNIS",
+                f"Não foi possível montar o painel com os dados cadastrados.\\n\\n{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+        except Exception as exc:
+            messagebox.showerror(
+                "Erro inesperado na análise do CNIS",
+                f"{type(exc).__name__}: {exc}",
+                parent=self.root,
+            )
+
+    def _show_selected_client_cnis_analysis(self, client_id: int) -> None:
+        """Abre o mesmo painel operacional para CNIS já importado no cadastro."""
+        client = self.db.get_client(int(client_id))
+        if not client:
+            raise LookupError("Cliente não encontrado.")
+
+        with self.db.connection() as conn:
+            links = [
+                dict(row) for row in conn.execute(
+                    "SELECT * FROM vinculos WHERE cliente_id=? ORDER BY data_inicio, id",
+                    (int(client_id),),
+                ).fetchall()
+            ]
+            salaries = [
+                dict(row) for row in conn.execute(
+                    "SELECT * FROM remuneracoes WHERE cliente_id=? ORDER BY competencia, id",
+                    (int(client_id),),
+                ).fetchall()
+            ]
+
+        findings = auditar_cnis_cliente(self.db, int(client_id))
+        reference_date = str(client.get("der") or date.today().isoformat())
+        try:
+            calculation = analisar_cliente(
+                self.db, int(client_id), data_referencia=reference_date
+            )
+        except (ValueError, LookupError, TypeError) as exc:
+            calculation = {
+                "data_referencia": reference_date,
+                "tempo_dias": None,
+                "tempo_anos_decimal": "não calculado",
+                "carencia_meses": None,
+                "avisos": [
+                    "Prévia de tempo/carência não executada: "
+                    f"{type(exc).__name__}: {exc}. Complete os dados pessoais mínimos."
+                ],
+            }
+        calculation["auditoria_cnis"] = findings
+        snapshot = {
+            "cliente_id": int(client_id),
+            "vinculos": links,
+            "remuneracoes": salaries,
+            "origem_extracao": "CNIS_CADASTRO_EXISTENTE",
+        }
+        insured = SimpleNamespace(
+            nome=client.get("nome"),
+            cpf=client.get("cpf"),
+            nit=client.get("nit_pis_pasep"),
+            data_nascimento=client.get("data_nascimento"),
+            sexo=client.get("sexo"),
+            nome_mae=client.get("nome_mae"),
+        )
+        parsed = SimpleNamespace(
+            arquivo="CNIS já importado no cadastro",
+            paginas=0,
+            segurado=insured,
+        )
+        self._show_cnis_analysis_workspace(
+            parsed, calculation, snapshot, cadastro_cliente_id=int(client_id)
+        )
 
     def _export_cnis_audit_csv(
         self,
@@ -6332,6 +6404,8 @@ class PrevidenciarioApp:
         parsed: Any,
         calculation: dict[str, Any],
         snapshot_cnis: dict[str, Any],
+        *,
+        cadastro_cliente_id: int | None = None,
     ) -> None:
         """Abre o painel operacional do CNIS com dados, indicadores e salários."""
         minimums: dict[str, int] = {}
@@ -6391,7 +6465,11 @@ class PrevidenciarioApp:
                 f"Arquivo: {Path(parsed.arquivo).name}  •  "
                 f"{parsed.paginas} página(s)  •  "
                 f"Data-base: {formatar_data_br(calculation.get('data_referencia'))}  •  "
-                f"Estudo avulso #{getattr(self, 'pending_cnis_registration', {}).get('study_id', '—')}"
+                (
+                    f"Cliente cadastrado #{cadastro_cliente_id}"
+                    if cadastro_cliente_id is not None
+                    else f"Estudo avulso #{getattr(self, 'pending_cnis_registration', {}).get('study_id', '—')}"
+                )
             ),
             bg=BG, fg=MUTED, font=("Segoe UI", 9),
         ).pack(anchor="w", pady=(3, 0))
@@ -6721,15 +6799,24 @@ class PrevidenciarioApp:
         )
         below_actions = tk.Frame(below_tab, bg=BG)
         below_actions.pack(fill="x", padx=8, pady=(0, 8))
-        ttk.Button(
-            below_actions,
-            text="Abrir correções hipotéticas do CNIS",
-            command=lambda: (window.destroy(), self._simulate_pre_registration_cnis_correction()),
-        ).pack(side="left")
+        if cadastro_cliente_id is None:
+            ttk.Button(
+                below_actions,
+                text="Abrir correções hipotéticas do CNIS",
+                command=lambda: (window.destroy(), self._simulate_pre_registration_cnis_correction()),
+            ).pack(side="left")
+            correction_note = (
+                "As correções são cenários: não alteram o PDF original nem registram pagamento."
+            )
+        else:
+            correction_note = (
+                "Este painel consulta o cadastro sem alterá-lo. Para gravar uma correção real, "
+                "use os editores do vínculo/remuneração; a hipótese avulsa não é promovida automaticamente."
+            )
         tk.Label(
             below_actions,
-            text="As correções são cenários: não alteram o PDF original nem registram pagamento.",
-            bg=BG, fg=MUTED, font=("Segoe UI", 8),
+            text=correction_note,
+            bg=BG, fg=MUTED, font=("Segoe UI", 8), wraplength=1050, justify="left",
         ).pack(side="left", padx=10)
 
         finding_rows = analysis["achados"]
