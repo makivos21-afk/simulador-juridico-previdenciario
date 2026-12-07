@@ -421,7 +421,7 @@ def test_projecao_rejeita_flags_de_periodo_nao_booleanas(field, invalid_value):
 @pytest.mark.parametrize("field", ["descartar", "valido", "carencia_confirmada"])
 @pytest.mark.parametrize("invalid_value", ["false", "0", 0, 1, None])
 def test_projecao_rejeita_flags_de_salario_nao_booleanas(field, invalid_value):
-    args = _projection_base()
+    args = _projection_args()
     args["salarios_historicos"][0][field] = invalid_value
     with pytest.raises(ValueError, match=field):
         simular_projecao(**args)
@@ -430,7 +430,7 @@ def test_projecao_rejeita_flags_de_salario_nao_booleanas(field, invalid_value):
 @pytest.mark.parametrize("field", ["salario_minimo_historico", "teto_historico"])
 @pytest.mark.parametrize("invalid_value", [True, 100.5, "100.5", 0, -1, "NaN"])
 def test_projecao_rejeita_tabelas_monetarias_invalidas(field, invalid_value):
-    args = _projection_base()
+    args = _projection_args()
     competence = "2026-11"
     args[field][competence] = invalid_value
     with pytest.raises(ValueError, match="inteiro positivo em centavos"):
@@ -439,7 +439,7 @@ def test_projecao_rejeita_tabelas_monetarias_invalidas(field, invalid_value):
 
 @pytest.mark.parametrize("invalid_salary", [True, 100.5, "100.5", 0, -1, "NaN"])
 def test_projecao_rejeita_salario_historico_invalido(invalid_salary):
-    args = _projection_base()
+    args = _projection_args()
     args["salarios_historicos"][0]["valor_centavos"] = invalid_salary
     with pytest.raises(ValueError, match="inteiro positivo em centavos"):
         simular_projecao(**args)
@@ -448,7 +448,7 @@ def test_projecao_rejeita_salario_historico_invalido(invalid_salary):
 @pytest.mark.parametrize("field", ["carencia_tem_pendencias", "tempo_tem_pendencias_documentais"])
 @pytest.mark.parametrize("invalid_value", ["false", "0", 0, 1, None])
 def test_projecao_rejeita_flags_de_pendencia_nao_booleanas(field, invalid_value):
-    args = _projection_base()
+    args = _projection_args()
     args[field] = invalid_value
     with pytest.raises(ValueError, match="booleano"):
         simular_projecao(**args)
