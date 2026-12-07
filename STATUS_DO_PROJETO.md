@@ -1,15 +1,15 @@
 # Estado atual do projeto — 0.9.13-dev
 
-**Atualização: 07/12/2026 — PRs #43 a #52 integrados; 762 testes automatizados aprovados; Release Windows `v0.9.13-dev-70ff8be` publicada e testada.**
+**Atualização: 07/12/2026 — PR #55 integrado; 818 testes automatizados aprovados; Release Windows `v0.9.13-dev-1af5521` publicada e testada.**
 
 ## Versão publicada
 
-- Release mais recente: [v0.9.13-dev-70ff8be](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-70ff8be), publicada em 07/12/2026.
-- Commit empacotado: `70ff8be4e8e1eb94834f0ce019092b1363fed91e` (inclui PR #52 e todas as auditorias integradas até #52).
-- Instalador Windows: [baixar SimuladorJuridicoPrevidenciarioSetup.exe](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-70ff8be/SimuladorJuridicoPrevidenciarioSetup.exe).
-- Tamanho do EXE: 169.021.770 bytes; SHA-256: `99999c0da542264dea8105e763f2ca8aa1a176e032292683190a0c26fba3c449`.
-- Testes Python 3.12 do commit empacotado: **762 aprovados** na execução [47865435336](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47865435336).
-- Windows: compilação, instalação, atualização sobre a versão 0.4.9, verificação do registro e atalhos, smoke test, preservação do SQLite fictício e desinstalação aprovados na execução [47865435323](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47865435323).
+- Release mais recente: [v0.9.13-dev-1af5521](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/tag/v0.9.13-dev-1af5521), publicada em 07/12/2026.
+- Commit empacotado: `1af5521d017e207c65bcf0963825090c60a9ad11` (inclui o painel operacional do CNIS, PR #55).
+- Instalador Windows: [baixar SimuladorJuridicoPrevidenciarioSetup.exe](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-1af5521/SimuladorJuridicoPrevidenciarioSetup.exe).
+- Tamanho do EXE: 169.014.999 bytes; SHA-256: `99999c0da542264dea8105e763f2ca8aa1a176e032292683190a0c26fba3c449`.
+- Testes Python 3.12 do commit empacotado: **818 aprovados** na execução [47931042523](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47931042523).
+- Windows: compilação, instalação, atualização sobre a versão 0.4.9, verificação do registro e atalhos, smoke test, preservação do SQLite fictício e desinstalação aprovados na execução [47931042173](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47931042173).
 - A interface agora mostra `VALOR INVÁLIDO` em vez de truncar remunerações e alíquotas corrompidas; o editor exige substituição explícita e a simulação de complementação é bloqueada até correção.
 
 A aprovação do CI vale para os cenários automatizados. Ainda não significa homologação jurídica/matemática de todas as regras nem teste visual manual completo em diferentes computadores Windows.
@@ -40,6 +40,16 @@ A aprovação do CI vale para os cenários automatizados. Ainda não significa h
 - Python 3.12: **556 testes aprovados**, compilação integral e dependências consistentes — [execução 47831583697](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47831583697).
 - Windows no PR: compilação, instalação, atualização sobre versão 0.4.9, execução do autoteste do EXE, preservação do banco/sentinela e desinstalação aprovadas — [execução 47831797482](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47831797482).
 - A nova Release ainda não foi publicada. O workflow da `main` está gerando e validando o instalador integrado — [execução 47833017782](https://github.com/makivos21-afk/simulador-juridico-previdenciario/actions/runs/47833017782). Até sua conclusão e publicação, o instalador disponível permanece [`v0.9.13-dev-ca67d00`](https://github.com/makivos21-afk/simulador-juridico-previdenciario/releases/download/v0.9.13-dev-ca67d00/SimuladorJuridicoPrevidenciarioSetup.exe).
+
+### Painel operacional do CNIS — PR #55
+
+- O painel abre após a prévia avulsa e também pode ser consultado para cliente já cadastrado.
+- Exibe identificação e origem, resumo preliminar de tempo/carência, vínculos, remunerações, indicadores e pendências; permite consultar significado, efeito, severidade e providência de cada indicador catalogado.
+- Distingue salário ausente de valor inválido; consolida remunerações concomitantes por competência e compara com o salário mínimo histórico oficial.
+- A área de mínimo/regularização passa a ser a primeira aba exibida e usa situação legível e orientação prática, preservando também o código interno para auditoria.
+- A estimativa principal não inclui juros/multa, não emite guia e não otimiza excedentes ou agrupamentos anuais. CI exige confirmação de plano; MEI, facultativo e planos simplificados seguem procedimentos específicos. Conflitos e salários ausentes bloqueiam estimativas indevidas.
+- Edição de vínculos/remunerações do cadastro gera histórico antes/depois; no painel de cliente cadastrado, o botão do rodapé apenas atualiza a análise, em vez de abrir o fluxo de correções avulsas.
+- PR #55: [painel operacional de análise do CNIS](https://github.com/makivos21-afk/simulador-juridico-previdenciario/pull/55). CI: **818 testes aprovados** e instalador Windows validado.
 
 ### Planejamento e projeção
 - Análise preliminar de idade, tempo, carência e regras urbanas gerais implementadas, com requisitos e pendências.
