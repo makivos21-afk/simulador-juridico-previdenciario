@@ -1805,10 +1805,8 @@ class PrevidenciarioApp:
         if not self.selected_client_id:
             pending = getattr(self, "pending_cnis_registration", None)
             if pending:
-                findings = list(
-                    pending.get("calculation", {}).get("auditoria_cnis")
-                    or []
-                )
+                active_result = pending.get("hypothetical_calculation") or pending.get("calculation") or {}
+                findings = list(active_result.get("auditoria_cnis") or [])
                 self._show_cnis_audit_window(findings)
                 return
             messagebox.showwarning(
@@ -3669,11 +3667,15 @@ class PrevidenciarioApp:
         ttk.Button(toolbar, text="Problemas do CNIS", command=self._audit_selected_client_cnis).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Simular acerto CNIS e recalcular", command=self._simulate_cnis_correction).pack(side="left", padx=(8, 0))
         pending_preview = getattr(self, "pending_cnis_registration", None)
-        if pending_preview and pending_preview.get("correction_operations"):
-            ttk.Button(
-                toolbar, text="Voltar ao CNIS original",
+        self.cnis_reset_pending_button = None
+        if pending_preview:
+            self.cnis_reset_pending_button = ttk.Button(
+                toolbar,
+                text="Voltar ao CNIS original",
                 command=self._reset_pre_registration_cnis_corrections,
-            ).pack(side="left", padx=(8, 0))
+                state="normal" if pending_preview.get("correction_operations") else "disabled",
+            )
+            self.cnis_reset_pending_button.pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Salvar versão", command=self._save_calculation_snapshot).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Histórico", command=self._show_calculation_history).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text="Exportar relatório PDF", command=self._export_report_pdf).pack(side="left", padx=(8, 0))
@@ -4888,6 +4890,8 @@ class PrevidenciarioApp:
         pending["hypothetical_calculation"] = hypothetical_result
         pending["study_snapshot"] = deepcopy(hypothetical_snapshot)
         pending["study_snapshot_sha256"] = new_hash
+        if getattr(self, "cnis_reset_pending_button", None):
+            self.cnis_reset_pending_button.configure(state="normal")
         extra = list(pending.get("warnings") or [])
         extra.extend(hypothetical_result.get("avisos") or [])
         extra.append(
