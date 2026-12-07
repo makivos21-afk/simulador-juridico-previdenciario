@@ -2219,10 +2219,15 @@ class PrevidenciarioApp:
             row = conn.execute("SELECT * FROM vinculos WHERE id=? AND cliente_id=?", (record_id, self.selected_client_id)).fetchone()
         return dict(row) if row else None
 
-    def _edit_selected_vinculo(self) -> None:
-        row = self._selected_vinculo()
+    def _edit_selected_vinculo(
+        self,
+        row_override: Optional[dict[str, Any]] = None,
+        *,
+        refresh: bool = True,
+    ) -> bool:
+        row = row_override or self._selected_vinculo()
         if not row:
-            return
+            return False
         fields = [
             {"key": "categoria", "label": "Categoria", "type": "combo", "values": ["COMUM", "ESPECIAL", "RURAL", "BENEFICIO", "RECOLHIMENTO", "NAO_CLASSIFICADO"]},
             {"key": "empregador", "label": "Empregador / origem"},
@@ -2256,7 +2261,7 @@ class PrevidenciarioApp:
         dialog = FormDialog(self.root, "Revisar vínculo", fields, initial)
         self.root.wait_window(dialog)
         if not dialog.result:
-            return
+            return False
         data = dialog.result
         try:
             start = iso_date_or_none(str(data.get("data_inicio", "")), "data início", required=True)
@@ -2300,9 +2305,12 @@ class PrevidenciarioApp:
                 "atualizado_em": Database._now(),
             }
             self._update_audited("vinculos", int(row["id"]), update)
-            self._refresh_vinculos()
+            if refresh:
+                self._refresh_vinculos()
+            return True
         except (ValueError, sqlite3.Error) as exc:
             messagebox.showerror("Revisão não salva", str(exc), parent=self.root)
+            return False
 
     def _update_audited(self, table: str, record_id: int, update: dict[str, Any]) -> None:
         if table not in {"vinculos", "remuneracoes"}:
@@ -2827,10 +2835,15 @@ class PrevidenciarioApp:
         except (ValueError, sqlite3.Error) as exc:
             messagebox.showerror("Competência não salva", str(exc), parent=self.root)
 
-    def _edit_remuneracao(self) -> None:
-        row = self._selected_remuneracao()
+    def _edit_remuneracao(
+        self,
+        row_override: Optional[dict[str, Any]] = None,
+        *,
+        refresh: bool = True,
+    ) -> bool:
+        row = row_override or self._selected_remuneracao()
         if not row:
-            return
+            return False
         initial = dict(row)
         initial["valor_contribuicao"] = (
             "" if row.get("valor_contribuicao_centavos") is None
@@ -2844,7 +2857,7 @@ class PrevidenciarioApp:
         initial["descartar"] = bool(row["descartar"])
         dialog = self._remuneracao_dialog(initial)
         if not dialog:
-            return
+            return False
         data = dialog
         try:
             comp = month_or_raise(str(data.get("competencia", "")))
@@ -2874,9 +2887,12 @@ class PrevidenciarioApp:
                 "atualizado_em": Database._now(),
             }
             self._update_audited("remuneracoes", int(row["id"]), update)
-            self._refresh_remuneracoes()
+            if refresh:
+                self._refresh_remuneracoes()
+            return True
         except (ValueError, sqlite3.Error) as exc:
             messagebox.showerror("Competência não atualizada", str(exc), parent=self.root)
+            return False
 
     def _toggle_remuneracao(self) -> None:
         row = self._selected_remuneracao()
