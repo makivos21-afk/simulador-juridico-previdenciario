@@ -25,6 +25,7 @@ CATEGORIAS_CI = {
 CATEGORIAS_FORA_AJUSTE_EC103 = {
     "CONTRIBUINTE_INDIVIDUAL_11",
     "FACULTATIVO",
+    "FACULTATIVO_20",
     "FACULTATIVO_5",
     "FACULTATIVO_11",
     "FACULTATIVO_BAIXA_RENDA",
@@ -271,8 +272,8 @@ def analisar_cnis(
             "contribuicao_cents_validada": paid,
             "empregador": (link or {}).get("empregador") or "Vínculo não associado",
             "categoria": (
-                (link or {}).get("tipo_filiado")
-                or row.get("categoria_contribuicao")
+                row.get("categoria_contribuicao")
+                or (link or {}).get("tipo_filiado")
                 or "NÃO IDENTIFICADA"
             ),
             "indicadores_lista": codes,
@@ -351,7 +352,7 @@ def analisar_cnis(
                 matches = links_by_sequence.get(str(row.get("sequencia_cnis")), [])
                 if len(matches) == 1:
                     link = matches[0]
-            category = _category((link or {}).get("tipo_filiado") or row.get("categoria_contribuicao"))
+            category = _category(row.get("categoria_contribuicao") or (link or {}).get("tipo_filiado"))
             if category:
                 categories.add(category)
             employers.add(str((link or {}).get("empregador") or "Vínculo não associado"))
