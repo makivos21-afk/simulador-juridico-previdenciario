@@ -1748,8 +1748,16 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
             salary_totals_by_month.get(salary.competencia, 0)
             + int(salary.valor_centavos)
         )
+    # A presença da competência no dicionário não comprova que o piso
+    # histórico é válido. Não usar int() aqui: ele trunca frações e aceita
+    # booleanos, podendo liberar média/RMI com base oficial inválida.
+    minimums_validated = {
+        competence: _positive_integer_value(value)
+        for competence, value in minimo.items()
+    }
     minimum_data_complete = all(
-        competence < "2019-11" or competence in minimo
+        competence < "2019-11"
+        or minimums_validated.get(competence) is not None
         for competence in salary_totals_by_month
     )
     minimum_adjustments_pending = sorted(
@@ -1757,8 +1765,8 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
         for competence, total in salary_totals_by_month.items()
         if competence >= "2019-11"
         and (
-            competence not in minimo
-            or total < int(minimo[competence])
+            minimums_validated.get(competence) is None
+            or total < minimums_validated[competence]
         )
     )
     correction_complete = (
@@ -1785,7 +1793,7 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
     missing_minimum = sorted({
         s.competencia for s in salarios
         if s.valido and not s.descartar and "2019-11" <= s.competencia <= pbc_end[:7]
-        and s.competencia not in minimo
+        and minimums_validated.get(s.competencia) is None
     })
     out: list[ResultadoRegra] = []
 
@@ -1841,12 +1849,12 @@ def avaliar_regras(segurado: Segurado, periodos: list[Periodo], salarios: list[S
             )
         if missing_minimum:
             observations.append(
-                "Carência conservadora: falta tabela de salário mínimo para competências posteriores a 10/2019, "
+                "Carência conservadora: tabela de salário mínimo ausente ou inválida para competências posteriores a 10/2019, "
                 "incluindo " + ", ".join(missing_minimum[:6]) + ("…" if len(missing_minimum) > 6 else ".")
             )
         if minimum_adjustments_pending:
             observations.append(
-                "Média/RMI bloqueadas: há competências posteriores a 10/2019 sem salário mínimo de referência "
+                "Média/RMI bloqueadas: há competências posteriores a 10/2019 sem salário mínimo válido de referência "
                 "ou com soma de salários concomitantes abaixo do mínimo. Analise complementação, agrupamento "
                 "ou utilização, sem presumir ajuste automático: "
                 + ", ".join(minimum_adjustments_pending[:8])
