@@ -362,3 +362,60 @@ def test_nao_cria_lacunas_quando_sequencia_repetida_impede_associacao():
     result = analisar_cnis([first, second], [salary], {"2020-01": 104500})
 
     assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
+
+
+def test_identifica_lacuna_em_vinculo_ativo_ate_ultimo_mes_completo():
+    link = _link()
+    link["data_fim"] = None
+    result = analisar_cnis(
+        [link],
+        [_salary("2020-01", 150000)],
+        {"2020-01": 104500},
+        data_referencia="2020-03-15",
+    )
+
+    gaps = [
+        row for row in result["abaixo_minimo"]
+        if row["status"] == "SEM_LANCAMENTO_NO_VINCULO_ATIVO"
+    ]
+    assert [row["competencia"] for row in gaps] == ["2020-02"]
+    assert gaps[0]["diferenca_base_centavos"] is None
+    assert gaps[0]["complementacao_estimada_centavos"] is None
+    assert "último mês completo (02/2020)" in gaps[0]["explicacao"]
+    assert "atualização do CNIS" in gaps[0]["explicacao"]
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 1
+
+
+def test_nao_gera_lacunas_em_vinculo_ativo_sem_data_referencia():
+    link = _link()
+    link["data_fim"] = None
+    result = analisar_cnis([link], [], {})
+
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
+
+
+def test_vinculo_ativo_nao_sinaliza_a_competencia_corrente_incompleta():
+    link = _link()
+    link["data_inicio"] = "2020-03-01"
+    link["data_fim"] = None
+    result = analisar_cnis(
+        [link],
+        [],
+        {},
+        data_referencia="2020-03-15",
+    )
+
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
+
+
+def test_data_referencia_invalida_nao_gera_lacunas_para_vinculo_ativo():
+    link = _link()
+    link["data_fim"] = None
+    result = analisar_cnis(
+        [link],
+        [],
+        {},
+        data_referencia="15/03/2020",
+    )
+
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
