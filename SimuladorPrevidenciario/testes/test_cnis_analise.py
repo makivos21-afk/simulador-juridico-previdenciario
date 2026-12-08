@@ -1,7 +1,7 @@
 from cnis_analise import analisar_cnis
 
 
-def _link(link_id=1, category="EMPREGADO", employer="Empresa A"):
+def _link(link_id=1, category="EMPREGADO", employer="Empresa A", **extra):
     return {
         "id": link_id,
         "sequencia_cnis": link_id,
@@ -11,6 +11,7 @@ def _link(link_id=1, category="EMPREGADO", employer="Empresa A"):
         "data_fim": None,
         "indicador_cnis": None,
         "observacoes": "{}",
+        **extra,
     }
 
 
