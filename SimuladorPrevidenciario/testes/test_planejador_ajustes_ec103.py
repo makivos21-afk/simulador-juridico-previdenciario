@@ -216,3 +216,15 @@ def test_nao_reutiliza_competencia_com_ajuste_ec103_ja_processado(indicator):
     assert len(year["competencias_bloqueadas"]) == 1
     assert year["competencias_bloqueadas"][0]["competencia"] == "2020-01"
     assert "ajuste processado" in year["competencias_bloqueadas"][0]["motivo"]
+
+
+def test_sinaliza_limite_tecnico_quando_ha_mais_de_12_competencias_para_agrupamento():
+    competencies = [
+        _item(f"2020-{month:02d}", 50000)
+        for month in range(1, 14)
+    ]
+    result = planejar_ajustes_ec103(competencies)
+
+    year = result["anos"][0]
+    assert year["agrupamentos_exatos"] == []
+    assert year["agrupamento_nao_calculado_por_limite"] is True
