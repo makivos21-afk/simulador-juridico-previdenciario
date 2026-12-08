@@ -387,8 +387,11 @@ def analisar_cnis(
         paid_total = sum(_centavos(row.get("valor_contribuicao_centavos")) or 0 for row in included)
         categories: set[str] = set()
         plans: set[str] = set()
+        indicators: set[str] = set()
         employers: set[str] = set()
         sequences: set[str] = set()
+        for row in month_rows:
+            indicators.update(_indicators(row))
         for row in included:
             link = links_by_id.get(str(row.get("vinculo_id"))) if row.get("vinculo_id") is not None else None
             if link is None and row.get("sequencia_cnis") is not None:
@@ -476,6 +479,7 @@ def analisar_cnis(
             "explicacao": explanation,
             "categorias": sorted(categories),
             "planos_contribuicao": sorted(plans),
+            "indicadores_cnis": sorted(indicators),
             "quantidade_salarios_13_salario": len(thirteenth_rows),
             "decimo_terceiro_exclusivo": bool(thirteenth_rows and not monthly_rows),
             "empregadores": sorted(employers),
