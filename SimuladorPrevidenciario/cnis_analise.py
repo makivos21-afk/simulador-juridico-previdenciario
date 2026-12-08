@@ -113,10 +113,10 @@ def _is_thirteenth_salary(row: dict[str, Any]) -> bool:
     ]
     text_value = " ".join(str(value or "") for value in candidates).upper()
     return bool(re.search(
-        r"(?:\\b13\\s*(?:º|O)?\\s*SAL(?:A|Á)RIO\\b|"
-        r"\\bD[IÍ]CIMO\\s+TERCEIRO\\b|"
-        r"\\bGRATIFICA[CÇ][AÃ]O\\s+NATALINA\\b|"
-        r"\\b13TH\\s+SALARY\\b)",
+        r"(?:\b13\s*(?:º|O)?\s*SAL(?:A|Á)RIO\b|"
+        r"\bD[IÍ]CIMO\s+TERCEIRO\b|"
+        r"\bGRATIFICA[CÇ][AÃ]O\s+NATALINA\b|"
+        r"\b13TH\s+SALARY\b)",
         text_value,
         re.IGNORECASE,
     ))
