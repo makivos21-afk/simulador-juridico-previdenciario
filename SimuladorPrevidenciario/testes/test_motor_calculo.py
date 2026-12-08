@@ -1652,3 +1652,67 @@ def test_avaliar_regras_rejeita_teto_beneficio_invalido(invalid_value):
             piso_beneficio_centavos=103900,
             teto_beneficio_centavos=invalid_value,
         )
+
+
+@pytest.mark.parametrize(
+    "invalid_minimum",
+    [103900.5, "103900.5", True, "NaN", "Infinity", "invalido", 0, -1],
+)
+def test_avaliar_regras_bloqueia_media_quando_salario_minimo_historico_e_invalido(invalid_minimum):
+    pessoa = Segurado("1960-01-01", "M", "2000-01-01")
+    periodos = [Periodo("2020-01-01", "2020-01-31")]
+    salarios = [
+        Salario(
+            "2020-01",
+            103901,
+            indice_correcao=Decimal("1.10"),
+            tipo_filiado="EMPREGADO",
+            inicio_vinculo="2020-01-01",
+        )
+    ]
+
+    resultados = avaliar_regras(
+        pessoa,
+        periodos,
+        salarios,
+        "2020-02-01",
+        salario_minimo_por_competencia={"2020-01": invalid_minimum},
+        teto_por_competencia={"2020-01": 500000},
+    )
+
+    assert resultados
+    assert all(item.media_centavos is None for item in resultados)
+    assert all(item.rmi_centavos is None for item in resultados)
+    assert all(
+        any(
+            "salário mínimo válido" in observacao.casefold()
+            or "salário mínimo oficial" in observacao.casefold()
+            for observacao in item.observacoes
+        )
+        for item in resultados
+    )
+
+
+def test_avaliar_regras_aceita_salario_minimo_historico_inteiro_em_centavos():
+    pessoa = Segurado("1960-01-01", "M", "2000-01-01")
+    periodos = [Periodo("2020-01-01", "2020-01-31")]
+    salarios = [
+        Salario(
+            "2020-01",
+            150000,
+            indice_correcao=Decimal("1.10"),
+            tipo_filiado="EMPREGADO",
+            inicio_vinculo="2020-01-01",
+        )
+    ]
+
+    resultados = avaliar_regras(
+        pessoa,
+        periodos,
+        salarios,
+        "2020-02-01",
+        salario_minimo_por_competencia={"2020-01": "103900"},
+        teto_por_competencia={"2020-01": 500000},
+    )
+
+    assert any(item.media_centavos is not None for item in resultados)
