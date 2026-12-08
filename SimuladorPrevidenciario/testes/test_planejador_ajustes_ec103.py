@@ -238,3 +238,33 @@ def test_bloqueia_entradas_duplicadas_da_mesma_competencia_antes_de_agrupar():
         "2020-01" not in group["competencias_origem"]
         for group in year["agrupamentos_exatos"]
     )
+
+def test_planejador_aceita_ci_prestador_quando_categoria_e_plano_estao_confirmados():
+    profile = "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA"
+    result = planejar_ajustes_ec103([
+        _item("2021-01", 120000, categories=[profile], plans=[profile]),
+        _item("2021-02", 50000, categories=[profile], plans=[profile]),
+    ])
+
+    year = result["anos"][0]
+    assert year["total_excedentes_disponiveis_centavos"] == 20000
+    assert len(year["uso_excedentes"]["transferencias"]) == 1
+    assert year["uso_excedentes"]["transferencias"][0]["valor_transferido_centavos"] == 20000
+    assert year["competencias_bloqueadas"] == []
+
+
+def test_planejador_bloqueia_ci_prestador_sem_confirmacao_do_plano():
+    profile = "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA"
+    result = planejar_ajustes_ec103([
+        _item("2021-01", 120000, categories=[profile]),
+        _item("2021-02", 50000, categories=[profile]),
+    ])
+
+    year = result["anos"][0]
+    assert year["uso_excedentes"]["transferencias"] == []
+    assert len(year["competencias_bloqueadas"]) == 2
+    assert all(
+        "sem confirmação do plano normal de 20%" in item["motivo"]
+        for item in year["competencias_bloqueadas"]
+    )
+
