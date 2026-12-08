@@ -234,9 +234,23 @@ def planejar_ajustes_ec103(competencias: list[dict[str, Any]]) -> dict[str, Any]
     for year, raw_items in sorted(annual.items()):
         normalized = []
         blocked = []
+        competence_counts: dict[str, int] = {}
+        for item in raw_items:
+            competence = str(item.get("competencia") or "")
+            competence_counts[competence] = competence_counts.get(competence, 0) + 1
+
         for item in sorted(raw_items, key=lambda row: str(row.get("competencia") or "")):
             eligible, reason = _eligibility(item)
             competence = str(item.get("competencia") or "")
+            if competence_counts.get(competence, 0) > 1:
+                blocked.append({
+                    "competencia": competence,
+                    "motivo": (
+                        "Há mais de um resumo para a mesma competência na entrada do planejador. "
+                        "Reconcilie os registros antes de reutilizar salário ou excedente."
+                    ),
+                })
+                continue
             if not eligible:
                 # Uma competência acima do mínimo também precisa ter categoria
                 # confirmada para poder fornecer excedente a outro mês.
@@ -293,12 +307,9 @@ def planejar_ajustes_ec103(competencias: list[dict[str, Any]]) -> dict[str, Any]
             item for item in normalized
             if 0 < item["salario_centavos"] < item["salario_minimo_centavos"]
         ]
-        grouping_not_calculated_limit = len(grouping_sources) > 12
-        groupings = (
-            []
-            if grouping_not_calculated_limit
-            else _best_disjoint_groupings(grouping_sources)
-        )
+        # Competências duplicadas já foram bloqueadas; em um ano civil
+        # existem no máximo 12 competências mensais elegíveis.
+        groupings = _best_disjoint_groupings(grouping_sources)
 
         individual_complements = [
             item for item in normalized
@@ -319,7 +330,6 @@ def planejar_ajustes_ec103(competencias: list[dict[str, Any]]) -> dict[str, Any]
                 "valor_transferido_centavos": sum(item["valor_transferido_centavos"] for item in transfers),
             },
             "agrupamentos_exatos": groupings,
-            "agrupamento_nao_calculado_por_limite": grouping_not_calculated_limit,
             "complementacao_individual_estimada_centavos": sum(
                 int(item["complementacao_estimada_centavos"] or 0)
                 for item in individual_complements
