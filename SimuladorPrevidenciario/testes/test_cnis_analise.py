@@ -419,3 +419,70 @@ def test_data_referencia_invalida_nao_gera_lacunas_para_vinculo_ativo():
     )
 
     assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
+
+
+def test_analisar_cnis_integral_plano_anual_de_uso_de_excedente():
+    result = analisar_cnis(
+        [_link()],
+        [
+            _salary("2020-01", 125000),
+            _salary("2020-02", 85000),
+        ],
+        {"2020-01": 104500, "2020-02": 104500},
+    )
+
+    year = result["planejamento_ajustes_ec103"]["anos"][0]
+    transfer = year["uso_excedentes"]["transferencias"][0]
+    assert transfer["competencia_origem"] == "2020-01"
+    assert transfer["competencia_destino"] == "2020-02"
+    assert transfer["valor_transferido_centavos"] == 19500
+    assert year["uso_excedentes"]["competencias_totalmente_completadas"] == ["2020-02"]
+
+
+def test_13_salario_nao_e_somado_ao_salario_mensal_para_ajuste():
+    monthly = _salary("2020-12", 60000)
+    thirteenth = _salary("2020-12", 500000, tipo_lancamento="13º SALÁRIO")
+    result = analisar_cnis(
+        [_link()],
+        [monthly, thirteenth],
+        {"2020-12": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["total_salario_centavos"] == 60000
+    assert row["diferenca_base_centavos"] == 44500
+    assert row["quantidade_salarios_13_salario"] == 1
+    assert result["salarios"][1]["decimo_terceiro"] is True
+
+
+def test_competencia_com_apenas_13_salario_nao_vira_mes_de_ajuste():
+    result = analisar_cnis(
+        [_link()],
+        [_salary("2020-12", 500000, tipo_lancamento="13º SALÁRIO")],
+        {"2020-12": 104500},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "DECIMO_TERCEIRO_FORA_AJUSTE"
+    assert row["total_salario_centavos"] is None
+    assert row["diferenca_base_centavos"] is None
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_planejador_nao_reutiliza_competencia_com_indicador_de_ajuste_existente():
+    result = analisar_cnis(
+        [_link()],
+        [
+            _salary("2020-01", 150000, indicador_cnis="IUTILIZ-EXC-EC103"),
+            _salary("2020-02", 50000),
+        ],
+        {"2020-01": 104500, "2020-02": 104500},
+    )
+
+    year = result["planejamento_ajustes_ec103"]["anos"][0]
+    assert year["uso_excedentes"]["transferencias"] == []
+    assert any(
+        item["competencia"] == "2020-01"
+        and "IUTILIZ-EXC-EC103" in item["motivo"]
+        for item in year["competencias_bloqueadas"]
+    )

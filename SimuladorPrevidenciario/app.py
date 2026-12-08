@@ -6881,6 +6881,7 @@ class PrevidenciarioApp:
                 f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
                 f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
                 f"Situação: {item.get('status_label') or item.get('status')}",
+                f"Indicadores do CNIS: {', '.join(item.get('indicadores_cnis') or []) or 'nenhum identificado'}",
                 "",
                 str(item.get("explicacao") or ""),
                 "",
@@ -6890,14 +6891,113 @@ class PrevidenciarioApp:
                 body.extend(["", "Pendências que impedem a estimativa: " + "; ".join(item["achados_impeditivos"])])
             return "\n".join(body)
 
+        annual_plan_rows = (
+            analysis.get("planejamento_ajustes_ec103", {}).get("anos") or []
+        )
+        annual_plan_shell = tk.Frame(content_frame, bg=BG)
+        annual_plan_note = tk.Label(
+            annual_plan_shell,
+            text=(
+                "Planejamento preliminar por ano civil (art. 29 da EC 103/2019). "
+                "O quadro compara alternativas: usar excedente de outro mês, agrupar salários abaixo do mínimo "
+                "ou complementar individualmente. Não some as três estratégias: são alternativas. "
+                "O 13º salário fica fora do planejamento. O sistema não executa o ajuste nem emite guia; "
+                "após processadas pelo INSS, as opções de ajuste são irreversíveis e devem ser conferidas antes."
+            ),
+            bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1380, justify="left",
+        )
+        annual_plan_note.pack(anchor="w", padx=8, pady=(8, 4))
+
+        def annual_plan_detail(item: dict[str, Any]) -> str:
+            usage = item.get("uso_excedentes") or {}
+            transfers = usage.get("transferencias") or []
+            complete = usage.get("competencias_totalmente_completadas") or []
+            partial = usage.get("competencias_parcialmente_completadas") or []
+            groupings = item.get("agrupamentos_exatos") or []
+            blocked = item.get("competencias_bloqueadas") or []
+            body = [
+                f"Ano civil: {item.get('ano')}",
+                f"Excedentes disponíveis: {text_money(item.get('total_excedentes_disponiveis_centavos'))}",
+                f"Diferenças de base nos meses elegíveis: {text_money(item.get('total_diferencas_abaixo_minimo_centavos'))}",
+                f"Valor proposto para transferência: {text_money(usage.get('valor_transferido_centavos'))}",
+                f"Complementação individual isolada (sem excedentes/agrupamento): {text_money(item.get('complementacao_individual_estimada_centavos'))}",
+                "",
+                "TRANSFERÊNCIAS DE EXCEDENTE",
+            ]
+            if transfers:
+                for transfer in transfers:
+                    body.append(
+                        f"{transfer.get('competencia_origem')} → {transfer.get('competencia_destino')}: "
+                        f"{text_money(transfer.get('valor_transferido_centavos'))}"
+                    )
+            else:
+                body.append("Nenhuma transferência completa ou parcial foi sugerida com os dados elegíveis.")
+            body.extend([
+                "Competências que alcançariam o mínimo pelo excedente: " + (", ".join(complete) or "nenhuma"),
+                "Transferências parciais: " + (
+                    "; ".join(
+                        f"{row.get('competencia')} — transferido {text_money(row.get('valor_transferido_centavos'))}, "
+                        f"restante {text_money(row.get('valor_ainda_faltante_centavos'))}"
+                        for row in partial
+                    ) or "nenhuma"
+                ),
+                "",
+                "AGRUPAMENTOS EXATOS",
+            ])
+            if groupings:
+                for group in groupings:
+                    body.append(
+                        f"{', '.join(group.get('competencias_origem') or [])} → "
+                        f"destino sugerido {group.get('competencia_destino_sugerida')}: "
+                        f"{text_money(group.get('salario_agrupado_centavos'))}"
+                    )
+            else:
+                body.append("Nenhum grupo exato, sem ultrapassar o mínimo, foi encontrado.")
+            if blocked:
+                body.extend(["", "COMPETÊNCIAS NÃO INCLUÍDAS NO PLANEJAMENTO"])
+                for row in blocked:
+                    body.append(f"{row.get('competencia')}: {row.get('motivo')}")
+            body.extend(["", str(item.get("observacao") or "")])
+            body.append(
+                "Importante: é uma simulação de possibilidades. Não foi feita alteração no CNIS, "
+                "não foi emitida DARF/GPS e não foi declarada regularizada nenhuma competência."
+            )
+            return "\\n".join(body)
+
+        build_table_tab(
+            "Planejamento de regularização — alternativas por ano civil",
+            [
+                ("year", "Ano", 70),
+                ("surplus", "Excedentes disponíveis", 150),
+                ("deficit", "Diferenças elegíveis", 145),
+                ("transferred", "Transferido", 120),
+                ("completed", "Meses completados", 120),
+                ("groups", "Agrupamentos exatos", 120),
+                ("complement", "Complemento individual estimado", 175),
+            ],
+            annual_plan_rows,
+            lambda item: (
+                item.get("ano") or "—",
+                text_money(item.get("total_excedentes_disponiveis_centavos")),
+                text_money(item.get("total_diferencas_abaixo_minimo_centavos")),
+                text_money((item.get("uso_excedentes") or {}).get("valor_transferido_centavos")),
+                len((item.get("uso_excedentes") or {}).get("competencias_totalmente_completadas") or []),
+                len(item.get("agrupamentos_exatos") or []),
+                text_money(item.get("complementacao_individual_estimada_centavos")),
+            ),
+            annual_plan_detail,
+            lambda item: "problem" if item.get("competencias_bloqueadas") else "ok",
+            "Não há competências elegíveis suficientes para montar um plano anual.",
+            tab_frame=annual_plan_shell,
+        )
+
         below_tab = tk.Frame(content_frame, bg=BG)
         below_note = tk.Label(
             below_tab,
             text=(
-                "O sistema consolida os salários por competência. Para o ajuste EC 103/2019, "
-                "a regra começa em 11/2019. A fórmula só é estimada quando a categoria está identificada "
-                "e não há conflito impeditivo. O painel ainda não otimiza uso de excedentes nem agrupamento "
-                "entre competências do mesmo ano civil; a estimativa isolada pode diminuir após esses ajustes."
+                "O sistema consolida salários por competência e mostra as diferenças em relação ao mínimo. "
+                "A complementação individual é estimativa de principal, sem juros ou multa. "
+                "O planejamento anual apresenta cenários alternativos, sem executar ajustes ou gerar guias."
             ),
             bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=1380, justify="left",
         )
