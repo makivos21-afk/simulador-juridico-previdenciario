@@ -213,13 +213,9 @@ def planejar_ajustes_ec103(competencias: list[dict[str, Any]]) -> dict[str, Any]
             eligible, reason = _eligibility(item)
             competence = str(item.get("competencia") or "")
             if not eligible:
-                # Competências já no mínimo/acima dele não precisam ser listadas
-                # como bloqueio, salvo quando o registro é expressamente 13º.
-                if reason and (
-                    item.get("decimo_terceiro")
-                    or item.get("status") == "DECIMO_TERCEIRO_FORA_AJUSTE"
-                    or item.get("status") not in {"NO_MINIMO", "ACIMA_DO_MINIMO"}
-                ):
+                # Uma competência acima do mínimo também precisa ter categoria
+                # confirmada para poder fornecer excedente a outro mês.
+                if reason:
                     blocked.append({"competencia": competence, "motivo": reason})
                 continue
             salary = int(_integer_cents(item.get("total_salario_centavos")) or 0)
