@@ -191,3 +191,28 @@ def test_valores_dos_cenarios_de_complementacao_sao_agregados_separadamente():
     assert year["complementacao_individual_estimada_centavos"] == 2250
     assert year["quantidade_complementacoes_individuais_estimadas"] == 2
     assert "cenários separados" in year["observacao"]
+
+
+@pytest.mark.parametrize(
+    "indicator",
+    [
+        "ICOMPL-VR-SM-EC103",
+        "IVLR-DARF-LIMITADO",
+        "IAGRUP-ZER-EC103",
+        "IAGRUP-VR-EC103",
+        "IAGRUP-SM-EC103",
+        "IAGRUP-MN-SM-EC103",
+        "IUTILIZ-EXC-EC103",
+    ],
+)
+def test_nao_reutiliza_competencia_com_ajuste_ec103_ja_processado(indicator):
+    result = planejar_ajustes_ec103([
+        _item("2020-01", 150000, indicadores_cnis=[indicator]),
+        _item("2020-02", 50000),
+    ])
+
+    year = result["anos"][0]
+    assert year["total_excedentes_disponiveis_centavos"] == 0
+    assert len(year["competencias_bloqueadas"]) == 1
+    assert year["competencias_bloqueadas"][0]["competencia"] == "2020-01"
+    assert "ajuste processado" in year["competencias_bloqueadas"][0]["motivo"]
