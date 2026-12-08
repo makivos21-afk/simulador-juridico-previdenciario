@@ -220,13 +220,21 @@ def test_nao_reutiliza_competencia_com_ajuste_ec103_ja_processado(indicator):
     assert "ajuste processado" in year["competencias_bloqueadas"][0]["motivo"]
 
 
-def test_sinaliza_limite_tecnico_quando_ha_mais_de_12_competencias_para_agrupamento():
+def test_bloqueia_entradas_duplicadas_da_mesma_competencia_antes_de_agrupar():
     competencies = [
         _item(f"2020-{month:02d}", 50000)
-        for month in range(1, 14)
+        for month in range(1, 4)
     ]
-    result = planejar_ajustes_ec103(competencies)
+    competencies.append(_item("2020-01", 50000))
 
+    result = planejar_ajustes_ec103(competencies)
     year = result["anos"][0]
-    assert year["agrupamentos_exatos"] == []
-    assert year["agrupamento_nao_calculado_por_limite"] is True
+
+    assert any(
+        item["competencia"] == "2020-01" and "mais de um resumo" in item["motivo"]
+        for item in year["competencias_bloqueadas"]
+    )
+    assert all(
+        "2020-01" not in group["competencias_origem"]
+        for group in year["agrupamentos_exatos"]
+    )
