@@ -135,6 +135,22 @@ def _category(value: Any) -> str:
     return re.sub(r"_+", "_", raw).strip("_")
 
 
+def _format_employer_identifier(value: Any) -> tuple[str | None, str | None]:
+    raw = str(value or "").strip()
+    if not raw:
+        return None, None
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) == 14:
+        formatted = f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+        return "CNPJ", formatted
+    if len(digits) == 11:
+        formatted = f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
+        return "CPF", formatted
+    if len(digits) == 12:
+        return "CEI", digits
+    return "Identificador", raw
+
+
 def _indicator_tokens(value: Any) -> list[str]:
     text = str(value or "").strip().upper()
     pattern = r"PREC\s*-\s*FBR\s*\(\s*FBR\s*-\s*AUT\s*-\s*[A-Z0-9]+\s*\)"
@@ -373,8 +389,15 @@ def analisar_cnis(
         codes = _indicators(link)
         start = str(link.get("data_inicio") or "")
         end = str(link.get("data_fim") or "")
+        identifier_type, identifier_value = _format_employer_identifier(
+            link.get("identificador_empregador") or link.get("cnpj") or link.get("codigo_empregador")
+        )
         link_rows.append({
             **link,
+            "tipo_identificador_empregador": identifier_type,
+            "identificador_empregador_legivel": (
+                f"{identifier_type}: {identifier_value}" if identifier_type and identifier_value else "Não informado"
+            ),
             "indicadores_lista": codes,
             "quantidade_indicadores": len(codes),
             "situacao_periodo": (
