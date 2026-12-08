@@ -486,3 +486,142 @@ def test_planejador_nao_reutiliza_competencia_com_indicador_de_ajuste_existente(
         and "IUTILIZ-EXC-EC103" in item["motivo"]
         for item in year["competencias_bloqueadas"]
     )
+
+def test_ci_prestador_empresa_ate_outubro_2019_estima_20_por_cento_via_gps():
+    profile = "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA"
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary(
+            "2018-10",
+            90000,
+            categoria_contribuicao=profile,
+            plano_contribuicao=profile,
+        )],
+        {"2018-10": 95400},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["diferenca_base_centavos"] == 5400
+    assert row["aliquota_complementacao_percentual"] == "20"
+    assert row["complementacao_estimada_centavos"] == 1080
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+    assert "GPS" in row["explicacao"]
+    assert "1007" in row["explicacao"]
+    assert "juros ou multa" in row["explicacao"]
+
+
+def test_ci_prestador_empresa_pos_reforma_estima_20_por_cento_quando_exclusivo():
+    profile = "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA"
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary(
+            "2021-01",
+            90000,
+            categoria_contribuicao=profile,
+            plano_contribuicao=profile,
+        )],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["diferenca_base_centavos"] == 20000
+    assert row["aliquota_complementacao_percentual"] == "20"
+    assert row["complementacao_estimada_centavos"] == 4000
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+    assert "EC 103/2019" in row["explicacao"]
+    assert "não substitui" in row["explicacao"]
+
+
+def test_ci_prestador_concomitante_com_empregado_usa_aliquota_de_empregado():
+    profile = "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA"
+    result = analisar_cnis(
+        [
+            _link(1, category="CONTRIBUINTE_INDIVIDUAL", employer="Empresa prestadora"),
+            _link(2, category="EMPREGADO", employer="Empregador"),
+        ],
+        [
+            _salary(
+                "2021-01",
+                50000,
+                link_id=1,
+                categoria_contribuicao=profile,
+                plano_contribuicao=profile,
+            ),
+            _salary("2021-01", 40000, link_id=2),
+        ],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["total_salario_centavos"] == 90000
+    assert row["diferenca_base_centavos"] == 20000
+    assert row["aliquota_complementacao_percentual"] == "7.5"
+    assert row["complementacao_estimada_centavos"] == 1500
+    assert "concomitante com empregado" in row["explicacao"]
+
+
+def test_ci_prestador_concomitante_em_2019_11_usa_oito_por_cento():
+    profile = "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA"
+    result = analisar_cnis(
+        [
+            _link(1, category="CONTRIBUINTE_INDIVIDUAL", employer="Cooperativa"),
+            _link(2, category="EMPREGADO", employer="Empregador"),
+        ],
+        [
+            _salary(
+                "2019-11",
+                50000,
+                link_id=1,
+                categoria_contribuicao=profile,
+                plano_contribuicao=profile,
+            ),
+            _salary("2019-11", 40000, link_id=2),
+        ],
+        {"2019-11": 99800},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["diferenca_base_centavos"] == 9800
+    assert row["aliquota_complementacao_percentual"] == "8"
+    assert row["complementacao_estimada_centavos"] == 784
+
+
+def test_ci_prestador_sem_plano_confirmado_nao_recebe_estimativa():
+    profile = "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA"
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary("2021-01", 90000, categoria_contribuicao=profile)],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "CONFIRMAR_PLANO_CI"
+    assert row["aliquota_complementacao_percentual"] is None
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_ci_prestador_concomitante_com_categoria_fora_do_fluxo_e_bloqueado():
+    profile = "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA"
+    result = analisar_cnis(
+        [
+            _link(1, category="CONTRIBUINTE_INDIVIDUAL"),
+            _link(2, category="FACULTATIVO"),
+        ],
+        [
+            _salary(
+                "2021-01",
+                40000,
+                link_id=1,
+                categoria_contribuicao=profile,
+                plano_contribuicao=profile,
+            ),
+            _salary("2021-01", 50000, link_id=2),
+        ],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "CONFIRMAR_CONCOMITANCIA"
+    assert row["aliquota_complementacao_percentual"] is None
+    assert row["complementacao_estimada_centavos"] is None
+
