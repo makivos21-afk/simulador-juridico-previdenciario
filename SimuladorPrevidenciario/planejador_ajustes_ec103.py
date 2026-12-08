@@ -293,7 +293,12 @@ def planejar_ajustes_ec103(competencias: list[dict[str, Any]]) -> dict[str, Any]
             item for item in normalized
             if 0 < item["salario_centavos"] < item["salario_minimo_centavos"]
         ]
-        groupings = _best_disjoint_groupings(grouping_sources)
+        grouping_not_calculated_limit = len(grouping_sources) > 12
+        groupings = (
+            []
+            if grouping_not_calculated_limit
+            else _best_disjoint_groupings(grouping_sources)
+        )
 
         individual_complements = [
             item for item in normalized
@@ -314,6 +319,7 @@ def planejar_ajustes_ec103(competencias: list[dict[str, Any]]) -> dict[str, Any]
                 "valor_transferido_centavos": sum(item["valor_transferido_centavos"] for item in transfers),
             },
             "agrupamentos_exatos": groupings,
+            "agrupamento_nao_calculado_por_limite": grouping_not_calculated_limit,
             "complementacao_individual_estimada_centavos": sum(
                 int(item["complementacao_estimada_centavos"] or 0)
                 for item in individual_complements
