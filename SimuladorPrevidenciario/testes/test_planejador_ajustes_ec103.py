@@ -9,6 +9,10 @@ def _item(
     plans=None,
     **extra,
 ):
+    try:
+        above_minimum = int(salary) >= int(minimum)
+    except (TypeError, ValueError, OverflowError):
+        above_minimum = False
     return {
         "competencia": competence,
         "total_salario_centavos": salary,
@@ -18,7 +22,7 @@ def _item(
         "quantidade_salarios_sem_valor": 0,
         "quantidade_registros_invalidos": 0,
         "achados_impeditivos": [],
-        "status": "ACIMA_DO_MINIMO" if salary >= minimum else "ESTIMATIVA_POR_CATEGORIA",
+        "status": "ACIMA_DO_MINIMO" if above_minimum else "ESTIMATIVA_POR_CATEGORIA",
         "complementacao_estimada_centavos": None,
         **extra,
     }
