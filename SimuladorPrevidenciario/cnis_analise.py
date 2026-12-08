@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
@@ -202,8 +202,10 @@ def analisar_cnis(
     remuneracoes: list[dict[str, Any]],
     salarios_minimos: dict[str, Any],
     achados_auditoria: list[dict[str, Any]] | None = None,
+    *,
+    data_referencia: str | None = None,
 ) -> dict[str, Any]:
-    """Gera dados prontos para abas de vínculos, indicadores e salários."""
+    """Gera uma análise conjunta de vínculos, remunerações, indicadores e lacunas."""
     links = [dict(item) for item in vinculos]
     salaries = [dict(item) for item in remuneracoes]
     findings = [dict(item) for item in (achados_auditoria or [])]
@@ -458,6 +460,18 @@ def analisar_cnis(
             key = str(sequence)
             sequence_counts[key] = sequence_counts.get(key, 0) + 1
 
+    reference_date: date | None = None
+    try:
+        if data_referencia:
+            reference_date = date.fromisoformat(str(data_referencia))
+    except (TypeError, ValueError):
+        # Sem data-base válida, não estimar lacunas em vínculos ainda abertos.
+        reference_date = None
+    last_complete_month_end = (
+        reference_date.replace(day=1) - timedelta(days=1)
+        if reference_date is not None else None
+    )
+
     missing_competence_rows: list[dict[str, Any]] = []
     for link in links:
         link_payload = _json_object(link.get("observacoes"))
@@ -488,10 +502,19 @@ def analisar_cnis(
 
         try:
             start_date = date.fromisoformat(str(link.get("data_inicio") or ""))
-            end_date = date.fromisoformat(str(link.get("data_fim") or ""))
+            raw_end_date = link.get("data_fim")
+            if raw_end_date:
+                end_date = date.fromisoformat(str(raw_end_date))
+                is_open_link = False
+            else:
+                # Para vínculo ativo, analisar apenas até o fim do último mês
+                # completo anterior à data-base; a competência corrente pode
+                # ainda não ter sido transmitida pelo empregador.
+                if last_complete_month_end is None:
+                    continue
+                end_date = last_complete_month_end
+                is_open_link = True
         except (TypeError, ValueError):
-            # Vínculos em aberto ou com datas incompletas não geram meses
-            # presumidamente faltantes sem uma data-base explícita.
             continue
         if end_date < start_date:
             continue
@@ -520,6 +543,31 @@ def analisar_cnis(
             competence = f"{cursor.year:04d}-{cursor.month:02d}"
             if competence not in registered_competences:
                 employer = str(link.get("empregador") or "Empregador não identificado")
+                if is_open_link:
+                    status = "SEM_LANCAMENTO_NO_VINCULO_ATIVO"
+                    explanation = (
+                        f"Não foi encontrado lançamento de remuneração/contribuição no CNIS "
+                        f"para o vínculo ativo de {employer}"
+                        + (f" (sequência {sequence})" if sequence is not None else "")
+                        + f" na competência {competence}. A análise de vínculo ativo foi limitada "
+                        f"ao último mês completo ({last_complete_month_end.strftime('%m/%Y')}). "
+                        "O lançamento pode estar pendente de envio ou atualização do CNIS. "
+                        "É uma pendência documental: não presume trabalho sem pagamento, "
+                        "contribuição em atraso ou valor de complemento."
+                    )
+                    analysis_origin = "LACUNA_DOCUMENTAL_VINCULO_ATIVO"
+                else:
+                    status = "SEM_LANCAMENTO_NO_VINCULO"
+                    explanation = (
+                        f"Não foi encontrado lançamento de remuneração/contribuição no CNIS "
+                        f"para {employer}"
+                        + (f" (sequência {sequence})" if sequence is not None else "")
+                        + " nesta competência. É uma lacuna documental para conferência; "
+                        "não significa, por si só, que houve trabalho sem pagamento ou que "
+                        "seja devido complemento. Confira o extrato original e os demais "
+                        "documentos antes de incluir qualquer valor."
+                    )
+                    analysis_origin = "LACUNA_DOCUMENTAL_NO_VINCULO"
                 missing_competence_rows.append({
                     "competencia": competence,
                     "total_salario_centavos": None,
@@ -528,16 +576,8 @@ def analisar_cnis(
                     "diferenca_base_centavos": None,
                     "aliquota_complementacao_percentual": None,
                     "complementacao_estimada_centavos": None,
-                    "status": "SEM_LANCAMENTO_NO_VINCULO",
-                    "explicacao": (
-                        f"Não foi encontrado lançamento de remuneração/contribuição no CNIS "
-                        f"para {employer}"
-                        + (f" (sequência {sequence})" if sequence is not None else "")
-                        + " nesta competência. É uma lacuna documental para conferência; "
-                        "não significa, por si só, que houve trabalho sem pagamento ou que "
-                        "seja devido complemento. Confira o extrato original e os demais "
-                        "documentos antes de incluir qualquer valor."
-                    ),
+                    "status": status,
+                    "explicacao": explanation,
                     "categorias": [str(link.get("tipo_filiado") or "NÃO IDENTIFICADA")],
                     "empregadores": [employer],
                     "sequencias": [str(sequence)] if sequence is not None else [],
@@ -547,7 +587,7 @@ def analisar_cnis(
                     "quantidade_salarios_sem_valor": 0,
                     "quantidade_registros_invalidos": 0,
                     "achados_impeditivos": [],
-                    "origem_analise": "LACUNA_DOCUMENTAL_NO_VINCULO",
+                    "origem_analise": analysis_origin,
                 })
 
             if cursor.month == 12:
@@ -572,7 +612,8 @@ def analisar_cnis(
         "CONFIRMAR_CONCOMITANCIA": "Conferir vínculos concomitantes",
         "CONFIRMAR_CATEGORIA": "Confirmar categoria",
         "CATEGORIA_NAO_IDENTIFICADA": "Categoria não identificada",
-        "SEM_LANCAMENTO_NO_VINCULO": "Sem lançamento no vínculo",
+        "SEM_LANCAMENTO_NO_VINCULO": "Sem lançamento no vínculo encerrado",
+        "SEM_LANCAMENTO_NO_VINCULO_ATIVO": "Sem lançamento no vínculo ativo — conferir atualização",
     }
     for item in below_minimum_rows:
         item["status_label"] = status_labels.get(
