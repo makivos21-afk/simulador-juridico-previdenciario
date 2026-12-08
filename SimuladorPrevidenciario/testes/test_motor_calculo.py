@@ -1716,3 +1716,28 @@ def test_avaliar_regras_aceita_salario_minimo_historico_inteiro_em_centavos():
     )
 
     assert any(item.media_centavos is not None for item in resultados)
+
+@pytest.mark.parametrize(
+    "categoria",
+    [
+        "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+        "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
+    ],
+)
+def test_ci_prestador_e_normalizado_como_contribuinte_individual_para_carencia(categoria):
+    salario = Salario(
+        "2020-01",
+        162100,
+        tipo_filiado=categoria,
+        carencia_confirmada=True,
+    )
+    resultado = analisar_carencia_meses(
+        [salario],
+        {"2020-01": 162100},
+        "2020-01-31",
+    )
+
+    assert resultado["meses"] == 1
+    assert resultado["competencias_validas"] == ["2020-01"]
+    assert resultado["competencias_pendentes"] == []
+
