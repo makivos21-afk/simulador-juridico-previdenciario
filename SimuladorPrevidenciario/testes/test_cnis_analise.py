@@ -625,3 +625,43 @@ def test_ci_prestador_concomitante_com_categoria_fora_do_fluxo_e_bloqueado():
     assert row["aliquota_complementacao_percentual"] is None
     assert row["complementacao_estimada_centavos"] is None
 
+def test_status_do_minimo_expoe_situacao_legivel_e_providencia():
+    result = analisar_cnis(
+        [_link(category="CONTRIBUINTE_INDIVIDUAL")],
+        [_salary("2021-01", 90000)],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "CONFIRMAR_PLANO_CI"
+    assert row["status_label"] == "Confirmar plano do contribuinte individual"
+    assert row["situacao_legivel"] == row["status_label"]
+    assert "forma de prestação" in row["providencia_sugerida"]
+    assert row["complementacao_estimada_centavos"] is None
+
+
+def test_estimativa_de_principal_fica_identificada_como_preliminar():
+    result = analisar_cnis(
+        [_link(category="EMPREGADO")],
+        [_salary("2021-01", 90000)],
+        {"2021-01": 110000},
+    )
+
+    row = result["abaixo_minimo"][0]
+    assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
+    assert row["status_label"] == "Estimativa do principal disponível"
+    assert "não inclui juros ou multa" in row["providencia_sugerida"]
+    assert row["complementacao_estimada_centavos"] == 1500
+
+
+def test_identificador_de_empregador_fica_disponivel_na_grade_de_vinculos():
+    result = analisar_cnis(
+        [_link(cnpj="12345678000199")],
+        [],
+        {},
+    )
+
+    row = result["vinculos"][0]
+    assert row["tipo_identificador_empregador"] == "CNPJ"
+    assert row["identificador_empregador_legivel"] == "CNPJ: 12.345.678/0001-99"
+
