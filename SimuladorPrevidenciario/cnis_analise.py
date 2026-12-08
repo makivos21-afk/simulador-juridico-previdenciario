@@ -390,7 +390,7 @@ def analisar_cnis(
         indicators: set[str] = set()
         employers: set[str] = set()
         sequences: set[str] = set()
-        for row in month_rows:
+        for row in monthly_rows:
             indicators.update(_indicators(row))
         for row in included:
             link = links_by_id.get(str(row.get("vinculo_id"))) if row.get("vinculo_id") is not None else None
