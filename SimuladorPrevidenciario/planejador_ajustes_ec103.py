@@ -18,11 +18,16 @@ CATEGORIAS_EMPREGADO = {
     "DOMESTICO",
     "AVULSO",
 }
+CATEGORIAS_CI_PRESTADOR_EMPRESA = {
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
+}
 CATEGORIAS_CI = {
     "CONTRIBUINTE_INDIVIDUAL",
     "CONTRIBUINTE_INDIVIDUAL_20",
     "CI",
     "AUTONOMO",
+    *CATEGORIAS_CI_PRESTADOR_EMPRESA,
 }
 CATEGORIAS_BLOQUEADAS = {
     "CONTRIBUINTE_INDIVIDUAL_11",
@@ -130,6 +135,10 @@ def _eligibility(item: dict[str, Any]) -> tuple[bool, str]:
         explicit_20 = (
             "CONTRIBUINTE_INDIVIDUAL_20" in categories
             or bool(plans & {"20", "PLANO_NORMAL_20", "CONTRIBUINTE_INDIVIDUAL_20"})
+            or (
+                bool(categories & CATEGORIAS_CI_PRESTADOR_EMPRESA)
+                and bool(plans & CATEGORIAS_CI_PRESTADOR_EMPRESA)
+            )
         )
         if not explicit_20:
             return False, "Contribuinte individual sem confirmação do plano normal de 20%."
