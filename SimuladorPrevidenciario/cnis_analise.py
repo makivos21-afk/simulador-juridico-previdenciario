@@ -18,11 +18,16 @@ CATEGORIAS_EMPREGADO = {
     "EMPREGADO_DOMESTICO",
     "TRABALHADOR_AVULSO",
 }
+CATEGORIAS_CI_PRESTADOR_EMPRESA = {
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+    "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
+}
 CATEGORIAS_CI = {
     "CONTRIBUINTE_INDIVIDUAL",
     "CI",
     "AUTONOMO",
     "CONTRIBUINTE_INDIVIDUAL_20",
+    *CATEGORIAS_CI_PRESTADOR_EMPRESA,
 }
 CATEGORIAS_FORA_AJUSTE_EC103 = {
     "CONTRIBUINTE_INDIVIDUAL_11",
@@ -126,7 +131,73 @@ def _eligible_adjustment(
     categories: set[str],
     rows: list[dict[str, Any]],
 ) -> tuple[str, Decimal | None, str]:
-    """Determina se há base documental suficiente para estimar o complemento EC103."""
+    """Determina se há base documental suficiente para estimar o ajuste do mínimo."""
+    provider_categories = categories & CATEGORIAS_CI_PRESTADOR_EMPRESA
+    if provider_categories:
+        provider_plan_confirmed = any(
+            _category(row.get("categoria_contribuicao")) in CATEGORIAS_CI_PRESTADOR_EMPRESA
+            and _category(row.get("plano_contribuicao")) in CATEGORIAS_CI_PRESTADOR_EMPRESA
+            for row in rows
+        )
+        if not provider_plan_confirmed:
+            return (
+                "CONFIRMAR_PLANO_CI",
+                None,
+                "O vínculo/remuneração foi classificado como contribuinte individual prestador "
+                "a empresa ou cooperativa, mas falta confirmar esse enquadramento no plano da "
+                "competência. Confira contrato, recibo, informe da fonte pagadora e CNIS.",
+            )
+
+        if not categories <= (CATEGORIAS_CI_PRESTADOR_EMPRESA | CATEGORIAS_EMPREGADO):
+            return (
+                "CONFIRMAR_CONCOMITANCIA",
+                None,
+                "Há contribuinte individual prestador a empresa/cooperativa junto com outra "
+                "categoria ou forma de recolhimento. Confira todas as remunerações e a regra "
+                "da concomitância antes de estimar qualquer valor.",
+            )
+
+        if competence < "2019-11":
+            if categories & CATEGORIAS_EMPREGADO:
+                return (
+                    "CONFIRMAR_CONCOMITANCIA",
+                    None,
+                    "Competência anterior a 11/2019 com atividade concomitante. A regra e a "
+                    "base de cálculo precisam ser conferidas individualmente; não foi "
+                    "presumida uma alíquota única.",
+                )
+            return (
+                "ESTIMATIVA_POR_CATEGORIA",
+                Decimal("20"),
+                "Contribuinte individual prestador de serviço a empresa ou associado à "
+                "cooperativa. Para competências até 10/2019, a orientação do INSS prevê "
+                "complementação da diferença para o mínimo à alíquota de 20%, por GPS "
+                "(código 1007/serviço próprio). Estimativa nominal, sem juros ou multa; "
+                "confira a remuneração e o enquadramento antes de orientar o recolhimento.",
+            )
+
+        if categories & CATEGORIAS_EMPREGADO:
+            rate = Decimal("8") if competence <= "2020-02" else Decimal("7.5")
+            return (
+                "ESTIMATIVA_POR_CATEGORIA",
+                rate,
+                "Há contribuinte individual prestador a empresa/cooperativa concomitante "
+                "com empregado, doméstico ou avulso. Para o ajuste pós-EC 103/2019, foi "
+                "aplicada a alíquota da categoria de empregado: 8% entre 11/2019 e 02/2020 "
+                "ou 7,5% a partir de 03/2020. Estimativa nominal, sem juros/multa; confirme "
+                "o somatório mensal e a regra administrativa antes do recolhimento.",
+            )
+
+        return (
+            "ESTIMATIVA_POR_CATEGORIA",
+            Decimal("20"),
+            "Contribuinte individual prestador de serviço a empresa ou associado à "
+            "cooperativa, com enquadramento confirmado e sem outra categoria concomitante. "
+            "Para o ajuste pós-EC 103/2019, a estimativa utiliza 20% sobre a diferença de "
+            "base até o mínimo. Não inclui encargos nem substitui o cálculo oficial no "
+            "Meu INSS.",
+        )
+
     if competence < "2019-11":
         return (
             "REVISAR_REGRA_ANTERIOR",
@@ -451,7 +522,8 @@ def analisar_cnis(
             explanation = "A soma preliminar dos salários de contribuição alcança o limite mínimo mensal."
         else:
             gap = minimum - total
-            if competence < "2019-11":
+            has_ci_provider = bool(categories & CATEGORIAS_CI_PRESTADOR_EMPRESA)
+            if competence < "2019-11" and not has_ci_provider:
                 status = "REVISAR_REGRA_ANTERIOR"
                 rate = None
                 estimated = None

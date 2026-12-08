@@ -795,3 +795,41 @@ def test_cenario_bloqueia_plano_de_contribuicao_inventado(tmp_path: Path):
                 )
             ],
         )
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_EMPRESA",
+        "CONTRIBUINTE_INDIVIDUAL_PRESTADOR_COOPERATIVA",
+    ],
+)
+def test_classificar_ci_prestador_no_cenario_nao_altera_cnis_original(
+    tmp_path: Path, profile: str
+):
+    db, client_id, _link_id, _second_link_id, salary_id = _db_with_client(tmp_path)
+    snapshot = capturar_snapshot_cnis(db, client_id)
+    scenario = criar_cenario_acerto(
+        snapshot,
+        nome="Classificar atividade como CI prestador",
+        responsavel="Advogado responsável",
+        operacoes=[
+            _op("CORRIGIR_PLANO_CONTRIBUICAO", "REMUNERACAO", salary_id, profile)
+        ],
+    )
+    hypothetical = aplicar_cenario_acerto(snapshot, scenario)
+
+    changed = next(
+        row for row in hypothetical["remuneracoes"] if row["id"] == salary_id
+    )
+    assert changed["categoria_contribuicao"] == profile
+    assert changed["plano_contribuicao"] == profile
+    assert hypothetical["dados_gravados"] is False
+    assert hypothetical["base_original_preservada"] is True
+    with db.connection() as conn:
+        original = conn.execute(
+            "SELECT categoria_contribuicao, plano_contribuicao FROM remuneracoes WHERE id=?",
+            (salary_id,),
+        ).fetchone()
+    assert original["categoria_contribuicao"] is None
+    assert original["plano_contribuicao"] is None
+
