@@ -529,7 +529,7 @@ def test_ci_prestador_empresa_pos_reforma_estima_20_por_cento_quando_exclusivo()
     assert row["complementacao_estimada_centavos"] == 4000
     assert row["status"] == "ESTIMATIVA_POR_CATEGORIA"
     assert "EC 103/2019" in row["explicacao"]
-    assert "não substitui" in row["explicacao"]
+    assert "substitui o cálculo oficial" in row["explicacao"].casefold()
 
 
 def test_ci_prestador_concomitante_com_empregado_usa_aliquota_de_empregado():
