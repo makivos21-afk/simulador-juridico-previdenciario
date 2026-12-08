@@ -1,3 +1,5 @@
+import pytest
+
 from planejador_ajustes_ec103 import planejar_ajustes_ec103
 
 
