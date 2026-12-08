@@ -6504,6 +6504,7 @@ class PrevidenciarioApp:
         card_data = [
             ("Vínculos", str(summary["quantidade_vinculos"]), "períodos e fontes"),
             ("Competências", str(summary["quantidade_competencias"]), "registros encontrados"),
+            ("Meses sem lançamento", str(summary.get("quantidade_lacunas_remuneracao", 0)), "lacunas documentais em vínculos encerrados"),
             ("Indicadores", str(summary["quantidade_indicadores"]), "siglas para conferir"),
             ("Com diferença ao mínimo", str(confirmed_below_minimum), "somente meses com salário legível e base oficial"),
             ("Diferença de base", money(summary["soma_diferencas_base_centavos"]), "valor que falta na base salarial, não é guia"),
@@ -6549,8 +6550,26 @@ class PrevidenciarioApp:
             bg=PANEL, fg=MUTED, font=("Segoe UI", 8), wraplength=1370, justify="left",
         ).pack(anchor="w", pady=(4, 0))
 
-        notebook = ttk.Notebook(window)
-        notebook.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        # Área única e rolável: a análise do mesmo CNIS não deve ficar fragmentada
+        # em várias abas. Cada seção aparece em sequência e mantém seus detalhes/ações.
+        content_shell = tk.Frame(window, bg=BG)
+        content_shell.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        content_canvas = tk.Canvas(content_shell, bg=BG, highlightthickness=0, borderwidth=0)
+        content_scrollbar = ttk.Scrollbar(content_shell, orient="vertical", command=content_canvas.yview)
+        content_canvas.configure(yscrollcommand=content_scrollbar.set)
+        content_scrollbar.pack(side="right", fill="y")
+        content_canvas.pack(side="left", fill="both", expand=True)
+        content_frame = tk.Frame(content_canvas, bg=BG)
+        content_window_id = content_canvas.create_window((0, 0), window=content_frame, anchor="nw")
+
+        def _sync_cnis_scroll_region(_event: Any = None) -> None:
+            content_canvas.configure(scrollregion=content_canvas.bbox("all"))
+
+        def _fit_cnis_content_width(event: Any) -> None:
+            content_canvas.itemconfigure(content_window_id, width=event.width)
+
+        content_frame.bind("<Configure>", _sync_cnis_scroll_region)
+        content_canvas.bind("<Configure>", _fit_cnis_content_width)
 
         def build_table_tab(
             tab_title: str,
@@ -6562,9 +6581,13 @@ class PrevidenciarioApp:
             empty_text: str = "Nenhum registro encontrado.",
             tab_frame: tk.Misc | None = None,
         ) -> tuple[ttk.Treeview, tk.Text, dict[str, dict[str, Any]]]:
-            tab = tab_frame or tk.Frame(notebook, bg=BG)
-            if tab_frame is None:
-                notebook.add(tab, text=tab_title)
+            tab = tab_frame or tk.Frame(content_frame, bg=BG)
+            tab.pack(fill="both", expand=True, padx=0, pady=5)
+            section_heading = tk.Label(
+                tab, text=tab_title, bg=BG, fg=TEXT,
+                font=("Segoe UI", 11, "bold"), anchor="w",
+            )
+            section_heading.pack(fill="x", padx=7, pady=(4, 2))
             table_frame = tk.Frame(tab, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
             table_frame.pack(fill="both", expand=True, padx=7, pady=7)
             column_ids = [item[0] for item in columns]
@@ -6856,7 +6879,7 @@ class PrevidenciarioApp:
                 f"Diferença de base até o mínimo: {text_money(item.get('diferenca_base_centavos'))}",
                 f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
                 f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
-                f"Situação: {item.get('status')}",
+                f"Situação: {item.get('status_label') or item.get('status')}",
                 "",
                 str(item.get("explicacao") or ""),
                 "",
@@ -6866,8 +6889,7 @@ class PrevidenciarioApp:
                 body.extend(["", "Pendências que impedem a estimativa: " + "; ".join(item["achados_impeditivos"])])
             return "\n".join(body)
 
-        below_tab = tk.Frame(notebook, bg=BG)
-        notebook.add(below_tab, text="Mínimo e regularização")
+        below_tab = tk.Frame(content_frame, bg=BG)
         below_note = tk.Label(
             below_tab,
             text=(
@@ -6895,7 +6917,7 @@ class PrevidenciarioApp:
                 text_money(item.get("diferenca_base_centavos")),
                 (str(item.get("aliquota_complementacao_percentual")) + "%") if item.get("aliquota_complementacao_percentual") else "—",
                 text_money(item.get("complementacao_estimada_centavos")),
-                item.get("status") or "—",
+                item.get("status_label") or item.get("status") or "—",
             ),
             below_detail,
             lambda item: (

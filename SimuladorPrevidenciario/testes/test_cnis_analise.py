@@ -272,3 +272,93 @@ def test_painel_identifica_valor_de_contribuicao_invalido():
     result = analisar_cnis([_link()], [row], {"2020-03": 104500})
 
     assert result["salarios"][0]["contribuicao_valor_invalido"] is True
+
+
+
+def test_identifica_competencias_sem_lancamento_em_vinculo_encerrado_sem_inventar_valores():
+    link = _link()
+    link["data_fim"] = "2020-03-31"
+    result = analisar_cnis(
+        [link],
+        [_salary("2020-01", 150000)],
+        {"2020-01": 104500},
+    )
+
+    gaps = [
+        row for row in result["abaixo_minimo"]
+        if row["status"] == "SEM_LANCAMENTO_NO_VINCULO"
+    ]
+    assert [row["competencia"] for row in gaps] == ["2020-02", "2020-03"]
+    assert all(row["diferenca_base_centavos"] is None for row in gaps)
+    assert all(row["complementacao_estimada_centavos"] is None for row in gaps)
+    assert all("lacuna documental" in row["explicacao"].casefold() for row in gaps)
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 2
+
+
+def test_lacuna_nao_e_criada_quando_a_competencia_tem_lancamento_associado():
+    link = _link()
+    link["data_fim"] = "2020-03-31"
+    result = analisar_cnis(
+        [link],
+        [
+            _salary("2020-01", 150000),
+            _salary("2020-02", None),
+            _salary("2020-03", 150000),
+        ],
+        {"2020-01": 104500, "2020-02": 104500, "2020-03": 104500},
+    )
+
+    gaps = [
+        row for row in result["abaixo_minimo"]
+        if row["status"] == "SEM_LANCAMENTO_NO_VINCULO"
+    ]
+    assert gaps == []
+
+
+def test_nao_inventa_lacunas_para_vinculo_em_aberto_sem_data_base():
+    link = _link()
+    link["data_fim"] = None
+    result = analisar_cnis([link], [], {})
+
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
+
+
+def test_nao_gera_lacunas_mensais_para_registro_de_beneficio():
+    link = _link()
+    link["data_fim"] = "2020-03-31"
+    link["categoria"] = "BENEFICIO"
+    link["natureza_registro"] = "BENEFICIO"
+    result = analisar_cnis([link], [], {})
+
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0
+
+
+def test_associa_lancamento_pela_sequencia_quando_ela_e_unica():
+    link = _link()
+    link["data_fim"] = "2020-02-29"
+    salary = _salary("2020-01", 150000)
+    salary["vinculo_id"] = None
+
+    result = analisar_cnis([link], [salary], {"2020-01": 104500})
+
+    gaps = [
+        row for row in result["abaixo_minimo"]
+        if row["status"] == "SEM_LANCAMENTO_NO_VINCULO"
+    ]
+    assert [row["competencia"] for row in gaps] == ["2020-02"]
+
+
+def test_nao_cria_lacunas_quando_sequencia_repetida_impede_associacao():
+    first = _link(1, employer="Empresa A")
+    second = _link(2, employer="Empresa B")
+    first["sequencia_cnis"] = 7
+    second["sequencia_cnis"] = 7
+    first["data_fim"] = "2020-02-29"
+    second["data_fim"] = "2020-02-29"
+    salary = _salary("2020-01", 150000, 1)
+    salary["vinculo_id"] = None
+    salary["sequencia_cnis"] = 7
+
+    result = analisar_cnis([first, second], [salary], {"2020-01": 104500})
+
+    assert result["resumo"]["quantidade_lacunas_remuneracao"] == 0

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
@@ -447,6 +448,138 @@ def analisar_cnis(
             ],
         })
 
+    # Identifica meses sem qualquer lançamento associado a vínculos encerrados.
+    # Isso é uma lacuna documental para revisão: não presume salário devido,
+    # contribuição em atraso ou valor de complemento.
+    sequence_counts: dict[str, int] = {}
+    for link in links:
+        sequence = link.get("sequencia_cnis")
+        if sequence is not None:
+            key = str(sequence)
+            sequence_counts[key] = sequence_counts.get(key, 0) + 1
+
+    missing_competence_rows: list[dict[str, Any]] = []
+    for link in links:
+        link_payload = _json_object(link.get("observacoes"))
+        nature = _category(
+            link.get("natureza_registro")
+            or link_payload.get("natureza_registro")
+            or link.get("categoria")
+        )
+        if nature in {"BENEFICIO", "AUXILIO", "APOSENTADORIA", "PENSAO"}:
+            continue
+
+        sequence = link.get("sequencia_cnis")
+        link_id = link.get("id")
+        sequence_is_unique = (
+            sequence is not None and sequence_counts.get(str(sequence)) == 1
+        )
+        has_explicit_linked_salary = any(
+            link_id is not None
+            and salary.get("vinculo_id") is not None
+            and str(salary.get("vinculo_id")) == str(link_id)
+            for salary in salaries
+        )
+        # Uma sequência repetida sem IDs explícitos não permite distinguir
+        # qual vínculo recebeu cada remuneração. Não criar falsos meses faltantes.
+        can_associate = sequence_is_unique or has_explicit_linked_salary
+        if not can_associate:
+            continue
+
+        try:
+            start_date = date.fromisoformat(str(link.get("data_inicio") or ""))
+            end_date = date.fromisoformat(str(link.get("data_fim") or ""))
+        except (TypeError, ValueError):
+            # Vínculos em aberto ou com datas incompletas não geram meses
+            # presumidamente faltantes sem uma data-base explícita.
+            continue
+        if end_date < start_date:
+            continue
+
+        registered_competences: set[str] = set()
+        for salary in salaries:
+            salary_link_id = salary.get("vinculo_id")
+            if salary_link_id is not None:
+                associated = link_id is not None and str(salary_link_id) == str(link_id)
+            else:
+                associated = (
+                    sequence is not None
+                    and sequence_counts.get(str(sequence)) == 1
+                    and salary.get("sequencia_cnis") is not None
+                    and str(salary.get("sequencia_cnis")) == str(sequence)
+                )
+            if not associated:
+                continue
+            competence = str(salary.get("competencia") or "")
+            if re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", competence):
+                registered_competences.add(competence)
+
+        cursor = date(start_date.year, start_date.month, 1)
+        last_month = date(end_date.year, end_date.month, 1)
+        while cursor <= last_month:
+            competence = f"{cursor.year:04d}-{cursor.month:02d}"
+            if competence not in registered_competences:
+                employer = str(link.get("empregador") or "Empregador não identificado")
+                missing_competence_rows.append({
+                    "competencia": competence,
+                    "total_salario_centavos": None,
+                    "total_contribuicao_centavos": None,
+                    "salario_minimo_centavos": None,
+                    "diferenca_base_centavos": None,
+                    "aliquota_complementacao_percentual": None,
+                    "complementacao_estimada_centavos": None,
+                    "status": "SEM_LANCAMENTO_NO_VINCULO",
+                    "explicacao": (
+                        f"Não foi encontrado lançamento de remuneração/contribuição no CNIS "
+                        f"para {employer}"
+                        + (f" (sequência {sequence})" if sequence is not None else "")
+                        + " nesta competência. É uma lacuna documental para conferência; "
+                        "não significa, por si só, que houve trabalho sem pagamento ou que "
+                        "seja devido complemento. Confira o extrato original e os demais "
+                        "documentos antes de incluir qualquer valor."
+                    ),
+                    "categorias": [str(link.get("tipo_filiado") or "NÃO IDENTIFICADA")],
+                    "empregadores": [employer],
+                    "sequencias": [str(sequence)] if sequence is not None else [],
+                    "vinculo_id": link_id,
+                    "quantidade_registros": 0,
+                    "quantidade_salarios_validos": 0,
+                    "quantidade_salarios_sem_valor": 0,
+                    "quantidade_registros_invalidos": 0,
+                    "achados_impeditivos": [],
+                    "origem_analise": "LACUNA_DOCUMENTAL_NO_VINCULO",
+                })
+
+            if cursor.month == 12:
+                cursor = date(cursor.year + 1, 1, 1)
+            else:
+                cursor = date(cursor.year, cursor.month + 1, 1)
+
+    below_minimum_rows.extend(missing_competence_rows)
+    below_minimum_rows.sort(
+        key=lambda item: (str(item.get("competencia") or ""), str(item.get("status") or ""))
+    )
+    status_labels = {
+        "BASE_OFICIAL_AUSENTE": "Salário mínimo oficial não cadastrado",
+        "CONFERENCIA_OBRIGATORIA": "Conferência obrigatória",
+        "SALARIO_NAO_IDENTIFICADO": "Salário não identificado",
+        "ACIMA_DO_MINIMO": "Acima do mínimo",
+        "NO_MINIMO": "No mínimo",
+        "ESTIMATIVA_POR_CATEGORIA": "Complemento estimado — revisar",
+        "CONFIRMAR_PLANO_CI": "Confirmar plano do contribuinte individual",
+        "REGULARIZACAO_ESPECIFICA": "Regularização específica",
+        "REVISAR_REGRA_ANTERIOR": "Revisar regra anterior à Reforma",
+        "CONFIRMAR_CONCOMITANCIA": "Conferir vínculos concomitantes",
+        "CONFIRMAR_CATEGORIA": "Confirmar categoria",
+        "CATEGORIA_NAO_IDENTIFICADA": "Categoria não identificada",
+        "SEM_LANCAMENTO_NO_VINCULO": "Sem lançamento no vínculo",
+    }
+    for item in below_minimum_rows:
+        item["status_label"] = status_labels.get(
+            str(item.get("status") or ""),
+            str(item.get("status") or "Situação não classificada").replace("_", " ").title(),
+        )
+
     indicator_rows = []
     for item in all_indicators:
         indicator_rows.append(item)
@@ -455,6 +588,7 @@ def analisar_cnis(
         "resumo": {
             "quantidade_vinculos": len(link_rows),
             "quantidade_competencias": len(rows_by_competence),
+            "quantidade_lacunas_remuneracao": len(missing_competence_rows),
             "quantidade_indicadores": len(indicator_rows),
             "competencias_abaixo_minimo": sum(
                 1 for row in below_minimum_rows
