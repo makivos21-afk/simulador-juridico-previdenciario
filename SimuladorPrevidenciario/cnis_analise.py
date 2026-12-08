@@ -51,6 +51,69 @@ CODIGOS_QUE_IMPEDEM_ESTIMATIVA = {
     "COMPETENCIA_INVALIDA",
 }
 
+STATUS_APRESENTACAO = {
+    "DECIMO_TERCEIRO_FORA_AJUSTE": (
+        "13º salário — fora do ajuste mensal",
+        "O 13º foi preservado no histórico, mas não entra na comparação mensal deste planejamento.",
+    ),
+    "BASE_OFICIAL_AUSENTE": (
+        "Salário mínimo histórico não localizado",
+        "Confira e atualize a tabela oficial da competência antes de estimar qualquer diferença.",
+    ),
+    "CONFERENCIA_OBRIGATORIA": (
+        "Conferência obrigatória",
+        "Revise os vínculos, remunerações, valores ilegíveis, duplicidades e associações desta competência.",
+    ),
+    "SALARIO_NAO_IDENTIFICADO": (
+        "Salário não identificado",
+        "Confira a página original do CNIS. Não presuma que o segurado deve complementar o mês inteiro.",
+    ),
+    "ACIMA_DO_MINIMO": (
+        "Acima do mínimo",
+        "A soma preliminar das remunerações identificadas supera o mínimo histórico.",
+    ),
+    "NO_MINIMO": (
+        "Alcança o mínimo",
+        "A soma preliminar das remunerações identificadas alcança o mínimo histórico.",
+    ),
+    "REVISAR_REGRA_ANTERIOR": (
+        "Regra anterior a novembro de 2019",
+        "Confira a regra específica do período. Não foi aplicada automaticamente a fórmula de ajustes pós-Reforma.",
+    ),
+    "ESTIMATIVA_POR_CATEGORIA": (
+        "Estimativa do principal disponível",
+        "Confira categoria, código de recolhimento, atividades concomitantes e histórico antes de orientar pagamento. O valor não inclui juros ou multa.",
+    ),
+    "CONFIRMAR_PLANO_CI": (
+        "Confirmar plano do contribuinte individual",
+        "Confira a forma de prestação e o código/plano de recolhimento. Sem essa confirmação o sistema não estima o complemento.",
+    ),
+    "REGULARIZACAO_ESPECIFICA": (
+        "Procedimento específico de regularização",
+        "Confira a categoria, o código de pagamento e o serviço adequado no Meu INSS/GPS. Não use a estimativa padrão desta tela.",
+    ),
+    "CONFIRMAR_CONCOMITANCIA": (
+        "Conferir atividades concomitantes",
+        "Revise todas as categorias e remunerações da competência antes de definir a modalidade de ajuste.",
+    ),
+    "CONFIRMAR_CATEGORIA": (
+        "Confirmar categoria previdenciária",
+        "Confira o tipo de filiação e a origem do recolhimento no CNIS e nos documentos de suporte.",
+    ),
+    "CATEGORIA_NAO_IDENTIFICADA": (
+        "Categoria não identificada",
+        "Identifique o enquadramento previdenciário antes de estimar valores ou sugerir regularização.",
+    ),
+    "SEM_LANCAMENTO_NO_VINCULO": (
+        "Sem lançamento no vínculo encerrado",
+        "Confira se houve remuneração ou contribuição na competência e se o CNIS está completo.",
+    ),
+    "SEM_LANCAMENTO_NO_VINCULO_ATIVO": (
+        "Sem lançamento no vínculo ativo",
+        "Confira se o CNIS foi atualizado e se houve remuneração/contribuição no mês. A ausência do registro não comprova, sozinha, trabalho sem recolhimento.",
+    ),
+}
+
 
 def _centavos(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
@@ -78,6 +141,22 @@ def _category(value: Any) -> str:
     raw = str(value or "").strip().upper()
     raw = re.sub(r"[^A-Z0-9_]", "_", raw)
     return re.sub(r"_+", "_", raw).strip("_")
+
+
+def _format_employer_identifier(value: Any) -> tuple[str | None, str | None]:
+    raw = str(value or "").strip()
+    if not raw:
+        return None, None
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) == 14:
+        formatted = f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+        return "CNPJ", formatted
+    if len(digits) == 11:
+        formatted = f"{digits[:3]}.{digits[3:6]}.{digits[6:9]}-{digits[9:]}"
+        return "CPF", formatted
+    if len(digits) == 12:
+        return "CEI", digits
+    return "Identificador", raw
 
 
 def _indicator_tokens(value: Any) -> list[str]:
@@ -318,8 +397,15 @@ def analisar_cnis(
         codes = _indicators(link)
         start = str(link.get("data_inicio") or "")
         end = str(link.get("data_fim") or "")
+        identifier_type, identifier_value = _format_employer_identifier(
+            link.get("identificador_empregador") or link.get("cnpj") or link.get("codigo_empregador")
+        )
         link_rows.append({
             **link,
+            "tipo_identificador_empregador": identifier_type,
+            "identificador_empregador_legivel": (
+                f"{identifier_type}: {identifier_value}" if identifier_type and identifier_value else "Não informado"
+            ),
             "indicadores_lista": codes,
             "quantidade_indicadores": len(codes),
             "situacao_periodo": (
@@ -539,6 +625,10 @@ def analisar_cnis(
                 else:
                     estimated = None
 
+        status_label, next_step = STATUS_APRESENTACAO.get(
+            status,
+            ("Revisar enquadramento", "Confira os dados e a regra aplicável antes de concluir."),
+        )
         below_minimum_rows.append({
             "competencia": competence,
             "total_salario_centavos": total,
@@ -715,28 +805,14 @@ def analisar_cnis(
     below_minimum_rows.sort(
         key=lambda item: (str(item.get("competencia") or ""), str(item.get("status") or ""))
     )
-    status_labels = {
-        "BASE_OFICIAL_AUSENTE": "Salário mínimo oficial não cadastrado",
-        "CONFERENCIA_OBRIGATORIA": "Conferência obrigatória",
-        "SALARIO_NAO_IDENTIFICADO": "Salário não identificado",
-        "ACIMA_DO_MINIMO": "Acima do mínimo",
-        "NO_MINIMO": "No mínimo",
-        "ESTIMATIVA_POR_CATEGORIA": "Complemento estimado — revisar",
-        "CONFIRMAR_PLANO_CI": "Confirmar plano do contribuinte individual",
-        "REGULARIZACAO_ESPECIFICA": "Regularização específica",
-        "REVISAR_REGRA_ANTERIOR": "Revisar regra anterior à Reforma",
-        "CONFIRMAR_CONCOMITANCIA": "Conferir vínculos concomitantes",
-        "CONFIRMAR_CATEGORIA": "Confirmar categoria",
-        "CATEGORIA_NAO_IDENTIFICADA": "Categoria não identificada",
-        "SEM_LANCAMENTO_NO_VINCULO": "Sem lançamento no vínculo encerrado",
-        "SEM_LANCAMENTO_NO_VINCULO_ATIVO": "Sem lançamento no vínculo ativo — conferir atualização",
-        "DECIMO_TERCEIRO_FORA_AJUSTE": "13º salário — fora do ajuste mensal",
-    }
     for item in below_minimum_rows:
-        item["status_label"] = status_labels.get(
+        label, next_step = STATUS_APRESENTACAO.get(
             str(item.get("status") or ""),
-            str(item.get("status") or "Situação não classificada").replace("_", " ").title(),
+            ("Situação não classificada", "Confira os dados do CNIS e a regra aplicável antes de concluir."),
         )
+        item["status_label"] = label
+        item["situacao_legivel"] = label
+        item["providencia_sugerida"] = next_step
 
     adjustment_plan = planejar_ajustes_ec103(below_minimum_rows)
 

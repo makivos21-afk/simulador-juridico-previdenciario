@@ -6679,7 +6679,7 @@ class PrevidenciarioApp:
                 f"Sequência CNIS: {item.get('sequencia_cnis') or '—'}  •  Vínculo: {item.get('id') or '—'}",
                 f"Categoria: {item.get('tipo_filiado') or 'não identificada'}  •  Natureza: {item.get('categoria') or '—'}",
                 f"Período: {formatar_data_br(item.get('data_inicio'))} a {formatar_data_br(item.get('data_fim'), 'em aberto/não informada')}",
-                f"Identificador do empregador: {item.get('cnpj') or 'não identificado'}",
+                f"Identificador do empregador: {item.get('identificador_empregador_legivel') or item.get('cnpj') or 'não identificado'}",
                 f"Cargo/função: {item.get('cargo_funcao') or '—'}  •  CBO: {item.get('cbo') or '—'}",
                 f"Confiança da extração: {item.get('confianca_extracao') or 'não classificada'}",
                 f"Indicadores: {', '.join(item.get('indicadores_lista') or []) or 'nenhum extraído'}",
@@ -6692,7 +6692,8 @@ class PrevidenciarioApp:
         link_tree, _link_detail_box, link_by_iid = build_table_tab(
             "Vínculos e períodos",
             [
-                ("sequence", "Seq.", 55), ("employer", "Empregador / origem", 250),
+                ("sequence", "Seq.", 55), ("employer", "Empregador / origem", 230),
+                ("employer_id", "CNPJ / identificador", 175),
                 ("category", "Categoria", 140), ("start", "Início", 95),
                 ("end", "Fim", 95), ("nature", "Natureza", 115),
                 ("confidence", "Confiança", 100), ("indicators", "Indicadores", 180),
@@ -6701,6 +6702,7 @@ class PrevidenciarioApp:
             lambda item: (
                 item.get("sequencia_cnis") or "—",
                 item.get("empregador") or "Não identificado",
+                item.get("identificador_empregador_legivel") or "Não informado",
                 item.get("tipo_filiado") or "Não identificada",
                 formatar_data_br(item.get("data_inicio")),
                 formatar_data_br(item.get("data_fim"), "Em aberto"),
@@ -6885,7 +6887,9 @@ class PrevidenciarioApp:
                 f"Diferença de base até o mínimo: {text_money(item.get('diferenca_base_centavos'))}",
                 f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
                 f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
-                f"Situação: {item.get('status_label') or item.get('status')}",
+                f"Situação: {item.get('situacao_legivel') or item.get('status_label') or 'Revisar enquadramento'}",
+                f"O que fazer agora: {item.get('providencia_sugerida') or 'Confira os dados e a regra aplicável antes de concluir.'}",
+                f"Código interno para auditoria: {item.get('status') or '—'}",
                 f"Indicadores do CNIS: {', '.join(item.get('indicadores_cnis') or []) or 'nenhum identificado'}",
                 "",
                 str(item.get("explicacao") or ""),
@@ -7013,7 +7017,7 @@ class PrevidenciarioApp:
                 ("competence", "Competência", 100), ("total", "Salário consolidado", 145),
                 ("minimum", "Mínimo oficial", 135), ("gap", "Diferença de base", 140),
                 ("rate", "Alíquota", 80), ("estimated", "Complemento estimado", 160),
-                ("status", "Situação / enquadramento", 235),
+                ("status", "Situação / próximo passo", 270),
             ],
             below_rows,
             lambda item: (
@@ -7027,9 +7031,16 @@ class PrevidenciarioApp:
             ),
             below_detail,
             lambda item: (
-                "ok" if item.get("status") in {"ESTIMATIVA_POR_CATEGORIA"}
-                else "block" if item.get("status") == "CONFERENCIA_OBRIGATORIA"
-                else "problem"
+                "ok" if item.get("status") in {"ACIMA_DO_MINIMO", "NO_MINIMO"}
+                else "block" if item.get("status") in {
+                    "BASE_OFICIAL_AUSENTE", "CONFERENCIA_OBRIGATORIA",
+                    "SALARIO_NAO_IDENTIFICADO", "CONFIRMAR_PLANO_CI",
+                    "CONFIRMAR_CONCOMITANCIA", "CONFIRMAR_CATEGORIA",
+                    "CATEGORIA_NAO_IDENTIFICADA", "REGULARIZACAO_ESPECIFICA",
+                    "REVISAR_REGRA_ANTERIOR",
+                }
+                else "problem" if item.get("status") == "ESTIMATIVA_POR_CATEGORIA"
+                else ""
             ),
             "Nenhuma competência abaixo do mínimo foi identificada com as bases oficiais disponíveis.",
             tab_frame=below_tab,
