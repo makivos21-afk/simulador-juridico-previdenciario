@@ -467,3 +467,22 @@ def test_competencia_com_apenas_13_salario_nao_vira_mes_de_ajuste():
     assert row["total_salario_centavos"] is None
     assert row["diferenca_base_centavos"] is None
     assert row["complementacao_estimada_centavos"] is None
+
+
+def test_planejador_nao_reutiliza_competencia_com_indicador_de_ajuste_existente():
+    result = analisar_cnis(
+        [_link()],
+        [
+            _salary("2020-01", 150000, indicador_cnis="IUTILIZ-EXC-EC103"),
+            _salary("2020-02", 50000),
+        ],
+        {"2020-01": 104500, "2020-02": 104500},
+    )
+
+    year = result["planejamento_ajustes_ec103"]["anos"][0]
+    assert year["uso_excedentes"]["transferencias"] == []
+    assert any(
+        item["competencia"] == "2020-01"
+        and "IUTILIZ-EXC-EC103" in item["motivo"]
+        for item in year["competencias_bloqueadas"]
+    )
