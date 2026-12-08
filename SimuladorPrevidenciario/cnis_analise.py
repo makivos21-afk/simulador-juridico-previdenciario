@@ -10,6 +10,7 @@ import re
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
+from planejador_ajustes_ec103 import planejar_ajustes_ec103
 
 
 CATEGORIAS_EMPREGADO = {
@@ -100,6 +101,25 @@ def _indicators(row: dict[str, Any]) -> list[str]:
         for item in payload_values:
             values.extend(_indicator_tokens(item))
     return list(dict.fromkeys(values))
+
+def _is_thirteenth_salary(row: dict[str, Any]) -> bool:
+    """Identifica explicitamente lançamento de 13º, sem inferir pelo mês."""
+    payload = _json_object(row.get("observacoes"))
+    candidates = [
+        row.get("tipo_lancamento"),
+        row.get("natureza_lancamento"),
+        payload.get("tipo_lancamento"),
+        payload.get("natureza_lancamento"),
+    ]
+    text_value = " ".join(str(value or "") for value in candidates).upper()
+    return bool(re.search(
+        r"(?:\\b13\\s*(?:º|O)?\\s*SAL(?:A|Á)RIO\\b|"
+        r"\\bD[IÍ]CIMO\\s+TERCEIRO\\b|"
+        r"\\bGRATIFICA[CÇ][AÃ]O\\s+NATALINA\\b|"
+        r"\\b13TH\\s+SALARY\\b)",
+        text_value,
+        re.IGNORECASE,
+    ))
 
 def _eligible_adjustment(
     competence: str,
@@ -297,6 +317,7 @@ def analisar_cnis(
                 or "NÃO IDENTIFICADA"
             ),
             "indicadores_lista": codes,
+            "decimo_terceiro": _is_thirteenth_salary(row),
             "confianca_extracao": (
                 payload.get("confianca_extracao")
                 or row.get("confianca_extracao")
@@ -334,21 +355,22 @@ def analisar_cnis(
     for competence in sorted(rows_by_competence):
         month_rows = rows_by_competence[competence]
         minimum = _centavos(salarios_minimos.get(competence))
-        # O descarte de salário é uma opção para a média do benefício; não
-        # apaga a remuneração realmente existente na competência para verificar
-        # o piso contributivo mensal.
+        thirteenth_rows = [row for row in month_rows if _is_thirteenth_salary(row)]
+        monthly_rows = [row for row in month_rows if not _is_thirteenth_salary(row)]
+        # O 13º é mantido na tabela de lançamentos, mas não é somado ao salário
+        # mensal para o planejamento de ajustes do art. 29 da EC 103/2019.
         included = [
-            row for row in month_rows
+            row for row in monthly_rows
             if not bool(row.get("salario_contribuicao_ausente"))
             and _centavos(row.get("valor_centavos")) not in (None, 0)
         ]
         missing_rows = [
-            row for row in month_rows
+            row for row in monthly_rows
             if bool(row.get("salario_contribuicao_ausente"))
             or _centavos(row.get("valor_centavos")) in (None, 0)
         ]
         invalid_rows = [
-            row for row in month_rows
+            row for row in monthly_rows
             if (
                 not bool(row.get("salario_contribuicao_ausente"))
                 and row.get("valor_centavos") is not None
@@ -364,6 +386,7 @@ def analisar_cnis(
         total = sum(_centavos(row.get("valor_centavos")) or 0 for row in included)
         paid_total = sum(_centavos(row.get("valor_contribuicao_centavos")) or 0 for row in included)
         categories: set[str] = set()
+        plans: set[str] = set()
         employers: set[str] = set()
         sequences: set[str] = set()
         for row in included:
@@ -375,11 +398,25 @@ def analisar_cnis(
             category = _category(row.get("categoria_contribuicao") or (link or {}).get("tipo_filiado"))
             if category:
                 categories.add(category)
+            plan = _category(row.get("plano_contribuicao"))
+            if plan:
+                plans.add(plan)
             employers.add(str((link or {}).get("empregador") or "Vínculo não associado"))
             if row.get("sequencia_cnis") is not None:
                 sequences.add(str(row.get("sequencia_cnis")))
 
-        if minimum is None:
+        if not monthly_rows and thirteenth_rows:
+            status = "DECIMO_TERCEIRO_FORA_AJUSTE"
+            gap = None
+            rate = None
+            estimated = None
+            total = None
+            paid_total = None
+            explanation = (
+                "O lançamento identificado é de 13º salário. Ele foi preservado na lista de remunerações, "
+                "mas não compõe a base mensal deste planejamento de ajustes."
+            )
+        elif minimum is None:
             status = "BASE_OFICIAL_AUSENTE"
             gap = None
             rate = None
@@ -438,6 +475,9 @@ def analisar_cnis(
             "status": status,
             "explicacao": explanation,
             "categorias": sorted(categories),
+            "planos_contribuicao": sorted(plans),
+            "quantidade_salarios_13_salario": len(thirteenth_rows),
+            "decimo_terceiro_exclusivo": bool(thirteenth_rows and not monthly_rows),
             "empregadores": sorted(employers),
             "sequencias": sorted(sequences),
             "quantidade_registros": len(month_rows),
@@ -614,12 +654,15 @@ def analisar_cnis(
         "CATEGORIA_NAO_IDENTIFICADA": "Categoria não identificada",
         "SEM_LANCAMENTO_NO_VINCULO": "Sem lançamento no vínculo encerrado",
         "SEM_LANCAMENTO_NO_VINCULO_ATIVO": "Sem lançamento no vínculo ativo — conferir atualização",
+        "DECIMO_TERCEIRO_FORA_AJUSTE": "13º salário — fora do ajuste mensal",
     }
     for item in below_minimum_rows:
         item["status_label"] = status_labels.get(
             str(item.get("status") or ""),
             str(item.get("status") or "Situação não classificada").replace("_", " ").title(),
         )
+
+    adjustment_plan = planejar_ajustes_ec103(below_minimum_rows)
 
     indicator_rows = []
     for item in all_indicators:
@@ -654,5 +697,6 @@ def analisar_cnis(
         "salarios": salary_rows,
         "indicadores": indicator_rows,
         "abaixo_minimo": below_minimum_rows,
+        "planejamento_ajustes_ec103": adjustment_plan,
         "achados": findings,
     }
