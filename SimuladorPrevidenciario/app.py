@@ -6951,6 +6951,12 @@ class PrevidenciarioApp:
                         f"destino sugerido {group.get('competencia_destino_sugerida')}: "
                         f"{text_money(group.get('salario_agrupado_centavos'))}"
                     )
+            elif item.get("agrupamento_nao_calculado_por_limite"):
+                body.append(
+                    "Agrupamento não calculado automaticamente: mais de 12 competências "
+                    "elegíveis neste ano. Não interpretar como inexistência de combinação; "
+                    "revisar em etapas ou analisar manualmente."
+                )
             else:
                 body.append("Nenhum grupo exato, sem ultrapassar o mínimo, foi encontrado.")
             if blocked:
@@ -6982,7 +6988,11 @@ class PrevidenciarioApp:
                 text_money(item.get("total_diferencas_abaixo_minimo_centavos")),
                 text_money((item.get("uso_excedentes") or {}).get("valor_transferido_centavos")),
                 len((item.get("uso_excedentes") or {}).get("competencias_totalmente_completadas") or []),
-                len(item.get("agrupamentos_exatos") or []),
+                (
+                    "não calculado (>12)"
+                    if item.get("agrupamento_nao_calculado_por_limite")
+                    else len(item.get("agrupamentos_exatos") or [])
+                ),
                 text_money(item.get("complementacao_individual_estimada_centavos")),
             ),
             annual_plan_detail,
