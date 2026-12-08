@@ -38,6 +38,17 @@ CATEGORIAS_BLOQUEADAS = {
 }
 
 
+INDICADORES_AJUSTE_JA_PROCESSADO = {
+    "ICOMPL-VR-SM-EC103",
+    "IVLR-DARF-LIMITADO",
+    "IAGRUP-ZER-EC103",
+    "IAGRUP-VR-EC103",
+    "IAGRUP-SM-EC103",
+    "IAGRUP-MN-SM-EC103",
+    "IUTILIZ-EXC-EC103",
+}
+
+
 def _integer_cents(value: Any, *, positive: bool = False) -> int | None:
     if value is None or isinstance(value, bool):
         return None
@@ -76,6 +87,20 @@ def _eligibility(item: dict[str, Any]) -> tuple[bool, str]:
         return False, "Há remuneração ausente ou inválida nesta competência."
     if item.get("achados_impeditivos"):
         return False, "A auditoria identificou pendência impeditiva nesta competência."
+    existing_adjustments = {
+        "".join(str(value or "").upper().split())
+        for value in (
+            item.get("indicadores_cnis")
+            or item.get("indicadores_lista")
+            or []
+        )
+    }
+    processed = sorted(existing_adjustments & INDICADORES_AJUSTE_JA_PROCESSADO)
+    if processed:
+        return False, (
+            "O CNIS já contém indicador de ajuste processado nesta competência "
+            f"({', '.join(processed)}); não reutilizar sem conferir o histórico do ajuste."
+        )
     if item.get("status") in {
         "CONFERENCIA_OBRIGATORIA",
         "BASE_OFICIAL_AUSENTE",
