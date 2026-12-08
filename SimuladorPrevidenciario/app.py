@@ -6881,6 +6881,7 @@ class PrevidenciarioApp:
                 f"Alíquota estimada: {item.get('aliquota_complementacao_percentual') or 'não definida'}",
                 f"Complemento estimado: {text_money(item.get('complementacao_estimada_centavos'))}",
                 f"Situação: {item.get('status_label') or item.get('status')}",
+                f"Indicadores do CNIS: {', '.join(item.get('indicadores_cnis') or []) or 'nenhum identificado'}",
                 "",
                 str(item.get("explicacao") or ""),
                 "",
@@ -6919,7 +6920,7 @@ class PrevidenciarioApp:
                 f"Excedentes disponíveis: {text_money(item.get('total_excedentes_disponiveis_centavos'))}",
                 f"Diferenças de base nos meses elegíveis: {text_money(item.get('total_diferencas_abaixo_minimo_centavos'))}",
                 f"Valor proposto para transferência: {text_money(usage.get('valor_transferido_centavos'))}",
-                f"Complementações individuais estimadas (principal): {text_money(item.get('complementacao_individual_estimada_centavos'))}",
+                f"Complementação individual isolada (sem excedentes/agrupamento): {text_money(item.get('complementacao_individual_estimada_centavos'))}",
                 "",
                 "TRANSFERÊNCIAS DE EXCEDENTE",
             ]
